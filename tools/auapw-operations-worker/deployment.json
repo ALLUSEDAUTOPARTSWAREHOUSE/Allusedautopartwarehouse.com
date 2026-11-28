@@ -46,7 +46,7 @@
     }
   },
   "annotations": {
-    "workers/message": "AUAPW indexing and configuration review: indexed article history, preserved private-page crawler controls, verified database indexes and runtime bindings."
+    "workers/message": "AUAPW Cloudflare release: explicit native build commands, validated upload package, preserved portal workflows and existing runtime bindings."
   },
   "keep_bindings": [
     "secret_text",

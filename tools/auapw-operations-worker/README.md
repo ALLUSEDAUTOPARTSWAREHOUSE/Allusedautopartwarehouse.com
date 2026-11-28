@@ -169,6 +169,26 @@ npm test
 npm run check
 ```
 
+From the repository root, use `npm run build:cloudflare`,
+`npm run test:cloudflare`, and `npm run check:cloudflare` for the same native
+Worker checks. The root `npm run build` command still builds the separate
+Next.js application; it is not the operations portal's Cloudflare build.
+
+`npm run package:cloudflare` at the repository root (or `npm run package` in this
+directory) rebuilds, checks syntax, and writes `dist/cloudflare-upload.json`
+and `dist/cloudflare-upload.json.gz`. The deterministic package includes the
+reviewed deployment metadata and exactly twelve JavaScript modules with byte
+counts and SHA-256 hashes. Packaging rejects missing or altered modules, stale
+source and generated-input fingerprints, and mismatched runtime configuration.
+The UI templates, canonical knowledge files, and build generators are included
+in the source-input checks. No token, secret value, account change, database
+migration, or remote deployment is involved in building this package.
+
+For an authorized Cloudflare API upload, send `metadata` as the multipart JSON
+metadata part and every `modules` entry using its `name`, `content`, and `type`.
+Upload to the reviewed existing Worker identity, preserve the supplied
+`keep_bindings`, and record the returned version and live `/health` result.
+
 The build generates the canonical reference module, embeds the native knowledge
 UI in the existing CSP-nonced page, checks the combined browser script, and copies
 twelve Worker modules into `dist/`. `dist/manifest.json` records their SHA-256

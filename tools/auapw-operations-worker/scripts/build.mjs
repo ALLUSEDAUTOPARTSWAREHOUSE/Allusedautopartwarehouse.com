@@ -4,6 +4,7 @@ import {fileURLToPath} from 'node:url';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { validateDeploymentConfiguration } from './deployment-config.mjs';
+import { MODULE_NAMES, SOURCE_INPUT_NAMES } from './package-upload.mjs';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const metadata=JSON.parse(await readFile(path.join(root,'deployment.json'),'utf8'));
 const config=JSON.parse(await readFile(path.join(root,'wrangler.json'),'utf8'));
@@ -27,12 +28,14 @@ if(!inlineScript)throw new Error('Portal script is missing.');
 new Function(inlineScript);
 await writeFile(path.join(root,'src/ui.js'),'export const UI_HTML = '+JSON.stringify(html)+';\n');
 await mkdir(path.join(root,'dist'),{recursive:true});
-const files=['worker.js','ui.js','data.js','schema.js','staging-auth.js','ai.js','knowledge.js','knowledge-data.js','manual-records.js','reviews.js','reviews-providers.js','review-links-page.js'];
+const files=MODULE_NAMES;
 const manifest=[];
 for(const file of files){await copyFile(path.join(root,'src',file),path.join(root,'dist',file));const b=await readFile(path.join(root,'dist',file));manifest.push({file,bytes:b.length,sha256:createHash('sha256').update(b).digest('hex')});}
 const worker=await readFile(path.join(root,'src/worker.js'),'utf8');
 const build=worker.match(/export const BUILD\s*=\s*'([^']+)'/)?.[1];
 if(!build)throw new Error('Worker build identifier missing.');
 await copyFile(path.join(root,'deployment.json'),path.join(root,'dist/deployment.json'));
-await writeFile(path.join(root,'dist/manifest.json'),JSON.stringify({build,files:manifest,knowledgeArticles:127,configuration},null,2));
+const sourceInputs=[];
+for(const file of SOURCE_INPUT_NAMES){const b=await readFile(path.resolve(root,file));sourceInputs.push({file,bytes:b.length,sha256:createHash('sha256').update(b).digest('hex')});}
+await writeFile(path.join(root,'dist/manifest.json'),JSON.stringify({build,files:manifest,sourceInputs,knowledgeArticles:127,configuration},null,2));
 console.log('Built',manifest.length,'modules;',manifest.reduce((n,x)=>n+x.bytes,0),'bytes.');

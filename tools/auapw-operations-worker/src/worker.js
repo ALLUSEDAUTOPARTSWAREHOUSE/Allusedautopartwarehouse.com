@@ -8,7 +8,7 @@ import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews
 import { renderPublicReviewPage } from './review-links-page.js';
 import { SOURCE_COLUMNS } from './schema.js';
 
-export const BUILD = '2026.11.28-unified.6';
+export const BUILD = '2026.11.29-cloudflare.1';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',

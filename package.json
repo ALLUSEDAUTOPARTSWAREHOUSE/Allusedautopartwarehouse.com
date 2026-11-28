@@ -8,6 +8,10 @@
   },
   "scripts": {
     "build": "node scripts/build-production.mjs",
+    "build:cloudflare": "npm --prefix tools/auapw-operations-worker run build",
+    "test:cloudflare": "npm --prefix tools/auapw-operations-worker test",
+    "check:cloudflare": "npm --prefix tools/auapw-operations-worker run check",
+    "package:cloudflare": "npm --prefix tools/auapw-operations-worker run package",
     "build:eve": "eve build",
     "dev": "next dev",
     "lint": "eslint .",

@@ -66,3 +66,5 @@ jobs:
         run: npm test
       - name: Check application and build module syntax
         run: npm run check
+      - name: Verify Cloudflare upload package
+        run: node scripts/package-upload.mjs
