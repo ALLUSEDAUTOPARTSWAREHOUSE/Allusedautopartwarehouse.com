@@ -185,12 +185,22 @@ Next.js application; it is not the operations portal's Cloudflare build.
 `npm run package:cloudflare` at the repository root (or `npm run package` in this
 directory) rebuilds, checks syntax, and writes `dist/cloudflare-upload.json`
 and `dist/cloudflare-upload.json.gz`. The deterministic package includes the
-reviewed deployment metadata and exactly thirteen JavaScript modules with byte
+reviewed deployment metadata and exactly twenty JavaScript modules with byte
 counts and SHA-256 hashes. Packaging rejects missing or altered modules, stale
 source and generated-input fingerprints, and mismatched runtime configuration.
 The UI templates, canonical knowledge files, and build generators are included
 in the source-input checks. No token, secret value, account change, database
 migration, or remote deployment is involved in building this package.
+
+The same command generates `dist/index.html`, `dist/BUILD_INDEX.md`,
+`dist/release-index.json`, and `dist/SHA256SUMS`. These indexes describe both
+payloads, their shared module inventory, and the accompanying build manifest,
+release report, and deployment receipt. The gzip payload expands to the exact
+JSON payload. Keep the indexed files together so their relative links work.
+Use `npm run index` from this directory to regenerate the indexes for an existing
+verified package. Indexing checks the package against the current build and
+reports whether it matches the recorded deployment; it does not deploy or
+perform a live health check.
 
 For an authorized Cloudflare API upload, send `metadata` as the multipart JSON
 metadata part and every `modules` entry using its `name`, `content`, and `type`.
@@ -199,7 +209,7 @@ Upload to the reviewed existing Worker identity, preserve the supplied
 
 The build generates the canonical reference module, embeds the knowledge,
 reviews, and manual-user UI in the existing CSP-nonced page, checks the combined
-browser script, and copies thirteen Worker modules into `dist/`.
+browser script, and copies twenty Worker modules into `dist/`.
 `dist/manifest.json` records their SHA-256
 hashes; `dist/deployment.json` contains the reviewed binding metadata. Generated
 `dist/`, `src/ui.js`, local environment files, and Wrangler state are ignored by
@@ -247,6 +257,10 @@ It distinguishes missing storage from a connected service and reports provider
 setup separately. Missing or malformed automation settings pause processing;
 an administrator can review and save valid settings to restore the policy.
 
+See the [November 29 configuration status](../../docs/AUAPW_CONFIGURATION_2026_11_29.md)
+for the recorded build and live configuration checks, completed setup, and
+connections that still require provider credentials or administrator choices.
+
 ## Additive rollout and recovery
 
 `knowledge-schema.sql` creates only `ops_knowledge_articles`,
@@ -260,7 +274,7 @@ live application.
 
 The intended rollout order is: preserve the prior bundle; verify OPS identity;
 apply the reviewed additive knowledge schema to OPS if it is absent; build and
-test; deploy the thirteen-module bundle with the reviewed existing bindings; then verify public
+test; deploy the twenty-module bundle with the reviewed existing bindings; then verify public
 health, anonymous denial, and an authorized role-specific knowledge workflow.
 Unauthenticated health alone does not verify private authoring or the deployed
 database schema. No migration or deployment is run by build, test, generation,
