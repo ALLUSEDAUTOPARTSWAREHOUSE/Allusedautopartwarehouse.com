@@ -1,0 +1,311 @@
+{
+  "success": true,
+  "build": "2026.11.28-unified.5",
+  "sourceCommit": "19ce3fc50a8d87622cc6bd09fbbd90c2d7294afe",
+  "buildSourceCommit": "7cd7f376efc2d0bad6ba3c1b0a03ed80da2b9998",
+  "sourceTree": "8551cbbe41244fba9ff763af75a3c152d72ffa68",
+  "publishedSourceTreeMatchesBuild": true,
+  "worker": "auapw-admin-preview",
+  "deployment": "1455ddbf-018b-4210-92e5-4d6af3da4a01",
+  "version": "3e994cd3-5459-4765-8bec-52f2dd4eccd4",
+  "trafficPercent": 100,
+  "deployedAt": "2026-11-28T18:06:30.584359Z",
+  "priorVersion": "a1300986-6149-4263-a1c8-cf2bb2a48b5d",
+  "moduleCount": 12,
+  "payloadIntegrityVerified": true,
+  "migrationRequired": false,
+  "validation": {
+    "workerTests": 249,
+    "nextjsTests": 759,
+    "productionRuntimeChecks": 66,
+    "workerSyntaxModules": 18,
+    "workerLintErrors": 0,
+    "workerLintWarnings": 0,
+    "repositoryLintErrors": 0,
+    "repositoryLintWarnings": 31,
+    "nextjsTypecheck": "passed",
+    "nextjsProductionBuild": "passed",
+    "workerBuild": "passed"
+  },
+  "schemaPreflight": [
+    {
+      "database": "source",
+      "allSucceeded": true,
+      "tables": [
+        "parts_requests",
+        "orders",
+        "products",
+        "tickets",
+        "users",
+        "suppliers",
+        "returns",
+        "refunds",
+        "chat_conversations",
+        "contact_messages",
+        "crm_sync"
+      ],
+      "rowsWritten": 0,
+      "rowsReturned": 0
+    },
+    {
+      "database": "operations",
+      "allSucceeded": true,
+      "tables": [
+        "events",
+        "record_state",
+        "settings",
+        "scans",
+        "deploy_checks",
+        "ai_jobs",
+        "ai_daily_usage",
+        "ops_knowledge_articles",
+        "ops_knowledge_events",
+        "ops_manual_records",
+        "ops_review_connections",
+        "ops_review_events",
+        "ops_review_runs",
+        "ops_review_cache"
+      ],
+      "rowsWritten": 0,
+      "rowsReturned": 0
+    }
+  ],
+  "additionalAuthenticationSchema": [
+    {
+      "name": "individual_account_security_columns",
+      "success": true,
+      "rowsReturned": 0,
+      "rowsWritten": 0
+    },
+    {
+      "name": "sales_two_factor_policy",
+      "success": true,
+      "rowsReturned": 0,
+      "rowsWritten": 0
+    }
+  ],
+  "preservedConfiguration": {
+    "bindings": [
+      {
+        "name": "AI",
+        "type": "ai"
+      },
+      {
+        "name": "AI_QUEUE",
+        "type": "queue",
+        "queue_name": "auapw-admin-ai"
+      },
+      {
+        "name": "OPS",
+        "type": "d1",
+        "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+      },
+      {
+        "name": "READ",
+        "type": "d1",
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+      },
+      {
+        "name": "STAGING",
+        "type": "service",
+        "service": "auapw-staging",
+        "environment": "production"
+      }
+    ],
+    "observability": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "redact_query_string": true,
+      "logs": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "persist": true,
+        "invocation_logs": true
+      },
+      "traces": {
+        "enabled": true,
+        "persist": true,
+        "head_sampling_rate": 1
+      }
+    },
+    "queue": {
+      "queue_id": "d18d736382684f64a9355e0faa2d18d6",
+      "queue_name": "auapw-admin-ai",
+      "settings": {
+        "delivery_delay": 0,
+        "message_retention_period": 345600
+      },
+      "created_on": "2026-11-28T12:42:20.710602Z",
+      "modified_on": "2026-11-28T12:42:20.710602Z",
+      "producers_total_count": 1,
+      "producers": [
+        {
+          "script": "auapw-admin-preview",
+          "type": "worker"
+        }
+      ],
+      "consumers_total_count": 1,
+      "consumers": [
+        {
+          "script": "auapw-admin-preview",
+          "settings": {
+            "batch_size": 1,
+            "max_retries": 3,
+            "max_wait_time_ms": 1000,
+            "max_concurrency": 2,
+            "retry_delay": 60
+          },
+          "consumer_id": "64bcb7c64a0548c3ab5ea63a33d09604",
+          "type": "worker"
+        }
+      ]
+    },
+    "schedules": [
+      {
+        "cron": "*/15 * * * *",
+        "created_on": "2026-11-28T12:45:12.531989Z",
+        "modified_on": "2026-11-28T12:45:12.531989Z"
+      }
+    ],
+    "secretNames": [],
+    "deployment": {
+      "id": "1455ddbf-018b-4210-92e5-4d6af3da4a01",
+      "source": "api",
+      "strategy": "percentage",
+      "author_email": "info@auapw.com",
+      "annotations": {
+        "workers/message": "AUAPW knowledge in every department assistant: ...",
+        "workers/triggered_by": "upload"
+      },
+      "versions": [
+        {
+          "version_id": "3e994cd3-5459-4765-8bec-52f2dd4eccd4",
+          "percentage": 100
+        }
+      ],
+      "created_on": "2026-11-28T18:06:30.584359Z"
+    }
+  },
+  "liveEndpoints": [
+    {
+      "path": "/health",
+      "status": 200,
+      "contentSecurityPolicyPresent": false,
+      "body": {
+        "ok": true,
+        "app": "AUAPW Operations",
+        "build": "2026.11.28-unified.5",
+        "authenticationRequired": true,
+        "aiConfigured": true,
+        "unifiedWorkspace": true,
+        "knowledgeArticles": 127,
+        "assistantKnowledge": true,
+        "manualLeadCreation": true,
+        "manualOrderCreation": true,
+        "reviewConnections": true
+      },
+      "passed": true
+    },
+    {
+      "path": "/admin",
+      "status": 200,
+      "contentSecurityPolicyPresent": true,
+      "knowledgeLabelsPresent": {
+        "All guidance": true,
+        "FAQs": true,
+        "Rebuttals": true,
+        "History playbooks": true,
+        "Manage drafts": true,
+        "Upload complete text": true,
+        "Saved revisions": true
+      },
+      "passed": true
+    },
+    {
+      "path": "/reviews",
+      "status": 200,
+      "contentSecurityPolicyPresent": true,
+      "passed": true
+    },
+    {
+      "path": "/api/review-links",
+      "status": 200,
+      "contentSecurityPolicyPresent": false,
+      "body": {
+        "company": "AUAPW",
+        "links": [
+          {
+            "provider": "trustpilot",
+            "label": "Trustpilot",
+            "listingUrl": "https://www.trustpilot.com/review/auapw.com",
+            "reviewUrl": "https://www.trustpilot.com/evaluate/auapw.com"
+          }
+        ],
+        "enabled": true,
+        "checkedAt": "2026-11-28T18:07:44.705Z",
+        "storageReady": true,
+        "notice": "Share your honest experience on the official review provider. No rating, positive-review requirement or incentive is imposed."
+      },
+      "passed": true
+    },
+    {
+      "path": "/api/meta",
+      "status": 401,
+      "contentSecurityPolicyPresent": false,
+      "passed": true
+    },
+    {
+      "path": "/api/knowledge",
+      "status": 401,
+      "contentSecurityPolicyPresent": false,
+      "passed": true
+    },
+    {
+      "path": "/api/ai/jobs",
+      "status": 401,
+      "contentSecurityPolicyPresent": false,
+      "passed": true
+    }
+  ],
+  "githubChecks": {
+    "applicationSourceCommit": "19ce3fc50a8d87622cc6bd09fbbd90c2d7294afe",
+    "state": "failure",
+    "statuses": [
+      {
+        "context": "Vercel – allusedautopartswarehouse.com",
+        "state": "failure",
+        "description": "Account is blocked.",
+        "url": "https://vercel.com/knowledge/why-is-my-account-deployment-blocked"
+      },
+      {
+        "context": "Vercel – allusedautopartwarehouse-com",
+        "state": "failure",
+        "description": "Account is blocked.",
+        "url": "https://vercel.com/knowledge/why-is-my-account-deployment-blocked"
+      },
+      {
+        "context": "Vercel – auapw-pr207-build",
+        "state": "failure",
+        "description": "Account is blocked.",
+        "url": "https://vercel.com/knowledge/why-is-my-account-deployment-blocked"
+      },
+      {
+        "context": "Vercel Deployments – AUAPW",
+        "state": "success",
+        "description": "No required projects to validate",
+        "url": "https://vercel.com/teamauapw/~/deployments?repo=github%2FALLUSEDAUTOPARTSWAREHOUSE%2FAllusedautopartwarehouse.com&filterBranch=feature%2Fauapw-dashboard-ai-workflows-20261128&sha=19ce3fc50a8d87622cc6bd09fbbd90c2d7294afe"
+      }
+    ],
+    "actions": {
+      "total": 0,
+      "runs": []
+    }
+  },
+  "customerRecordsCreated": 0,
+  "customerMessagesSent": 0,
+  "reviewProviderRequests": 0,
+  "liveModelRequests": 0,
+  "authenticatedBusinessMutationsVerifiedLive": false,
+  "authenticatedAssistantGenerationVerifiedLive": false
+}
+

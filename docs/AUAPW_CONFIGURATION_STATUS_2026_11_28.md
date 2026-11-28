@@ -3,6 +3,10 @@
 Reviewed November 28, 2026. This document separates confirmed configuration from
 provider access and end-to-end delivery. No credential value is included.
 
+The final deployed build is `2026.11.28-unified.5`. See the
+[final review and release report](AUAPW_FINAL_REVIEW_2026_11_28.md) for the exact
+source commit, deployment receipt and verified boundaries.
+
 ## Operations portal: verified runtime
 
 Portal: <https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin>
@@ -57,8 +61,8 @@ The primary project is `allusedautopartswarehouse.com`, team `teamauapw`.
 It already uses Next.js and Node 24.x. Existing verified project domains include
 the apex, `www`, and `admin.allusedautopartswarehouse.com`.
 
-The latest checked source update has three failing Vercel project statuses with
-the exact description **Account is blocked.** A successful local production
+Application source commit `19ce3fc50a8d87622cc6bd09fbbd90c2d7294afe` has three
+failing Vercel project statuses with the exact description **Account is blocked.** A successful local production
 build is not a Vercel deployment. The account owner must resolve this account
 restriction through Vercel before a new storefront deployment can succeed.
 No account transfer, billing change, bypass or duplicate hosting project was
