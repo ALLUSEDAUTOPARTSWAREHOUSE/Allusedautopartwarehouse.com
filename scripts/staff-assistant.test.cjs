@@ -27,6 +27,7 @@ const api = load('lib/staff-assistant.ts', {
   '@/lib/staff-auth': { getStaffSession: async () => null },
   '@/lib/ai/model-config': { getAdminAssistantModel: () => 'test/model' },
   '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+    '@/lib/knowledge-assistant-tools': { createKnowledgeWorkspaceTools: () => ({}), createKnowledgeAdminTools: () => ({}) },
     '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
   '@/lib/work-routing': { listAssignedChats: async () => { throw new Error('Unexpected chat read') }, getAssignedChat: async () => { throw new Error('Unexpected chat read') } },
   '@/lib/work-routing-policy': routingPolicy,
@@ -115,7 +116,7 @@ test('workload counts include every current assignment and do not read or modify
 test('developer tools cannot query customer records, invoke admin commands or execute a plan', async () => {
   const staff = member('dev', 'developer_team'), fixture = service(staff)
   const agent = api.createStaffAssistant(staff, fixture.dependencies)
-  assert.deepEqual(agent.activeTools, ['getMyWorkspaceGuide', 'planMyDevelopmentTask', 'searchPartsKnowledge', 'readPartsKnowledge', 'searchPortalProducts', 'readPortalProduct'])
+  assert.deepEqual(agent.activeTools, ['getMyWorkspaceGuide', 'planMyDevelopmentTask', 'getKnowledgeWorkspace', 'searchPartsKnowledge', 'readPartsKnowledge', 'searchPortalProducts', 'readPortalProduct'])
   assert.equal('prepareStaffCreation' in agent.tools, false)
   assert.equal('decideAdminCommand' in agent.tools, false)
   for (const read of [() => fixture.service.getMyWorkload(), () => fixture.service.listMyAssignedOrders({}), () => fixture.service.listMyAssignedLeads({}), () => fixture.service.findMyAssignedOrder({ orderNumber: 'AU-1' })]) await assert.rejects(read(), error => error.status === 403)

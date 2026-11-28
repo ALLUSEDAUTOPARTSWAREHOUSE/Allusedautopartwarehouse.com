@@ -15,6 +15,7 @@ import { createAssistantTransport } from '@/lib/ai/assistant-transport'
 import { AssistantQuickInvite, StaffProvisioningToolCard } from '@/components/admin/assistant-quick-invite'
 import { isStaffProvisioningResult } from '@/components/admin/assistant-quick-invite-client'
 import { parseDirectStaffProvisioningText } from '@/lib/staff-provisioning-policy'
+import { KnowledgeChatShortcuts, KnowledgeToolEvidence } from '@/components/knowledge/knowledge-chat'
 
 const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
   all: [
@@ -175,6 +176,11 @@ const TOOL_LABELS: Record<string, string> = {
   getShipmentAutomationReport: 'Shipment email automation report',
   searchPartsKnowledge: 'Published parts knowledge search',
   readPartsKnowledge: 'Published knowledge article',
+  getKnowledgeWorkspace: 'AUAPW knowledge collections',
+  searchManagedKnowledge: 'Administrator article and draft search',
+  readManagedKnowledge: 'Exact administrator draft review',
+  listKnowledgeRevisions: 'Saved knowledge revision index',
+  readKnowledgeRevision: 'Exact saved knowledge revision',
   searchPortalProducts: 'Internal brand catalog search',
   readPortalProduct: 'Exact internal product record',
   getWorkRoutingReport: 'Work availability and assignment report',
@@ -382,6 +388,7 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt, i
         </div>
         <p className="text-[11px] text-muted-foreground">Applies to the next request, including approval follow-ups. The same account permissions and approval rules apply. The assistant uses your configured company service connection.</p>
         {!staffRole ? <p className="text-xs text-muted-foreground">Connection not checked by this selector. <Link href="/admin/settings#env-heading" className="font-medium text-primary underline">Review assistant connection settings</Link> if a request is unavailable.</p> : null}
+        <KnowledgeChatShortcuts workspace={staffRole ? 'staff' : 'admin'} busy={busy} onDraft={draftSuggestion} />
         {contextPrompt ? <button type="button" disabled={busy} onClick={() => draftSuggestion(contextPrompt.slice(0, 6000))} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50">Ask about this record</button> : null}
         <details>
           <summary className="cursor-pointer text-xs font-semibold text-foreground">Choose a command to edit</summary>
@@ -495,6 +502,7 @@ function ToolPartView({ part, onRespond, allowAdminCommands }: { part: ToolPart;
     <p className="flex items-center gap-1.5">{pending ? <Loader2 className="size-3 shrink-0 animate-spin" aria-hidden="true" /> : declined ? <X className="size-3 shrink-0" aria-hidden="true" /> : failed || partialOutput ? <AlertCircle className="size-3 shrink-0" aria-hidden="true" /> : <Check className="size-3 shrink-0" aria-hidden="true" />}<span>{label} · {stateLabel}</span></p>
     {message ? <p className="whitespace-pre-wrap break-words pl-5">{message}</p> : null}
     {failed && !message ? <p className="pl-5">No successful change or complete result was confirmed.</p> : null}
+    {part.state === 'output-available' ? <KnowledgeToolEvidence name={name} output={output} workspace={allowAdminCommands ? 'admin' : 'staff'} /> : null}
   </div>
 }
 

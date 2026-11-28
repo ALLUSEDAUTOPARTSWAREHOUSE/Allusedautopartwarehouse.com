@@ -300,7 +300,8 @@ test('actual agent factories expose email provisioning only for the server-bound
   const toolsModule = load('lib/staff-provisioning-tools.ts', { 'server-only': {}, ai: sdk, 'next/cache': { revalidatePath: () => {} }, '@/lib/staff-provisioning': { provisionLimitedStaff: async value => { calls.push(value); return { type: 'staff-provisioning' } } } })
   const dependencies = { 'server-only': {}, ai: sdk, '@/lib/ai/model-config': { getAdminAssistantModel: model => model }, '@/lib/admin-workflows': load('lib/admin-workflows.ts'),
     '@/lib/admin-command-policy': load('lib/admin-command-policy.ts', { '@/lib/staff-access': access }), '@/lib/crm-policy': load('lib/crm-policy.ts'), '@/lib/marketing-policy': load('lib/marketing-policy.ts'),
-    '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) }, '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) }, '@/lib/admin-analytics-tools': { createAnalyticsAssistantTools: () => ({}) },
+    '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+    '@/lib/knowledge-assistant-tools': { createKnowledgeWorkspaceTools: () => ({}), createKnowledgeAdminTools: () => ({}) }, '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) }, '@/lib/admin-analytics-tools': { createAnalyticsAssistantTools: () => ({}) },
     '@/lib/content-crm-assistant-tools': { createContentCrmAssistantTools: () => ({}) }, '@/lib/staff-provisioning-tools': toolsModule, '@/lib/staff-access': access,
   }
   const fallback = name => name.startsWith('@/') || name === 'next/cache' ? {} : require(name)

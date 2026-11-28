@@ -115,13 +115,40 @@ as a successful save.
 
 ## Existing assistants and activity reporting
 
+### Knowledge inside each department assistant
+
+Each department workspace now exposes **All guidance**, **FAQs**, **Rebuttals**,
+and **History playbooks** with a published-guidance search. Administrators also
+see **Manage drafts**, **Upload complete text**, and **Saved revisions**. The
+management shortcuts open the existing authorized controls; browsing guidance
+does not generate an analysis, upload a file or change publication.
+
+Record analyses retrieve a bounded set of relevant published guidance for the
+current account. Saved output identifies the exact article, source and version.
+Drafts and historical revisions are not treated as current published company
+policy. Article text cannot grant permissions or authorize external actions.
+Current source permissions and publication versions are rechecked when work is
+processed and when retained answers are read. If supporting managed guidance is
+unpublished, changed, inaccessible or unavailable, the affected retained answer
+is withheld with an explanation so staff can generate a fresh analysis.
+
 Sales, customer support, buying, disputes, orders, reputation, and content keep
 their existing department job queues. Opening a record can queue a bounded
 recommendation when automation is enabled. The existing durable queue consumes
 jobs; a 15-minute schedule scans timestamp-plus-ID cursors and recovers pending
 work. Settings can pause automation and lower the configured daily attempt cap.
-The knowledge merge does not change inference models, budgets, job side effects,
-or retained job inputs.
+The knowledge integration keeps the existing inference models, budgets and job
+side-effect boundaries. Queued jobs retain article identifiers and versions;
+current article text is loaded only when authorized work is processed.
+
+Shared-key analyses use the current sign-in request and revalidate that session
+before and after inference. No session cookie or key is stored in a job or queue
+message. Background queue and cron workers defer these jobs; the signed-in user
+can run them from the assistant. On-open work uses the existing request context
+with a shorter inference timeout. An interrupted running attempt can be checked
+and resumed after its processing lease expires, without starting a second active
+attempt. Individual-account background work rechecks current account status,
+role, security setup and record access at execution.
 
 Recorded workflow outcomes and assistant recommendations are internal operations
 data. They do not execute payments, refunds, purchases, external messages, public
@@ -195,8 +222,8 @@ deployment owner must verify the table definitions and reviewed binding before
 live application.
 
 The intended rollout order is: preserve the prior bundle; verify OPS identity;
-apply the reviewed additive knowledge schema to OPS; build and test; deploy the
-eight-module bundle with the unchanged existing bindings; then verify public
+apply the reviewed additive knowledge schema to OPS if it is absent; build and
+test; deploy the twelve-module bundle with the reviewed existing bindings; then verify public
 health, anonymous denial, and an authorized role-specific knowledge workflow.
 Unauthenticated health alone does not verify private authoring or the deployed
 database schema. No migration or deployment is run by build, test, generation,

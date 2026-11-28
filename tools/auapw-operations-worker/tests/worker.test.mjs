@@ -84,7 +84,7 @@ function fixture(user = USERS.admin, extraSession = {}) {
     }},
   };
   const ctx = {waitUntil(promise) { pending.push(promise); }};
-  async function call(path, {method='GET',body,origin=ORIGIN,csrf=true,headers={}} = {}) {
+  async function call(path, {method='GET',body,origin=ORIGIN,csrf=true,headers={},useContext=true} = {}) {
     const h = new Headers(headers);
     h.set('cookie', `auapw_admin=fixture-admin-token; __Host-auapw_ops_csrf=${TOKEN}`);
     if (!['GET','HEAD'].includes(method)) {
@@ -93,7 +93,7 @@ function fixture(user = USERS.admin, extraSession = {}) {
       if(!h.has('content-type'))h.set('content-type','application/json');
     }
     const request = new Request(ORIGIN + path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});
-    const response = await worker.fetch(request,env,ctx);
+    const response = await worker.fetch(request,env,useContext?ctx:undefined);
     const data = await response.json();
     await Promise.all(pending.splice(0));
     return {response,data};
@@ -290,7 +290,7 @@ test('durable AI queue completes once, deduplicates delivery and defers work at 
   f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:1}));
   const sent=[];let modelCalls=0;
   f.env.AI_QUEUE={async send(message){sent.push(message);}};
-  f.env.AI={async run(){modelCalls++;return {response:{summary:'The record is awaiting review.',suggestions:['Verify the part and vehicle details.'],draft:'Please confirm the required part.',evidence:['record.status'],limitations:['Fitment is not verified.']},usage:{prompt_tokens:50,completion_tokens:40,total_tokens:90}};}};
+  f.env.AI={async run(_model,input){modelCalls++;const context=JSON.parse(input.messages[1].content);return {response:{summary:'The record is awaiting review.',suggestions:['Verify the part and vehicle details.'],draft:'Please confirm the required part.',evidence:['record.status',...(context.knowledge?.length?['knowledge.0.content']:[])],limitations:['Fitment is not verified.']},usage:{prompt_tokens:50,completion_tokens:40,total_tokens:90}};}};
   const create=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-1',instruction:'Suggest the next follow-up.'}});
   assert.equal(create.response.status,202);assert.equal(sent.length,1);assert.equal(modelCalls,0);
   let acks=0;const retries=[];
@@ -307,6 +307,43 @@ test('durable AI queue completes once, deduplicates delivery and defers work at 
   const deferred=f.ops.prepare('SELECT status,attempts,error_code FROM ai_jobs WHERE id=?').get(sent[1].jobId);
   assert.equal(deferred.status,'queued');assert.equal(deferred.attempts,0);assert.equal(deferred.error_code,'AI_DAILY_LIMIT');
   assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='ai_completed'").get().n,1);
+});
+
+const SHARED_ADMIN={id:'shared-admin-fixture',name:'Shared fixture admin',email:'break-glass@local',role:'admin'};
+function sharedAnswer(input){const context=JSON.parse(input.messages[1].content);return {response:{summary:'The recorded request needs review.',suggestions:[],draft:'',evidence:['record.status',...(context.knowledge?.length?['knowledge.0.content']:[])],limitations:['Verify current part details.']}};}
+test('shared-key create runs in the initiating request with fresh session checks and no durable credentials',async t=>{
+ const f=fixture(SHARED_ADMIN);t.after(()=>f.close());f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:5}));
+ let modelCalls=0,queued=0;f.env.AI_QUEUE={async send(){queued++;}};f.env.AI={async run(_model,input){modelCalls++;return sharedAnswer(input);}};
+ const created=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-1'}});assert.equal(created.response.status,202);assert.equal(created.data.job.status,'completed');assert.equal(created.data.job.requiresLiveSession,true);assert.equal(modelCalls,1);assert.equal(queued,0);assert.equal(f.calls.length,3);
+ const raw=f.ops.prepare('SELECT input_json FROM ai_jobs WHERE id=?').get(created.data.job.id).input_json;assert.doesNotMatch(raw,/fixture-admin-token|auapw_admin|cookie|csrf|authorization/i);assert.equal(JSON.parse(raw).authenticationMode,'shared-session');
+ assert.ok(!f.env.READ.queries.some(item=>item.query.includes('FROM users WHERE id=?')));
+});
+
+test('shared-key expiry defers without saved output, queue delivery only acknowledges, and exact live retry recovers',async t=>{
+ const f=fixture(SHARED_ADMIN);t.after(()=>f.close());f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:5}));
+ let modelCalls=0,queued=0;f.env.AI_QUEUE={async send(){queued++;}};f.env.AI={async run(_model,input){modelCalls++;f.setSession({user:null});return sharedAnswer(input);}};
+ const created=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-1'}}),id=created.data.job.id;assert.equal(created.response.status,202);assert.equal(created.data.job.status,'queued');assert.equal(created.data.job.error_code,'AI_SESSION_REQUIRED');assert.equal(created.data.job.output,null);assert.equal(modelCalls,1);assert.equal(queued,0);
+ let acked=0,retried=0;await worker.queue({messages:[{body:{jobId:id},ack(){acked++;},retry(){retried++;}}]},f.env,{});assert.equal(acked,1);assert.equal(retried,0);assert.equal(modelCalls,1);
+ f.setSession({user:USERS.admin});assert.equal((await f.call('/api/ai/run',{method:'POST',body:{jobId:id}})).response.status,403);assert.equal(modelCalls,1);
+ f.setSession({user:SHARED_ADMIN});f.env.AI={async run(_model,input){modelCalls++;return sharedAnswer(input);}};const resumed=await f.call('/api/ai/run',{method:'POST',body:{jobId:id}});assert.equal(resumed.response.status,200);assert.equal(resumed.data.job.status,'completed');assert.equal(resumed.data.job.error_code,null);assert.equal(modelCalls,2);assert.equal(queued,0);
+});
+
+test('bulk assistant dispatch excludes shared-session jobs before limiting the individual queue',async t=>{
+ const f=fixture(USERS.admin);t.after(()=>f.close());f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:5}));
+ const sent=[];f.env.AI_QUEUE={async send(message){sent.push(message.jobId);}};
+ const created=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-1'}});assert.equal(created.response.status,202);sent.length=0;
+ const insert=f.ops.prepare('INSERT INTO ai_jobs(id,team,module,record_id,owner_id,owner_name,owner_role,status,dedup_key,input_json,model,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+ for(let i=0;i<6;i++)insert.run('shared-pending-'+i,'sales','leads','lead-1',SHARED_ADMIN.id,SHARED_ADMIN.name,'admin','queued','shared-pending-'+i,JSON.stringify({authenticationMode:'shared-session'}),'fixture-model','2099-01-01T00:00:00.000Z');
+ const result=await f.call('/api/ai/run',{method:'POST',body:{}});assert.equal(result.response.status,202);assert.equal(result.data.count,1);assert.deepEqual(sent,[created.data.job.id]);
+});
+
+test('on-open shared-key automation uses request-bound work and fresh opens recover only a waiting-session job',async t=>{
+ const f=fixture(SHARED_ADMIN);t.after(()=>f.close());f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:true,maxPerRun:1,maxPerDay:5}));
+ let modelCalls=0,queued=0;f.env.AI_QUEUE={async send(){queued++;}};f.env.AI={async run(_model,input){modelCalls++;f.setSession({user:null});return sharedAnswer(input);}};
+ const opened=await f.call('/api/records/leads/lead-1');assert.equal(opened.response.status,200);const id=opened.data.automaticJob.id;assert.equal(f.ops.prepare('SELECT status,error_code FROM ai_jobs WHERE id=?').get(id).error_code,'AI_SESSION_REQUIRED');assert.equal(modelCalls,1);assert.equal(queued,0);
+ f.setSession({user:SHARED_ADMIN});f.env.AI={async run(_model,input){modelCalls++;return sharedAnswer(input);}};const recovered=await f.call('/api/records/leads/lead-1');assert.equal(recovered.data.automaticJob.id,id);assert.equal(f.ops.prepare('SELECT status FROM ai_jobs WHERE id=?').get(id).status,'completed');assert.equal(modelCalls,2);
+ await f.call('/api/records/leads/lead-1');assert.equal(modelCalls,2);
+ const noContext=await f.call('/api/records/leads/lead-2',{useContext:false});assert.equal(noContext.response.status,200);assert.equal(f.ops.prepare('SELECT status FROM ai_jobs WHERE id=?').get(noContext.data.automaticJob.id).status,'queued');assert.equal(modelCalls,2);assert.equal(queued,0);
 });
 
 test('manual create routes save durable records, expose exact receipt and keep source commerce untouched',async t=>{
@@ -385,4 +422,17 @@ test('manual reassignment revokes prior owner assistant output, run access, queu
   const list=(await f.call('/api/ai/jobs')).data;assert.equal(list.total,0);assert.equal(list.rows.length,0);
   assert.equal((await f.call('/api/overview')).data.ai.completed,0);
   f.setSession({user:USERS.admin});assert.equal((await f.call('/api/ai/jobs/scoped-job')).response.status,200);
+});
+
+test('all public assistant API responses suppress saved answers when their published guidance is withdrawn',async t=>{
+ const f=fixture(USERS.sales);t.after(()=>f.close());f.ops.exec(readFileSync(new URL('../knowledge-schema.sql',import.meta.url),'utf8'));
+ const articleId=crypto.randomUUID(),values={title:'FAQ: uniquelycited transmission guide',category:'transmissions',partType:'transmission',brand:null,summary:'uniquelycited transmission',content:'WITHDRAWN_ANSWER_FIXTURE: verify the transmission code.',audience:['sales_agent'],sourceLabel:'Synthetic published source'};
+ f.ops.prepare('INSERT INTO ops_knowledge_articles(id,status,published_json,revision,created_at,updated_at,published_at) VALUES(?,?,?,?,?,?,?)').run(articleId,'published',JSON.stringify(values),crypto.randomUUID(),'2026-11-28T12:00:00Z','2026-11-28T12:00:00Z','2026-11-28T12:00:00Z');
+ f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:5}));
+ f.env.AI={async run(_model,input){const context=JSON.parse(input.messages[1].content);return {response:{summary:context.knowledge[0].content,suggestions:[],draft:'',evidence:['record.status','knowledge.0.content'],limitations:[]}};}};
+ const created=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-1',instruction:'Explain uniquelycited transmission'}});assert.equal(created.response.status,202);const id=created.data.job.id;
+ assert.equal((await f.call('/api/ai/run',{method:'POST',body:{jobId:id}})).response.status,200);assert.match(JSON.stringify((await f.call('/api/ai/jobs/'+id)).data.output),/WITHDRAWN_ANSWER_FIXTURE/);
+ f.ops.prepare("UPDATE ops_knowledge_articles SET status='unpublished' WHERE id=?").run(articleId);
+ for(const path of ['/api/ai/jobs/'+id,'/api/ai/jobs','/api/records/leads/lead-1?track=0']){const result=await f.call(path);assert.equal(result.response.status,200);assert.doesNotMatch(JSON.stringify(result.data),/WITHDRAWN_ANSWER_FIXTURE/);assert.match(JSON.stringify(result.data),/knowledgeNotice/);}
+ const repeated=await f.call('/api/ai/run',{method:'POST',body:{jobId:id}});assert.equal(repeated.response.status,200);assert.equal(repeated.data.job.output,null);
 });

@@ -8,7 +8,7 @@ import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews
 import { renderPublicReviewPage } from './review-links-page.js';
 import { SOURCE_COLUMNS } from './schema.js';
 
-export const BUILD = '2026.11.28-unified.4';
+export const BUILD = '2026.11.28-unified.5';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',
@@ -34,8 +34,9 @@ async function visibleCurrentJob(env,job,user){
  if(!isManualRecordId(id))return true;
  try{await readRecord(env,user,job.module,id);return true;}catch(error){if([403,404].includes(error.status))return false;throw error;}
 }
-function jobFilters(user){return {ownerId:rank(user)<3?user.id:undefined,manualScopeUserId:rank(user)<3?user.id:undefined,allowedModules:MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key)};}
+function jobFilters(user){return {ownerId:rank(user)<3?user.id:undefined,manualScopeUserId:rank(user)<3?user.id:undefined,allowedModules:MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key),viewer:user};}
 async function authUser(env,request,headers){const session=await getSession(env,request);mergeHeaders(headers,session.headers);const s=session.data||{};if(!s.user||rank(s.user)<1)return {user:null,session:s};if(s.mustChangePassword||s.mustEnrolTotp)return {user:null,session:s,setupRequired:true};return {user:s.user,session:s};}
+function liveSessionVerifier(env,request){return async()=>{const current=await authUser(env,request,new Headers());return current.user;};}
 async function queueForRecord(env,user,key,id,record,activity,instruction='',teamKey,automatic=true){
  const m=moduleFor(key,user),team=teamFor(teamKey||m.team,user);const p=await policy(env);
  if(!p.enabled)fail('Assistant automation is paused. An administrator can enable it in Settings.',409);
@@ -134,7 +135,7 @@ async function handleApi(request,env,ctx,url){
  }
 
  if(path==='/api/logout'&&request.method==='POST'){const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');return json({ok:true},200,headers);}
- if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
+ if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
  if(path==='/api/team'&&request.method==='GET')return json({rows:await staffList(env)},200,headers);
  if(path==='/api/overview'&&request.method==='GET'){
   const result=await overview(env,user);const allowed=MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key);const counts=await rows(env.OPS,`SELECT status,count(*) AS n FROM ai_jobs WHERE module IN (${allowed.map(()=>'?').join(',')})${rank(user)<3?' AND owner_id=? AND '+MANUAL_JOB_SCOPE_SQL:''} GROUP BY status`,[...allowed,...(rank(user)<3?[user.id,user.id]:[])]);result.ai={queued:0,running:0,completed:0,failed:0,...Object.fromEntries(counts.map(x=>[x.status,Number(x.n)]))};result.teams=TEAMS;return json(result,200,headers);
@@ -147,7 +148,8 @@ async function handleApi(request,env,ctx,url){
    if(url.searchParams.get('track')!=='0'){openedAt=new Date().toISOString();viewId=await event(env,user,'record_opened',key,id,'opened','Opened record details.');}
    const [activity,related]=await Promise.all([recordActivity(env,user,key,id),relatedRecords(env,user,key,id)]);
    const p=await policy(env);let automaticJob=null;
-   if(viewId&&p.enabled&&p.onOpen){try{const q=await queueForRecord(env,user,key,id,{...record,related_records:related},activity);automaticJob=q.job;if(q.created)await dispatchJob(env,q.job.id);}catch(e){console.error(JSON.stringify({event:'auto_queue_failed',module:key,code:e.status||'queue_error'}));}}
+   // Leave time for lease cleanup inside the HTTP waitUntil 30-second window.
+   if(viewId&&p.enabled&&p.onOpen){try{const q=await queueForRecord(env,user,key,id,{...record,related_records:related},activity);automaticJob=q.job;if(q.job.requiresLiveSession){if(typeof ctx?.waitUntil==='function'&&(q.created||(q.job.status==='queued'&&q.job.error_code==='AI_SESSION_REQUIRED')))ctx.waitUntil(processJobs(env,{limit:1,jobId:q.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'auto_session_processing_failed',module:key}))));}else if(q.created)await dispatchJob(env,q.job.id);}catch(e){console.error(JSON.stringify({event:'auto_queue_failed',module:key,code:e.status||'queue_error'}));}}
    const jobs=await listJobs(env,{...jobFilters(user),module:key,recordId:id,pageSize:100});const aiJobs=(jobs.rows||jobs||[]).filter(j=>j.module===key&&(j.record_id===id||j.recordId===id)&&visibleJob(j,user));
    return json({record,activity,related,aiJobs,automaticJob,viewId,openedAt,tracked:!!viewId,source:record.origin==='manual'?'AUAPW manual entry':'AUAPW staging'},200,headers);
   }
@@ -167,13 +169,13 @@ async function handleApi(request,env,ctx,url){
  }
  if(path==='/api/ai/jobs'&&request.method==='POST'){
   const input=await body(request),key=String(input.module||''),id=String(input.recordId||'');if(!id)fail('Choose a record for the assistant.');const record=await readRecord(env,user,key,id);record.related_records=await relatedRecords(env,user,key,id);const activity=await recordActivity(env,user,key,id);const instruction=String(input.instruction||'').slice(0,1000);teamFor(input.team,user);
-  const result=await queueForRecord(env,user,key,id,record,activity,instruction,input.team,false);if(result.created)await dispatchJob(env,result.job.id);return json({...result,ok:true},result.created?202:200,headers);
+  const result=await queueForRecord(env,user,key,id,record,activity,instruction,input.team,false);if(result.job.requiresLiveSession){await processJobs(env,{limit:1,jobId:result.job.id,verifySession:liveSessionVerifier(env,request)});result.job=await getJob(env,result.job.id,user);}else if(result.created)await dispatchJob(env,result.job.id);return json({...result,ok:true},result.created?202:200,headers);
  }
- const jobMatch=path.match(/^\/api\/ai\/jobs\/([^/]+)$/);if(jobMatch&&request.method==='GET'){const job=await getJob(env,decodeURIComponent(jobMatch[1]));if(!await visibleCurrentJob(env,job,user))fail('Assistant job not found.',404);return json(job,200,headers);}
+ const jobMatch=path.match(/^\/api\/ai\/jobs\/([^/]+)$/);if(jobMatch&&request.method==='GET'){const job=await getJob(env,decodeURIComponent(jobMatch[1]),user);if(!await visibleCurrentJob(env,job,user))fail('Assistant job not found.',404);return json(job,200,headers);}
  if(path==='/api/ai/run'&&request.method==='POST'){
   const input=await body(request);if(!(await policy(env)).enabled)fail('Assistant automation is paused.',409);
-  if(input.jobId){const job=await getJob(env,input.jobId);if(!await visibleCurrentJob(env,job,user))fail('Assistant job not found.',404);if(await dispatchJob(env,job.id))return json({ok:true,status:'queued',jobId:job.id},202,headers);const result=await processJobs(env,{limit:1,jobId:job.id});return json({ok:true,result,job:await getJob(env,job.id)},200,headers);}
-  requireRank(user,3);const pending=await listJobs(env,{status:'queued',pageSize:5});if(env.AI_QUEUE){for(const job of pending.rows)await dispatchJob(env,job.id);return json({ok:true,status:'queued',count:pending.rows.length},202,headers);}return json(await processJobs(env,{limit:1}),200,headers);
+  if(input.jobId){const job=await getJob(env,input.jobId);if(!await visibleCurrentJob(env,job,user))fail('Assistant job not found.',404);if(job.requiresLiveSession){if(user.email!=='break-glass@local'||user.id!==job.owner_id)fail('Run this analysis using its initiating shared admin sign-in.',403);const result=await processJobs(env,{limit:1,jobId:job.id,verifySession:liveSessionVerifier(env,request)});return json({ok:true,result,job:await getJob(env,job.id,user)},200,headers);}if(await dispatchJob(env,job.id))return json({ok:true,status:'queued',jobId:job.id},202,headers);const result=await processJobs(env,{limit:1,jobId:job.id});return json({ok:true,result,job:await getJob(env,job.id,user)},200,headers);}
+  requireRank(user,3);const pending=await listJobs(env,{status:'queued',backgroundOnly:true,pageSize:5});if(env.AI_QUEUE){for(const job of pending.rows)await dispatchJob(env,job.id);return json({ok:true,status:'queued',count:pending.rows.length},202,headers);}return json(await processJobs(env,{limit:1}),200,headers);
  }
  if(path==='/api/settings'&&request.method==='GET'){
   return json(await settingsView(env,user),200,headers);
@@ -219,7 +221,7 @@ const worker = {
  async fetch(request,env,ctx){
   const url=new URL(request.url);
   try{
-   if(url.pathname==='/health'&&['GET','HEAD'].includes(request.method))return json({ok:true,app:'AUAPW Operations',build:BUILD,authenticationRequired:true,aiConfigured:!!env.AI,unifiedWorkspace:true,knowledgeArticles:127,manualLeadCreation:true,manualOrderCreation:true,reviewConnections:true});
+   if(url.pathname==='/health'&&['GET','HEAD'].includes(request.method))return json({ok:true,app:'AUAPW Operations',build:BUILD,authenticationRequired:true,aiConfigured:!!env.AI,unifiedWorkspace:true,knowledgeArticles:127,assistantKnowledge:true,manualLeadCreation:true,manualOrderCreation:true,reviewConnections:true});
    if(url.pathname==='/reviews'&&['GET','HEAD'].includes(request.method)){
     const nonce=token(),headers=new Headers(SECURITY),links=await getPublicReviewLinks(env);
     headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'none'; style-src 'nonce-${nonce}'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
@@ -238,7 +240,7 @@ const worker = {
   if(!(await policy(env)).enabled){for(const message of batch.messages)message.ack();return;}
   for(const message of batch.messages){
    const id=message.body?.jobId;if(typeof id!=='string'||id.length>200){message.ack();continue;}
-   try{await processJobs(env,{limit:1,jobId:id});const job=await getJob(env,id);
+   try{if((await getJob(env,id))?.requiresLiveSession){message.ack();continue;}await processJobs(env,{limit:1,jobId:id});const job=await getJob(env,id);
     if(job?.module==='__verification__'&&['completed','failed'].includes(job.status)){await run(env.OPS,"INSERT INTO deploy_checks(id,status,details) VALUES('ai-runtime',?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,details=excluded.details,created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",[job.status==='completed'?'passed':'failed',JSON.stringify({model:job.model,jobId:job.id,finishedAt:job.finishedAt,error:job.error||null,synthetic:true})]);await verifyRuntime(env);}
     if(job&&['queued','running'].includes(job.status)){const due=job.nextAttemptAt?Date.parse(job.nextAttemptAt):Date.now()+60000;message.retry({delaySeconds:Math.max(60,Math.min(43200,Math.ceil((due-Date.now())/1000)))});}else message.ack();
    }catch(e){console.error(JSON.stringify({event:'queue_retry',jobId:id}));message.retry({delaySeconds:60});}

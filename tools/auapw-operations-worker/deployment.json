@@ -46,7 +46,7 @@
     }
   },
   "annotations": {
-    "workers/message": "AUAPW portal: final access, concurrency, session and configuration fixes; verified deployment parity and preserved provider settings."
+    "workers/message": "AUAPW knowledge in every department assistant: published guidance, exact sources, admin tools and current-session recovery; verified configuration preserved."
   },
   "keep_bindings": [
     "secret_text",

@@ -255,6 +255,7 @@ test('a direct admin create command remains exact in department workspaces while
       '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
       '@/lib/ai/model-presets': load('lib/ai/model-presets.ts'), '@/lib/ai/assistant-transport': { createAssistantTransport: () => ({}) },
       '@/components/admin/assistant-quick-invite': { AssistantQuickInvite: 'AssistantQuickInvite', StaffProvisioningToolCard: 'StaffProvisioningToolCard' },
+      '@/components/knowledge/knowledge-chat': { KnowledgeChatShortcuts: 'KnowledgeChatShortcuts', KnowledgeToolEvidence: 'KnowledgeToolEvidence' },
       '@/components/admin/assistant-quick-invite-client': { isStaffProvisioningResult: () => false },
       '@/lib/staff-provisioning-policy': policy,
     })

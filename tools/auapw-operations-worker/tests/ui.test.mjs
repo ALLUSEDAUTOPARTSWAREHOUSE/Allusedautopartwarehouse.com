@@ -54,6 +54,7 @@ function harness(responses = {}) {
     globalThis.ui = { S, companyText, normalizeRoute, routeHref, splitRoute, getModule,
       allTeams, buildNav, cell, recordCell, renderRecords, renderOverview, renderDepartments,
       renderSettings, renderAI, renderRoute, renderJobDrawer, outputHTML, reportHTML,
+      openNewAI, submitAI,
       activityTableRow, openActivity, openAgentReport, workspaceTabs, getMotionState,
       applyMotionPreference, toggleMotion, columnsFor, api, showAuth,
       renderDrawerForTest() { const original = drawDrawer; drawDrawer = (body,title,header) => { globalThis.renderedDrawer = {body,title,header}; }; renderJobDrawer(); drawDrawer = original; },
@@ -73,6 +74,16 @@ const MODULES = ['leads','orders','parts','tickets','customers','users','supplie
 
 const TEAMS = ['sales','support','buying','orders','disputes','reputation','content']
   .map(key => ({ key, label: key + ' AI', description: 'Record recommendations.', modules: ['leads','orders','tickets','parts'] }));
+
+const GUIDANCE_VERSION = 'a'.repeat(64);
+const guidanceArticle = (changes = {}) => ({ id:'faq-transmission-fitment', title:'FAQ: Transmission fitment', summary:'Confirm the transmission code before quoting.', sourceLabel:'AUAPW parts guidance', origin:'builtin', status:'published', version:GUIDANCE_VERSION, publishedAt:null, ...changes });
+const guidancePage = (changes = {}) => ({ articles:[guidanceArticle()], page:1, pageSize:20, hasMore:false, storageReady:true, scope:'published_for_role', ...changes });
+function assistantHarness(knowledge = guidancePage(), canManage = false, jobs = { rows:[], total:0 }) {
+  const result = harness({ '/api/knowledge':knowledge, '/api/ai/jobs':jobs });
+  result.ui.S.meta = { modules:MODULES, teams:TEAMS, knowledge:{ canRead:true, canManage } };
+  result.ui.S.route = 'ai/sales'; result.ui.S.request = 1;
+  return result;
+}
 
 test('ending a session clears retained record data and invalidates pending route renders', () => {
  const {ui,node}=harness();ui.S.data={kind:'records',rows:[{id:'private-fixture'}]};ui.S.settings={privateFixture:true};ui.S.reportData={byAgent:[{id:'private-agent'}]};ui.S.search='Private customer';ui.S.request=7;ui.S.csrf='old-fixture-token';ui.S.meta.modules=MODULES;node('#page').innerHTML='Private fixture content';
@@ -236,6 +247,179 @@ test('visible job details retain evidence and failure but omit provider/model pr
   assert.match(view, /failed/i);
   assert.doesNotMatch(view, /Workers AI|Cloudflare|@cf\/|llama|provider-model|ChatGPT|Claude/);
   assert.equal(ui.S.drawer.data.model, '@cf/meta/llama-3.3-70b-instruct', 'raw server response is preserved');
+});
+
+test('department assistant embeds published collections, exact articles and permitted administration controls', async () => {
+  const { ui, node, calls } = assistantHarness(guidancePage({ articles:[guidanceArticle({ title:'FAQ: <img src=x onerror=alert(1)>', sourceLabel:'Cloudflare guidance' })] }), true);
+  ui.S.route = 'ai/sales?guidance=faq&gq=Engine%20fitment';
+  await ui.renderAI('sales', 1);
+  const page = node('#page').innerHTML;
+  for (const label of ['All guidance','FAQs','Rebuttals','History playbooks','Manage drafts','Upload complete text','Saved revisions']) assert.ok(page.includes(label), label);
+  for (const collection of ['all','faq','rebuttal','history']) assert.ok(page.includes('data-route="ai/sales?guidance='+collection+'&amp;gq=Engine+fitment"'));
+  assert.match(page, /data-route="knowledge\/all\?id=faq-transmission-fitment"/);
+  assert.match(page, /aria-label="Open complete guidance: FAQ: &lt;img/);
+  assert.doesNotMatch(page, /<img src=x|Cloudflare/);
+  assert.match(page, /Only published guidance is available to the assistant/);
+  assert.match(page, /role="search" aria-label="Search published company guidance"/);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.method === 'GET'));
+  const request = new URL(calls.find(call => call.path.startsWith('/api/knowledge?')).path, 'https://example.invalid');
+  assert.equal(request.searchParams.get('collection'), 'faq');
+  assert.equal(request.searchParams.get('q'), 'Engine fitment');
+  assert.equal(request.searchParams.get('page'), '1');
+  assert.ok(calls.every(call => !call.path.includes('/api/admin/knowledge')));
+});
+
+test('limited assistant readers have published search without draft, upload or revision controls', async () => {
+  const { ui, node, calls } = assistantHarness();
+  ui.S.user = { id:'fixture-sales', name:'Sales fixture', role:'sales' };
+  await ui.renderAI('sales', 1);
+  const page = node('#page').innerHTML;
+  assert.match(page, /Transmission fitment/);
+  assert.match(page, /History playbooks/);
+  assert.doesNotMatch(page, /knowledge\/(manage|upload|revisions)|Manage drafts|Upload complete text|Saved revisions/);
+  assert.ok(calls.every(call => call.method === 'GET'));
+});
+
+test('shared admin key retains guidance search and enabled analysis creation with its session requirement', async () => {
+  const { ui, node, calls } = assistantHarness(guidancePage(), true);
+  ui.S.meta.identityMode = 'shared admin key';
+  await ui.renderAI('sales', 1);
+  const page = node('#page').innerHTML;
+  assert.match(page, /Shared-key analyses run while this sign-in is active/);
+  assert.match(page, /Transmission fitment/);
+  assert.match(page, /id="assistant-guidance-search"/);
+  const createButtons = page.match(/<button[^>]*data-action="new-ai"[^>]*>/g);
+  assert.equal(createButtons.length, 2);
+  assert.ok(createButtons.every(button => !button.includes('disabled')));
+  ui.openNewAI('sales', 'leads', 'fixture-lead');
+  assert.match(node('#modal-host').innerHTML, /id="new-ai-form"/);
+  assert.match(node('#modal-host').innerHTML, /value="fixture-lead"/);
+  assert.doesNotMatch(node('#modal-host').innerHTML, /Individual staff sign-in required/);
+  assert.match(node('#modal-host').innerHTML, /<button[^>]*form="new-ai-form"[^>]*>.*Generate analysis<\/button>/);
+  ui.S.drawer = {type:'job', id:'shared-job', data:{id:'shared-job', team:'sales', status:'queued', requiresLiveSession:true}};
+  ui.renderJobDrawer();
+  assert.match(node('#drawer-host').innerHTML, /Keep that sign-in active and use Run analysis now/);
+  assert.match(node('#drawer-host').innerHTML, /<button[^>]*data-action="run-job"[^>]*data-job-id="shared-job"/);
+  assert.doesNotMatch(node('#drawer-host').innerHTML, /<button[^>]*data-action="run-job"[^>]*disabled/);
+  ui.S.drawer.data.status = 'running';
+  ui.renderJobDrawer();
+  assert.match(node('#drawer-host').innerHTML, /use Check and resume analysis after the current processing attempt expires/);
+  assert.match(node('#drawer-host').innerHTML, /<button[^>]*data-action="run-job"[^>]*>.*Check and resume analysis<\/button>/);
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => call.method === 'GET'));
+});
+
+test('assistant guidance search keeps its collection and safely routes Unicode and literal punctuation', async () => {
+  const { ui, node, context, calls } = assistantHarness();
+  ui.S.route = 'ai/sales?guidance=rebuttal';
+  await ui.renderAI('sales', 1);
+  const form = node('#assistant-guidance-search');
+  node('#assistant-guidance-query').value = '  ग्राहक & warranty?  ';
+  let renders = 0, prevented = false;
+  ui.stubRoute(() => { renders++; });
+  await form.onsubmit({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  const query = new URLSearchParams(ui.splitRoute(ui.S.route).query);
+  assert.equal(query.get('guidance'), 'rebuttal');
+  assert.equal(query.get('gq'), 'ग्राहक & warranty?');
+  assert.ok(context.location.hash.startsWith('#/admin/departments/sales?'));
+  assert.equal(renders, 1);
+  assert.equal(calls.length, 2, 'search navigation must not create an analysis');
+});
+
+test('missing knowledge permission and invalid direct filters do not read knowledge storage', async () => {
+  for (const permitted of [false, true]) {
+    const { ui, node, calls } = assistantHarness();
+    ui.S.meta.knowledge.canRead = permitted;
+    if (permitted) ui.S.route = 'ai/sales?guidance=manage&gq='+encodeURIComponent('x'.repeat(121));
+    await ui.renderAI('sales', 1);
+    assert.equal(calls.length, 1);
+    assert.ok(calls[0].path.startsWith('/api/ai/jobs?'));
+    assert.match(node('#page').innerHTML, permitted ? /keep the search to 120 characters/ : /Knowledge access is not available/);
+    assert.match(node('#page').innerHTML, /Team work queue/);
+  }
+});
+
+test('unavailable, denied or unpublished guidance does not break the queue or expose hidden article text', async () => {
+  for (const knowledge of [
+    { __status:503, error:'Guidance storage is unavailable' },
+    { __status:403, error:'Knowledge access denied' },
+    guidancePage({ articles:[guidanceArticle({ status:'draft', title:'Private unpublished fixture' })] }),
+  ]) {
+    const { ui, node } = assistantHarness(knowledge, true);
+    await ui.renderAI('sales', 1);
+    const page = node('#page').innerHTML;
+    assert.match(page, /Your record queue remains available/);
+    assert.match(page, /Team work queue/);
+    assert.doesNotMatch(page, /Private unpublished fixture|data-route="knowledge\/all\?id=/);
+    if (knowledge.__status === 403) assert.doesNotMatch(page, /knowledge\/(manage|upload|revisions)/);
+  }
+});
+
+test('built-in-only and bounded guidance search disclose their real limits', async () => {
+  const { ui, node } = assistantHarness(guidancePage({ storageReady:false, hasMore:true, articles:Array.from({length:8}, (_,index) => guidanceArticle({ id:'faq-'+index, title:'FAQ: guidance '+index })) }));
+  await ui.renderAI('sales', 1);
+  const page = node('#page').innerHTML;
+  assert.match(page, /Saved guidance storage is unavailable/);
+  assert.equal((page.match(/class="assistant-guidance-result"/g) || []).length, 6);
+  assert.match(page, /6 guidance results shown · More results in the collection/);
+  assert.match(page, /Open full collection/);
+  assert.doesNotMatch(page, /FAQ: guidance 6/);
+});
+
+test('late guidance replies cannot replace another view or reveal guidance after permission loss', async () => {
+  for (const changedRoute of [false, true]) {
+    let resolve;
+    const { ui, node } = assistantHarness(() => new Promise(done => { resolve = done; }), true);
+    const pending = ui.renderAI('sales', 1);
+    if (changedRoute) { ui.S.request = 2; node('#page').innerHTML = 'New workspace'; }
+    else ui.S.meta.knowledge = { canRead:false, canManage:false };
+    resolve(guidancePage({ articles:[guidanceArticle({ title:'Restricted late fixture' })] }));
+    await pending;
+    const page = node('#page').innerHTML;
+    assert.doesNotMatch(page, /Restricted late fixture|knowledge\/(manage|upload|revisions)/);
+    if (changedRoute) assert.equal(page, 'New workspace');
+    else assert.match(page, /Knowledge access is not available/);
+  }
+});
+
+test('saved analysis cites exact internal guidance with publication evidence and no untrusted external links', () => {
+  const { ui } = harness();
+  const page = ui.outputHTML({ summary:'Confirm the part code.', knowledge_notice:'This answer uses bounded guidance excerpts.', knowledge_sources:[
+    { id:'fixture/guide?part=1', title:'FAQ: <script>alert(1)</script>', sourceLabel:'Cloudflare internal guidance', sourceUrl:'javascript:alert(1)', version:GUIDANCE_VERSION, publishedAt:null, cited:true },
+    { id:'published-guide', title:'Published buying guidance', sourceLabel:'Reviewed company guidance', sourceUrl:'https://untrusted.invalid/private', version:'b'.repeat(64), publishedAt:'2026-11-28T12:00:00Z', cited:false },
+  ] });
+  assert.match(page, /Published guidance checked for this answer/);
+  assert.match(page, /data-route="knowledge\/all\?id=fixture%2Fguide%3Fpart%3D1"/);
+  assert.match(page, /FAQ: &lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(page, /Cited · AUAPW internal guidance · AUAPW reference/);
+  assert.match(page, /Provided reference · Reviewed company guidance · Published/);
+  assert.match(page, /Saved source version/);
+  assert.ok(page.includes(GUIDANCE_VERSION));
+  assert.match(page, /bounded guidance excerpts/);
+  assert.doesNotMatch(page, /<script>|javascript:|untrusted\.invalid|sourceUrl|knowledge_sources|Cloudflare/);
+});
+
+test('unverified source metadata is withheld instead of rendered as arbitrary output JSON', () => {
+  const { ui } = harness();
+  const page = ui.outputHTML({ summary:'Saved answer.', knowledge_sources:[{ id:'private-id', title:'Do not display this unverified source', sourceLabel:'Fixture', version:'invalid', publishedAt:null }] });
+  assert.match(page, /saved guidance source details could not be verified/);
+  assert.doesNotMatch(page, /Do not display this unverified source|private-id|knowledge_sources|data-route=/);
+});
+
+test('withdrawn knowledge suppresses retained answer text in the drawer and queue', async () => {
+  const job = { id:'withdrawn-job', team:'sales', module:'leads', record_id:'lead-1', status:'completed', knowledgeState:'unavailable', knowledgeNotice:'The cited publication changed. Create a new analysis.', summary:'Stale top-level summary', output:{ summary:'Stale private answer', knowledge_sources:[] } };
+  const { ui, context, node } = assistantHarness(guidancePage(), false, { rows:[job], total:1 });
+  ui.S.drawer = { type:'job', data:job };
+  ui.renderDrawerForTest();
+  const drawer = context.renderedDrawer.body;
+  assert.match(drawer, /Saved answer unavailable/);
+  assert.match(drawer, /cited publication changed/);
+  assert.doesNotMatch(drawer, /Stale private answer|Stale top-level summary|No generated output yet/);
+  await ui.renderAI('sales', 1);
+  assert.match(node('#page').innerHTML, /cited publication changed/);
+  assert.doesNotMatch(node('#page').innerHTML, /Stale private answer|Stale top-level summary/);
 });
 
 test('settings present verified service state under company labels without model identifiers', async () => {

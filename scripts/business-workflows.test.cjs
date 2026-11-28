@@ -66,6 +66,7 @@ function tools(getDashboardMetrics, overrides = {}) {
     '@/lib/admin-auth': { getAdminSession: async () => ({ email: 'admin@example.com' }) },
     '@/lib/admin-metrics': { getDashboardMetrics },
     '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+    '@/lib/knowledge-assistant-tools': { createKnowledgeWorkspaceTools: () => ({}), createKnowledgeAdminTools: () => ({}) },
     '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
     '@/lib/admin-analytics-tools': { createAnalyticsAssistantTools: () => ({}) },
     '@/lib/content-crm-assistant-tools': { createContentCrmAssistantTools: () => ({}) },

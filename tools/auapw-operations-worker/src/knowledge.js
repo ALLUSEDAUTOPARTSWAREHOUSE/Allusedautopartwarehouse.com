@@ -147,6 +147,70 @@ export async function getKnowledgeArticle(env,user,id) {
     return row?article(row):null;
   } catch(error) { storageFailure(error); }
 }
+
+const ASSISTANT_CATEGORIES=Object.freeze({sales:['fitment','sales_objections','payments_quotes'],support:['customer_support','customer_history','returns_disputes'],buying:['sourcing','fitment','part_history'],orders:['shipping_orders','payments_quotes','policies'],disputes:['returns_disputes','policies','customer_history'],reputation:['customer_support','customer_history','marketing_content'],content:['marketing_content','parts_catalog','policies']});
+const SEARCH_STOP=new Set('a an the and or but for from with into that this these those what which when where how why who please help show tell give make model year customer customers record records request requested need needs want wants company auapw'.split(' '));
+function assistantTerms(context){
+ const record=context.record||{};
+ const seed=[context.instruction,record.part_description,record.part_needed,record.name,record.title,record.subject,record.description,record.reason,record.reason_code,record.make,record.model].filter(value=>typeof value==='string').join(' ').normalize('NFKC').toLowerCase();
+ return [...new Set(seed.split(/[^\p{L}\p{N}_-]+/u).filter(term=>term.length>=3&&term.length<=40&&!SEARCH_STOP.has(term)))].slice(0,10);
+}
+function assistantScore(values,terms,categories){return terms.reduce((sum,term)=>sum+(values.title.toLowerCase().includes(term)?6:0)+(values.summary.toLowerCase().includes(term)?3:0)+(values.content.toLowerCase().includes(term)?1:0),categories.includes(values.category)?3:0);}
+function assistantExcerpt(content,terms){
+ if(content.length<=1500)return {content,partial:false};
+ const lower=content.toLowerCase(),positions=terms.map(term=>lower.indexOf(term)).filter(index=>index>=0);let start=positions.length?Math.max(0,Math.min(...positions)-250):0;
+ if(start){const boundary=content.indexOf('\n',start);if(boundary>=start&&boundary<start+200)start=boundary+1;}
+ let end=Math.min(content.length,start+1500);if(end<content.length&&/[\uD800-\uDBFF]/.test(content[end-1]))end--;
+ return {content:content.slice(start,end),partial:start>0||end<content.length};
+}
+
+/** Bounded, deterministic published-only retrieval. Queued jobs retain only the
+ * resulting IDs/versions; current content is loaded again at execution time. */
+export async function retrieveAssistantKnowledge(env,user,context={}){
+ authorized(user);const categories=ASSISTANT_CATEGORIES[context.team]||['general'],terms=assistantTerms(context);
+ const builtin=STARTERS.filter(values=>permitted(values,user)).map(values=>({values,score:assistantScore(values,terms,categories),origin:'builtin'})).filter(item=>item.score>0);
+ let managed=[],storageReady=true;
+ try{
+  const clauses=terms.map(()=>"(CASE WHEN instr(lower(json_extract(a.published_json,'$.title')),?)>0 THEN 6 ELSE 0 END+CASE WHEN instr(lower(json_extract(a.published_json,'$.summary')),?)>0 THEN 3 ELSE 0 END+CASE WHEN instr(lower(json_extract(a.published_json,'$.content')),?)>0 THEN 1 ELSE 0 END)");
+  clauses.push(`CASE WHEN json_extract(a.published_json,'$.category') IN (${categories.map(()=>'?').join(',')}) THEN 3 ELSE 0 END`);
+  const records=await rows(database(env),`SELECT id,published_json,published_at,relevance FROM (SELECT a.id,a.published_json,a.published_at,${clauses.join('+')} AS relevance FROM ops_knowledge_articles a WHERE a.status='published' AND a.published_json IS NOT NULL AND (?=1 OR EXISTS(SELECT 1 FROM json_each(a.published_json,'$.audience') WHERE value=?))) WHERE relevance>0 ORDER BY relevance DESC,published_at DESC,id ASC LIMIT 32`,[...terms.flatMap(term=>[term,term,term]),...categories,rank(user)>=3?1:0,mappedRole(user)]);
+  managed=records.map(row=>({values:{id:row.id,...savedValues(row.published_json)},row,score:Number(row.relevance),origin:'managed'}));
+ }catch(error){if(storageMissing(error)||error?.code==='KNOWLEDGE_STORAGE_UNAVAILABLE')storageReady=false;else storageFailure(error);}
+ const selected=[...builtin,...managed].sort((left,right)=>right.score-left.score||(left.origin===right.origin?0:left.origin==='managed'?-1:1)||String(right.row?.published_at||'').localeCompare(String(left.row?.published_at||''))||left.values.id.localeCompare(right.values.id)).slice(0,4);
+ const articles=await Promise.all(selected.map(async item=>{const current=item.origin==='builtin'?await builtinArticle(item.values):await article(item.row);const excerpt=assistantExcerpt(current.content,terms);return {id:current.id,title:current.title,sourceLabel:current.sourceLabel,sourceUrl:current.sourceUrl,version:current.version,publishedAt:current.publishedAt,collection:/^FAQ:/i.test(current.title)?'faq':current.category==='sales_objections'?'rebuttal':['part_history','customer_history'].includes(current.category)?'history':'all',...excerpt,...(item.row?{publicationGuard:{id:item.row.id,publishedAt:item.row.published_at,publishedJson:item.row.published_json}}:{})};}));
+ return {articles,storageReady,checkedAt:new Date().toISOString(),notice:storageReady?'Only current published guidance permitted for this account is supplied.': 'Managed knowledge storage is unavailable; only permitted built-in published guidance is supplied.'};
+}
+
+export async function assistantKnowledgeCurrent(env,user,sources,cache=new Map()){
+ authorized(user);if(!Array.isArray(sources)||sources.length>4)return false;
+ for(const source of sources){
+  if(!object(source)||typeof source.id!=='string'||!VERSION.test(source.version||''))return false;
+  if(!cache.has(source.id))cache.set(source.id,getKnowledgeArticle(env,user,source.id).then(value=>value?{id:value.id,version:value.version}:null));
+  const current=await cache.get(source.id);if(!current||current.version!==source.version)return false;
+ }
+ return true;
+}
+
+/** A 100-job page can reference 400 articles. Recheck publication/audience in
+ * batches of 90 IDs rather than issuing hundreds of D1 reads. */
+export async function preloadAssistantKnowledge(env,user,sources,cache=new Map()){
+ authorized(user);if(!Array.isArray(sources)||sources.length>400)issue('The assistant reference list is too large.');
+ const ids=[...new Set(sources.filter(source=>object(source)&&typeof source.id==='string').map(source=>source.id))],managed=[];
+ for(const id of ids){
+  if(cache.has(id))continue;
+  if(UUID.test(id)){managed.push(id);continue;}
+  const builtin=STARTERS.find(item=>item.id===id);
+  cache.set(id,builtin&&permitted(builtin,user)?builtinArticle(builtin).then(value=>({id:value.id,version:value.version})):null);
+ }
+ for(let offset=0;offset<managed.length;offset+=90){
+  const batch=managed.slice(offset,offset+90);for(const id of batch)cache.set(id,null);
+  try{
+   const records=await rows(database(env),`SELECT id,published_json,published_at FROM ops_knowledge_articles a WHERE a.id IN (${batch.map(()=>'?').join(',')}) AND a.status='published' AND a.published_json IS NOT NULL AND (?=1 OR EXISTS(SELECT 1 FROM json_each(a.published_json,'$.audience') WHERE value=?))`,[...batch,rank(user)>=3?1:0,mappedRole(user)]);
+   for(const row of records){const current=await article(row);cache.set(current.id,{id:current.id,version:current.version});}
+  }catch(error){if(!storageMissing(error)&&error?.code!=='KNOWLEDGE_STORAGE_UNAVAILABLE')storageFailure(error);}
+ }
+ return cache;
+}
 export async function listKnowledgeDocuments(env,user,params={}) {
   authorized(user,true);
   const input=queryInput(params);

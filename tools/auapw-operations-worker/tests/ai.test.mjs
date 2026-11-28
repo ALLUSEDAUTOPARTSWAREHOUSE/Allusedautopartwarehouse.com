@@ -17,7 +17,13 @@ function ops() {
 }
 const user={id:'staff-1',name:'Example agent',role:'sales'};
 const base={team:'sales',module:'leads',recordId:'lead-1',user,record:{id:'lead-1',status:'new',make:'Toyota',model:'Camry',year:2018}};
-function answer(){return {response:{summary:'The lead is recorded as new.',suggestions:['Confirm the required part and fitment.'],draft:'Please confirm the part you need.',evidence:['record.status'],limitations:['The exact part is not recorded.']},usage:{prompt_tokens:100,completion_tokens:60,total_tokens:160}};}
+function currentAccount(){
+ return {prepare(query){
+  assert.match(query,/^SELECT id,name,role,is_active,must_change_password,totp_enabled FROM users WHERE id=\?$/);
+  return {bind(id){return {async first(){return id===user.id?{...user,is_active:1,must_change_password:0,totp_enabled:1}:null;}};}};
+ }};
+}
+function answer(input){const context=input?JSON.parse(input.messages[1].content):null;return {response:{summary:'The lead is recorded as new.',suggestions:['Confirm the required part and fitment.'],draft:'Please confirm the part you need.',evidence:['record.status',...(context?.knowledge?.length?['knowledge.0.content']:[])],limitations:['The exact part is not recorded.']},usage:{prompt_tokens:100,completion_tokens:60,total_tokens:160}};}
 
 test('context removes sensitive structured fields and contact details from free text',()=>{
   const c=sanitizeAIContext({recordId:'lead-1',record:{id:'lead-1',name:'Example person',email:'person@example.com',password_hash:'secret',session_token:'secret',address:'123 Main Street',status:'new',notes:'Email person@example.com or phone 212-555-0199. Deliver to 123 Main Street.'}});
@@ -49,7 +55,7 @@ test('numeric order and part identifiers remain exact',()=>{
 });
 
 test('same snapshot deduplicates, open events do not defeat deduplication, staff cannot enqueue a higher role team',async()=>{
-  const env={OPS:ops()};
+  const env={OPS:ops(),READ:currentAccount()};
   const a=await enqueueJob(env,base);
   const b=await enqueueJob(env,{...base,activity:[{action:'record_opened',created_at:new Date().toISOString()}]});
   assert.equal(a.created,true);assert.equal(b.created,false);assert.equal(a.job.id,b.job.id);
@@ -58,7 +64,7 @@ test('same snapshot deduplicates, open events do not defeat deduplication, staff
 });
 
 test('automatic queue event records automation as actor and keeps staff ownership separately',async()=>{
-  const env={OPS:ops()};
+  const env={OPS:ops(),READ:currentAccount()};
   const {job}=await enqueueJob(env,{...base,automatic:true});
   const e=env.OPS.sql.prepare("SELECT * FROM events WHERE action='ai_queued'").get();
   assert.equal(e.actor_id,'system');assert.equal(e.actor_name,'Automation');assert.equal(e.actor_role,'system');
@@ -66,7 +72,7 @@ test('automatic queue event records automation as actor and keeps staff ownershi
 });
 
 test('a successful model response persists actual output, token usage, and separate AI actor event',async()=>{
-  let calls=0;const env={OPS:ops(),AI:{async run(model,input){calls++;assert.equal(input.stream,false);assert.equal(input.response_format.type,'json_schema');return answer();}}};
+  let calls=0;const env={OPS:ops(),READ:currentAccount(),AI:{async run(model,input){calls++;assert.equal(input.stream,false);assert.equal(input.response_format.type,'json_schema');return answer(input);}}};
   const {job}=await enqueueJob(env,base);
   const summary=await processJobs(env,{jobId:job.id});
   assert.equal(calls,1);assert.equal(summary.completed,1);
@@ -78,14 +84,14 @@ test('a successful model response persists actual output, token usage, and separ
 });
 
 test('concurrent processors acquire only one lease for a job',async()=>{
-  let calls=0;const env={OPS:ops(),AI:{async run(){calls++;await new Promise(resolve=>setTimeout(resolve,15));return answer();}}};
+  let calls=0;const env={OPS:ops(),READ:currentAccount(),AI:{async run(_model,input){calls++;await new Promise(resolve=>setTimeout(resolve,15));return answer(input);}}};
   const {job}=await enqueueJob(env,base);
   await Promise.all([processJobs(env,{jobId:job.id}),processJobs(env,{jobId:job.id})]);
   assert.equal(calls,1);assert.equal((await getJob(env,job.id)).status,'completed');
 });
 
 test('invalid model output is retried at most three times and never becomes a recommendation',async()=>{
-  let calls=0;const env={OPS:ops(),AI:{async run(){calls++;return {response:'not JSON'};}}};
+  let calls=0;const env={OPS:ops(),READ:currentAccount(),AI:{async run(_model,input){calls++;return {response:'not JSON'};}}};
   const {job}=await enqueueJob(env,base);
   for(let i=0;i<4;i++){
     env.OPS.sql.prepare('UPDATE ai_jobs SET next_attempt_at=NULL WHERE id=?').run(job.id);
@@ -95,7 +101,7 @@ test('invalid model output is retried at most three times and never becomes a re
 });
 
 test('daily budget defers excess jobs without counting an unperformed attempt',async()=>{
-  let calls=0;const env={OPS:ops(),AI_DAILY_BUDGET:'1',AI:{async run(){calls++;return answer();}}};
+  let calls=0;const env={OPS:ops(),READ:currentAccount(),AI_DAILY_BUDGET:'1',AI:{async run(_model,input){calls++;return answer(input);}}};
   await enqueueJob(env,base);
   const second=await enqueueJob(env,{...base,recordId:'lead-2'});
   const report=await processJobs(env,{limit:5});
@@ -106,13 +112,13 @@ test('daily budget defers excess jobs without counting an unperformed attempt',a
 });
 
 test('unavailable AI fails honestly without canned content',async()=>{
-  const env={OPS:ops()};const {job}=await enqueueJob(env,base);
+  const env={OPS:ops(),READ:currentAccount()};const {job}=await enqueueJob(env,base);
   await processJobs(env,{jobId:job.id});
   const result=await getJob(env,job.id);assert.equal(result.status,'failed');assert.equal(result.error_code,'AI_UNAVAILABLE');assert.equal(result.result,null);
 });
 
 test('saved automation daily limit is enforced and cannot exceed the environment cap',async()=>{
-  let calls=0;const env={OPS:ops(),AI_DAILY_BUDGET:'5',AI:{async run(){calls++;return answer();}}};
+  let calls=0;const env={OPS:ops(),READ:currentAccount(),AI_DAILY_BUDGET:'5',AI:{async run(_model,input){calls++;return answer(input);}}};
   env.OPS.sql.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({maxPerDay:1,enabled:true}));
   await enqueueJob(env,base);await enqueueJob(env,{...base,recordId:'lead-2'});
   await processJobs(env,{limit:5});assert.equal(calls,1);assert.equal((await getAIHealth(env)).dailyLimit,1);
@@ -121,7 +127,7 @@ test('saved automation daily limit is enforced and cannot exceed the environment
 });
 
 test('manual-job assignment scope filters before count and pagination without a new-table dependency or provider call',async t=>{
-  let providerCalls=0;const env={OPS:ops(),AI:{async run(){providerCalls++;throw Error('Inference is not part of this authorization test');}}};t.after(()=>env.OPS.sql.close());
+  let providerCalls=0;const env={OPS:ops(),READ:currentAccount(),AI:{async run(){providerCalls++;throw Error('Inference is not part of this authorization test');}}};t.after(()=>env.OPS.sql.close());
   env.OPS.sql.exec('CREATE TABLE record_state(module TEXT,record_id TEXT,assigned_to TEXT,PRIMARY KEY(module,record_id))');
   const cases=[
     {recordId:'lead-source',assigned:undefined},
@@ -148,7 +154,7 @@ test('manual-job assignment scope filters before count and pagination without a 
 });
 
 test('manual-job scope cannot be disabled with a blank identity or widened using an owner argument',async t=>{
-  const env={OPS:ops()};t.after(()=>env.OPS.sql.close());env.OPS.sql.exec('CREATE TABLE record_state(module TEXT,record_id TEXT,assigned_to TEXT,PRIMARY KEY(module,record_id))');
+  const env={OPS:ops(),READ:currentAccount()};t.after(()=>env.OPS.sql.close());env.OPS.sql.exec('CREATE TABLE record_state(module TEXT,record_id TEXT,assigned_to TEXT,PRIMARY KEY(module,record_id))');
   await enqueueJob(env,{...base,recordId:'manual-lead:private'});
   env.OPS.sql.prepare('INSERT INTO record_state VALUES(?,?,?)').run('leads','manual-lead:private','someone-else');
   assert.equal((await listJobs(env,{ownerId:user.id,manualScopeUserId:user.id})).total,0);

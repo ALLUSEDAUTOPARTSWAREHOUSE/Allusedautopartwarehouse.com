@@ -168,6 +168,7 @@ test('all admin models retain identical tools/approval rules and every staff mod
     '@/lib/admin-workflows': load('lib/admin-workflows.ts'), '@/lib/admin-command-policy': clientPolicy('admin-command-policy'),
     '@/lib/crm-policy': clientPolicy('crm-policy'), '@/lib/marketing-policy': clientPolicy('marketing-policy'),
     '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+    '@/lib/knowledge-assistant-tools': { createKnowledgeWorkspaceTools: () => ({}), createKnowledgeAdminTools: () => ({}) },
     '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
     '@/lib/admin-analytics-tools': { createAnalyticsAssistantTools: () => ({}) },
     '@/lib/content-crm-assistant-tools': { createContentCrmAssistantTools: () => ({}) },
@@ -224,6 +225,7 @@ function panelFixture(staffRole, error) {
     '@/lib/admin-workflows': { BUSINESS_WORKFLOWS: [] }, '@/lib/admin-command-policy': { ADMIN_DEPARTMENTS: [] }, '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/lib/ai/model-presets': presets, '@/lib/ai/assistant-transport': { createAssistantTransport: (api, getModel) => ({ api, body: () => ({ model: getModel() }) }) },
     '@/components/admin/assistant-quick-invite': { AssistantQuickInvite: 'AssistantQuickInvite', StaffProvisioningToolCard: 'StaffProvisioningToolCard' },
+      '@/components/knowledge/knowledge-chat': { KnowledgeChatShortcuts: 'KnowledgeChatShortcuts', KnowledgeToolEvidence: 'KnowledgeToolEvidence' },
     '@/components/admin/assistant-quick-invite-client': { isStaffProvisioningResult: () => false },
     '@/lib/staff-provisioning-policy': load('lib/staff-provisioning-policy.ts', { '@/lib/staff-access': load('lib/staff-access.ts') }),
   }
