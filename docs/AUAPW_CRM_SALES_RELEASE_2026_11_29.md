@@ -3,7 +3,7 @@
 Build: `2026.11.29-cloudflare.3`  
 Target: existing Cloudflare Worker `auapw-admin-preview`  
 Application: <https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin>  
-Release status: validated locally; live deployment details are recorded in the accompanying release receipt after upload.
+Release status: **deployed and verified** on November 29, 2026 at **01:47:03 IST** (November 28, 20:17:03 UTC). All traffic is served by version `a7c54f4e-7289-4240-b6c3-293f562d5a63`; deployment `041fdc3c-d67b-4dce-bd4a-e76dd76a97b9`.
 
 ## Open the correct portal
 
@@ -106,4 +106,4 @@ Full authenticated browser layout verification was not completed: local Chromium
 
 Five additive schema files introduce the new OPS storage: chat, dashboard costs, routing/presence, CRM and collaboration. They do not migrate the storefront or identity database. The existing Worker bindings, queue and scheduled trigger are preserved. Deployment requires no Vercel project. The Next.js storefront and its broader account/commerce workflows remain a separate deployment scope.
 
-The release receipt supplies final live version, deployment time, source commit, schema results, package hashes and endpoint verification. Source remains on the existing PR #310 branch; this release does not merge that PR.
+The [deployment receipt](../tools/auapw-operations-worker/release-20261129-sales-crm.json) records the live version, deployment time, source commit, schema results, package hashes and endpoint verification. Implementation source is commit `7cd0b7c16062bd8a514b7896feb885def991c52a`. The live health endpoint reports this exact build. All eight checked private endpoints require sign-in without returning private records. The live sign-in page was visually inspected, and the public Trustpilot links remained available. All 19 new OPS tables were verified after the five additive migrations. Source remains on the existing PR #310 branch; this release does not merge that PR.
