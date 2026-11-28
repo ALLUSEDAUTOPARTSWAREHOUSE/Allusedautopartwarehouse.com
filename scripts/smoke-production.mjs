@@ -20,12 +20,20 @@ const server = spawn(process.execPath, [resolve(root, 'node_modules/next/dist/bi
 })
 const stopped = once(server, 'exit')
 const report = { checkedAt: new Date().toISOString(), origin, mode: 'production', modelRequests: false, requestCredentials: 'none', serverEnvironment: 'Inherited current environment with NODE_ENV=production; probes send no cookies or Authorization header.', results: [], passed: false, serverStopped: false }
-async function probe({ path, method = 'GET', expected, location }) {
+async function probe({ path, method = 'GET', expected, location, host, noindex = /^\/(?:admin|staff)(?:\/|$)/.test(path), canonical, includes = [], excludes = [] }) {
   try {
-    const response = await fetch(origin + path, { method, redirect: 'manual', headers: { origin, ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) }, ...(method === 'POST' ? { body: '{}' } : {}), signal: AbortSignal.timeout(10000) })
+    const response = await fetch(origin + path, { method, redirect: 'manual', headers: { origin, ...(host ? { host } : {}), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) }, ...(method === 'POST' ? { body: '{}' } : {}), signal: AbortSignal.timeout(10000) })
     const actualLocation = response.headers.get('location')
-    await response.arrayBuffer()
-    return { path, method, status: response.status, expected, ...(actualLocation ? { location: actualLocation } : {}), passed: response.status === expected && (!location || actualLocation === location) }
+    const robots = response.headers.get('x-robots-tag') || ''
+    const body = await response.text()
+    const canonicalTag = body.match(/<link\b[^>]*rel="canonical"[^>]*>/)?.[0]
+    const checks = {
+      ...(noindex ? { privateNoindex: robots === 'noindex, nofollow, noarchive' } : {}),
+      ...(canonical ? { canonical: canonicalTag?.match(/href="([^"]+)"/)?.[1] === canonical, publicIndexable: !robots.includes('noindex') } : {}),
+      ...(includes.length ? { expectedContent: includes.every(value => body.includes(value)) } : {}),
+      ...(excludes.length ? { excludedContent: excludes.every(value => !body.includes(value)) } : {}),
+    }
+    return { path, method, ...(host ? { host } : {}), status: response.status, expected, ...(actualLocation ? { location: actualLocation } : {}), ...(Object.keys(checks).length ? { checks } : {}), passed: response.status === expected && (!location || actualLocation === location) && Object.values(checks).every(Boolean) }
   } catch (error) { return { path, method, error: error.name, passed: false } }
 }
 try {
@@ -40,6 +48,17 @@ try {
   }
   if (!ready) throw new Error('The Next.js and Eve production servers did not become ready. Inspect the runtime smoke server log.')
   report.results = await Promise.all([
+    { path: '/robots.txt', expected: 200, includes: ['Allow: /api/product-image/', 'Sitemap: https://www.allusedautopartswarehouse.com/sitemap.xml'], excludes: ['Disallow: /admin', 'Disallow: /staff', 'Disallow: /account'] },
+    { path: '/sitemap.xml', expected: 200, includes: ['https://www.allusedautopartswarehouse.com/parts-guides'], excludes: ['/admin', '/staff', '/account', '/brands/acura/'] },
+    { path: '/sitemaps/not-a-brand', expected: 404 },
+    { path: '/sitemaps/acura?page=0', expected: 400 },
+    { path: '/about', expected: 200, canonical: 'https://www.allusedautopartswarehouse.com/about' },
+    { path: '/used-engines', expected: 200, canonical: 'https://www.allusedautopartswarehouse.com/used-engines' },
+    { path: '/account/login', expected: 200, noindex: true },
+    { path: '/sign-in', expected: 200, noindex: true },
+    { path: '/sign-up', expected: 200, noindex: true },
+    { path: '/invoice/anonymous-smoke', expected: 404, noindex: true },
+    { path: '/', host: 'admin.allusedautopartswarehouse.com', expected: 307, location: '/admin', noindex: true },
     { path: '/admin/login', expected: 200 },
     { path: '/staff/login', expected: 307, location: '/admin/login' },
     { path: '/admin/dashboard', expected: 307, location: '/admin/login' },
@@ -111,7 +130,7 @@ try {
   if (report.results.find(result => result.path === '/eve/v1/info')?.passed) {
     report.results.push(await probe({ path: '/eve/v1/session', method: 'POST', expected: 401 }))
   }
-  report.passed = report.results.length === 66 && report.results.every(result => result.passed)
+  report.passed = report.results.length === 77 && report.results.every(result => result.passed)
 } catch (error) {
   report.error = error.message
 } finally {
