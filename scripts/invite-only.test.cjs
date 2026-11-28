@@ -2,10 +2,10 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { readFileSync } = require('node:fs')
 const ts = require('typescript')
-function load(path, deps) {
+function load(path, deps = {}) {
   const output = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { jsx: ts.JsxEmit.React, module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
   const module = { exports: {} }
-  new Function('require', 'module', 'exports', output)(name => name in deps ? deps[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', output)(name => name in deps ? deps[name] : name === '@/lib/email-sender' ? load('lib/email-sender.ts') : name === '@/lib/request-origin' ? load('lib/request-origin.ts') : require(name), module, module.exports)
   return module.exports
 }
 function invitations() {
@@ -93,6 +93,7 @@ test('customer invite sender uses configured origin, never returns token, and re
     assert.equal(options.react.props.inviteUrl, 'https://store.example/sign-up?invite=test-invite')
     assert.equal(options.react.props.expiresHours, 72)
     assert.equal(options.react.props.siteUrl, 'https://store.example')
+    assert.equal(options.logErrors, false)
     return { ok: accepted }
   }
   try {

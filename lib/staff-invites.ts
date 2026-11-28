@@ -4,7 +4,8 @@ import type { PoolClient } from 'pg'
 import { createElement } from 'react'
 import StaffInviteEmail from '@/emails/staff-invite'
 import { pool } from '@/lib/db'
-import { emailFromAddress, sendReactEmail, type MailResult } from '@/lib/mailer'
+import { sendReactEmail, type MailResult } from '@/lib/mailer'
+import { accountEmailSender } from '@/lib/email-sender'
 
 export const INVITE_TTL_HOURS = 72
 
@@ -66,9 +67,11 @@ export async function revokeStaffInvite(token: string, staffId: string, client?:
 }
 
 export async function sendStaffInviteEmail(params: { email: string; name: string; inviteUrl: string; requestId: string }): Promise<MailResult> {
+  const from = accountEmailSender()
+  if (!from) return { ok: false, deliveryState: 'not_attempted', retryable: true }
   let timeout: ReturnType<typeof setTimeout> | undefined
   const send = sendReactEmail({
-    from: process.env.ADMIN_RESET_FROM || emailFromAddress(),
+    from,
     to: [params.email],
     subject: 'You are invited to the AUAPW team portal',
     react: createElement(StaffInviteEmail, {

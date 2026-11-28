@@ -4,10 +4,10 @@ const { readFileSync } = require('node:fs')
 const { DatabaseSync } = require('node:sqlite')
 const ts = require('typescript')
 
-function load(database) {
+function load(database, file = 'lib/admin-health.ts') {
   const module = { exports: {} }
-  const output = ts.transpileModule(readFileSync('lib/admin-health.ts', 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  new Function('require', 'module', 'exports', output)(name => name === 'server-only' ? {} : name === '@/lib/db' ? { pool: database } : require(name), module, module.exports)
+  const output = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
+  new Function('require', 'module', 'exports', output)(name => name === 'server-only' ? {} : name === '@/lib/db' ? { pool: database } : name === '@/lib/email-sender' ? load(database, 'lib/email-sender.ts') : require(name), module, module.exports)
   return module.exports
 }
 function environment(values, run) {
@@ -33,6 +33,20 @@ test('owner bootstrap and cron requirements describe their actual runtime prereq
     const password = find('ADMIN_PASSWORD'), cron = find('CRON_SECRET')
     assert.equal(password.required, false); assert.match(password.purpose, /saved database password takes precedence/); assert.match(password.purpose, /does not verify sign-in/)
     assert.equal(cron.required, false); assert.match(cron.purpose, /Required when scheduled jobs or automation are enabled/); assert.match(cron.purpose, /reject requests/)
+  })
+})
+
+test('health reveals account-email and upload prerequisites without treating whitespace or a test sender as ready', () => {
+  environment({ ADMIN_RESET_SECRET: ' ', BLOB_READ_WRITE_TOKEN: ' ', ADMIN_RESET_FROM: undefined, EMAIL_FROM: 'onboarding@resend.dev', RESEND_EMAIL_DOMAIN: undefined }, () => {
+    assert.equal(find('ADMIN_RESET_SECRET').set, false)
+    assert.equal(find('BLOB_READ_WRITE_TOKEN').set, false)
+    assert.equal(find('ADMIN_RESET_FROM, EMAIL_FROM or RESEND_EMAIL_DOMAIN').set, false)
+  })
+  environment({ ADMIN_RESET_SECRET: 'not-a-real-secret', BLOB_READ_WRITE_TOKEN: 'not-a-real-token', ADMIN_RESET_FROM: undefined, EMAIL_FROM: 'accounts@example.test' }, () => {
+    assert.equal(find('ADMIN_RESET_SECRET').set, true)
+    assert.equal(find('BLOB_READ_WRITE_TOKEN').set, true)
+    assert.equal(find('ADMIN_RESET_FROM, EMAIL_FROM or RESEND_EMAIL_DOMAIN').set, true)
+    assert.doesNotMatch(JSON.stringify(health.checkEnvironment()), /not-a-real|accounts@example/)
   })
 })
 

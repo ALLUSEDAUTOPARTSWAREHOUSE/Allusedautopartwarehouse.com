@@ -280,14 +280,15 @@ export async function processJobs(env,{limit=5,jobId}={}) {
 }
 
 export async function getAIHealth(env) {
-  const base={binding:!!env.AI,connected:!!env.AI,model:AI_MODEL,draftOnly:true,dailyLimit:await dailyLimit(env),automaticBatchLimit:5,maxAttempts:MAX_ATTEMPTS,externalActions:false};
+  const binding=typeof env.AI?.run==='function';
+  const base={binding,connected:binding,model:AI_MODEL,draftOnly:true,dailyLimit:await dailyLimit(env),automaticBatchLimit:5,maxAttempts:MAX_ATTEMPTS,externalActions:false};
   if(!env.OPS)return {...base,database:false,available:false,error:'Operations database is not connected.'};
   const day=iso().slice(0,10);
   const [counts,usage,last]=await Promise.all([
     env.OPS.prepare('SELECT status,COUNT(*) AS count FROM ai_jobs GROUP BY status').all(),
     env.OPS.prepare('SELECT attempts FROM ai_daily_usage WHERE day=?').bind(day).first(),
-    env.OPS.prepare("SELECT finished_at,model FROM ai_jobs WHERE status='completed' ORDER BY finished_at DESC LIMIT 1").first()
+    env.OPS.prepare("SELECT finished_at,model FROM ai_jobs WHERE status='completed' AND model=? ORDER BY finished_at DESC LIMIT 1").bind(AI_MODEL).first()
   ]);
-  return {...base,database:true,available:!!env.AI,counts:Object.fromEntries((counts.results||[]).map(r=>[r.status,Number(r.count)])),dailyAttempts:Number(usage?.attempts||0),budgetDay:day,lastSuccessfulRun:last?.finished_at||null,inferenceVerified:!!last};
+  return {...base,database:true,available:binding,counts:Object.fromEntries((counts.results||[]).map(r=>[r.status,Number(r.count)])),dailyAttempts:Number(usage?.attempts||0),budgetDay:day,lastSuccessfulRun:last?.finished_at||null,inferenceVerified:binding&&!!last};
 }
 export const aiHealth = getAIHealth;

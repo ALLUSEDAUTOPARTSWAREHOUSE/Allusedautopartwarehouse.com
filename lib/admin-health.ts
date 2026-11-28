@@ -1,5 +1,6 @@
 import "server-only"
 import { pool } from "@/lib/db"
+import { accountEmailSender } from "@/lib/email-sender"
 
 /**
  * Self-check for the admin: which settings are configured (names only, never
@@ -22,7 +23,7 @@ export interface TableCheck {
   error: string | null
 }
 
-const anySet = (...names: string[]) => names.some((n) => Boolean(process.env[n]))
+const anySet = (...names: string[]) => names.some((n) => Boolean(process.env[n]?.trim()))
 
 /** Match staff invitation origin acceptance without fetching the configured host. */
 function invitationOriginConfigured() {
@@ -40,6 +41,9 @@ export function checkEnvironment(): EnvCheck[] {
     { name: "ADMIN_PASSWORD", set: anySet("ADMIN_PASSWORD"), required: false, purpose: "Owner bootstrap/fallback password when no saved administrator password exists. A saved database password takes precedence; presence does not verify sign-in." },
     { name: "BETTER_AUTH_SECRET", set: anySet("BETTER_AUTH_SECRET", "ADMIN_SESSION_SECRET"), required: true, purpose: "Signs admin and customer sessions" },
     { name: "RESEND_API_KEY", set: anySet("RESEND_API_KEY"), required: true, purpose: "Order, quote and daily-report emails" },
+    { name: "ADMIN_RESET_SECRET", set: anySet("ADMIN_RESET_SECRET"), required: false, purpose: "Dedicated secret required for administrator password-reset codes. Session secrets do not substitute for it." },
+    { name: "ADMIN_RESET_FROM, EMAIL_FROM or RESEND_EMAIL_DOMAIN", set: Boolean(accountEmailSender()), required: false, purpose: "Required for staff/customer invitations and administrator password reset. Checks a configured non-test sender; domain verification and delivery still require the email provider." },
+    { name: "BLOB_READ_WRITE_TOKEN", set: anySet("BLOB_READ_WRITE_TOKEN"), required: false, purpose: "Required for private catalog upload, import and recovery. Presence does not verify the target store or its access permissions." },
     { name: "AUAPW_PUBLIC_URL or BETTER_AUTH_URL", set: invitationOriginConfigured(), required: false, purpose: "Required for staff invitation/setup links: explicitly configured HTTPS URL without embedded credentials. Syntax is checked; domain ownership and reachability are not verified." },
     { name: "RESEND_READ_API_KEY", set: anySet("RESEND_READ_API_KEY"), required: false, purpose: "Optional separate Resend credential for email/domain indexes in Communications" },
     { name: "RESEND_RECEIVING_ENABLED", set: process.env.RESEND_RECEIVING_ENABLED === 'true', required: false, purpose: "Enables received-email indexing after Resend receiving is configured for the intended domain" },

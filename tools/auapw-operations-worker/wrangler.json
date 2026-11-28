@@ -2,6 +2,7 @@
   "name": "auapw-admin-preview",
   "main": "src/worker.js",
   "account_id": "c4c262e54ea8804038c2144e003ce0ea",
+  "keep_vars": true,
   "compatibility_date": "2026-11-28",
   "compatibility_flags": [],
   "build": {

@@ -6,8 +6,9 @@ import { searchKnowledge, getKnowledgeArticle, listKnowledgeDocuments, getKnowle
 import { createManualRecord, getManualRecordReceipt, isManualRecordId } from './manual-records.js';
 import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews, getPublicReviewLinks, pruneReviewCache } from './reviews.js';
 import { renderPublicReviewPage } from './review-links-page.js';
+import { SOURCE_COLUMNS } from './schema.js';
 
-export const BUILD = '2026.11.28-unified.3';
+export const BUILD = '2026.11.28-unified.4';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',
@@ -39,6 +40,39 @@ async function queueForRecord(env,user,key,id,record,activity,instruction='',tea
  const m=moduleFor(key,user),team=teamFor(teamKey||m.team,user);const p=await policy(env);
  if(!p.enabled)fail('Assistant automation is paused. An administrator can enable it in Settings.',409);
  return enqueueJob(env,{team:team.key,module:key,recordId:id,user,record,activity,instruction,automatic});
+}
+async function probeSchema(db,tables){
+ if(typeof db?.prepare!=='function')return {ready:false,state:'missing_binding'};
+ const checks=await Promise.allSettled(Object.entries(tables).map(([table,fields])=>rows(db,`SELECT ${fields.map(field=>'"'+table+'"."'+field+'"').join(',')} FROM "${table}" LIMIT 0`)));
+ return {ready:checks.every(check=>check.status==='fulfilled'),state:checks.every(check=>check.status==='fulfilled')?'ready':'storage_unavailable'};
+}
+async function settingsView(env,user){
+ const checkedAt=new Date().toISOString();
+ const sourceTables=Object.fromEntries(MODULES.map(module=>[module.table,SOURCE_COLUMNS[module.table].map(column=>column.key)]));
+ const [history,automationRead,health,source,core,manual,knowledge,reviews]=await Promise.allSettled([
+  rows(env.OPS,'SELECT id,status,details,created_at FROM deploy_checks ORDER BY created_at DESC LIMIT 10'),policy(env),getAIHealth(env),probeSchema(env.READ,sourceTables),
+  probeSchema(env.OPS,{events:['id','actor_id','module','record_id','detail'],record_state:['module','record_id','status','assigned_to','updated_at'],settings:['key','value'],ai_jobs:['id','status','lease_token','lease_expires_at'],ai_daily_usage:['day','attempts']}),
+  probeSchema(env.OPS,{ops_manual_records:['id','module','request_id','payload_hash','record_json','items_json','receipt_json']}),
+  probeSchema(env.OPS,{ops_knowledge_articles:['id','draft_json','published_json','revision'],ops_knowledge_events:['id','article_id','response_json','next_version']}),
+  probeSchema(env.OPS,{ops_review_connections:['provider','revision','config_json'],ops_review_events:['id','next_version','response_json'],ops_review_runs:['id','status','config_revision'],ops_review_cache:['provider','config_revision','expires_at']})
+ ]);
+ const ready=result=>result.status==='fulfilled'&&result.value.ready===true;
+ const automation=automationRead.status==='fulfilled'?automationRead.value:{enabled:false,onOpen:false,maxPerRun:1,maxPerDay:1,configurationReady:false,intervalMinutes:15,externalActions:false};
+ const binding=typeof env.AI?.run==='function',ai=health.status==='fulfilled'?health.value:{binding,available:false,inferenceVerified:false,database:false,externalActions:false};
+ const notice=!ready(core)?'Operations storage could not be verified. Controls are read-only until the connection and required schema are restored.':!automation.configurationReady?'Automation settings are missing or invalid. Processing is paused. An administrator can review and save controls to restore the configuration.':undefined;
+ const integration=(name,available,detail,missing)=>({name,status:available?'connected':'not connected',detail:available?detail:missing,lastChecked:checkedAt});
+ return {readOnly:rank(user)<4||!ready(core),automation,policies:automation,ai:rank(user)>=3?ai:{binding:ai.binding,inferenceVerified:ai.inferenceVerified},notice,checkedAt,
+  integrations:[
+   integration('Staging records',ready(source),'The current source tables and indexed fields are reachable. No customer records were read for this check.','The source binding or required source schema is unavailable. Record lists may not load.'),
+   integration('Existing sign-in',true,'Your current session was verified by the existing authentication service.',''),
+   {name:'AUAPW Assistant service',status:!binding?'not connected':!ready(core)?'storage unavailable':ai.inferenceVerified?'verified':'configured',detail:!binding?'The assistant binding is missing. No live model request was made.':ai.inferenceVerified?`A successful analysis is recorded${ai.lastSuccessfulRun?' at '+ai.lastSuccessfulRun:''}. No model request was made by this check.`:'The assistant binding is present; a successful analysis has not been verified. No model request was made by this check.',lastChecked:checkedAt},
+   integration('Activity & job storage',ready(core),'Required workflow, audit, policy and assistant-job tables are reachable.','The operations binding or required workflow/job schema is unavailable.'),
+   integration('Assistant queue',typeof env.AI_QUEUE?.send==='function','The durable queue binding is present. Delivery was not triggered by this check.','The durable queue binding is missing. Queue delivery has not been verified.'),
+   integration('Manual entry storage',ready(core)&&ready(manual),'Manual lead/order storage and receipt fields are reachable.','Manual entry storage or its workflow dependencies are unavailable.'),
+   integration('Knowledge storage',ready(knowledge),'Managed draft, published-content and revision fields are reachable.','Managed knowledge storage is unavailable. Apply or repair its reviewed operations schema.'),
+   {name:'Customer messaging',status:'not connected',detail:'No automatic external messages are sent.'},
+   {name:'Public reviews',status:ready(reviews)?'setup available':'storage unavailable',detail:ready(reviews)?'Review configuration, history and cache tables are reachable. Open Reviews to check provider credentials and saved listing status.':'Review connection storage is unavailable. Apply or repair its reviewed operations schema.',lastChecked:checkedAt}
+  ],checks:rank(user)>=3&&history.status==='fulfilled'?history.value:[],configuration:{sourceReady:ready(source),operationsReady:ready(core),manualReady:ready(core)&&ready(manual),knowledgeReady:ready(knowledge),reviewsReady:ready(reviews),automationReady:automation.configurationReady,queueBinding:typeof env.AI_QUEUE?.send==='function'},sourceMutations:false,externalActions:false,identityMode:user.email==='break-glass@local'?'shared admin key':'individual account'};
 }
 async function handleApi(request,env,ctx,url){
  const path=url.pathname,headers=new Headers();
@@ -142,12 +176,11 @@ async function handleApi(request,env,ctx,url){
   requireRank(user,3);const pending=await listJobs(env,{status:'queued',pageSize:5});if(env.AI_QUEUE){for(const job of pending.rows)await dispatchJob(env,job.id);return json({ok:true,status:'queued',count:pending.rows.length},202,headers);}return json(await processJobs(env,{limit:1}),200,headers);
  }
  if(path==='/api/settings'&&request.method==='GET'){
-  const checks=await rows(env.OPS,'SELECT id,status,details,created_at FROM deploy_checks ORDER BY created_at DESC LIMIT 10');const automation=await policy(env);const aiHealth=await getAIHealth(env);
-  return json({readOnly:rank(user)<4,automation,policies:automation,ai:rank(user)>=3?aiHealth:{binding:aiHealth.binding,inferenceVerified:aiHealth.inferenceVerified},integrations:[{name:'Staging records',status:'connected',detail:'Orders, leads, inventory, customers, staff, support and supplier records.'},{name:'Existing sign-in',status:'connected',detail:'Existing admin key or individual staff password and two-factor authentication.'},{name:'AUAPW Assistant service',status:checks.some(x=>x.id==='ai-runtime'&&x.status==='passed')?'verified':'configured',detail:'Seven department assistants; drafts and recommendations only.'},{name:'Activity & job storage',status:'connected',detail:'Durable activity history, workflow outcomes and assistant jobs.'},{name:'Customer messaging',status:'not connected',detail:'No automatic external messages are sent.'},{name:'Public reviews',status:'setup available',detail:'Open Reviews for each provider’s saved connection status, official links and authorized review reads.'}],checks:rank(user)>=3?checks:[],sourceMutations:false,externalActions:false,identityMode:user.email==='break-glass@local'?'shared admin key':'individual account'},200,headers);
+  return json(await settingsView(env,user),200,headers);
  }
  if(path==='/api/settings'&&request.method==='PATCH'){
-  requireRank(user,4);const input=await body(request),p=input.automation||input.policies||input;const old=await policy(env),next={...old};for(const k of ['enabled','onOpen'])if(typeof p[k]==='boolean')next[k]=p[k];if(p.maxPerDay!==undefined)next.maxPerDay=Math.max(1,Math.min(200,Math.floor(Number(p.maxPerDay)||200)));if(p.maxPerRun!==undefined)next.maxPerRun=Math.max(1,Math.min(5,Math.floor(Number(p.maxPerRun)||5)));
-  const e=eventStatement(env,user,'automation_settings_changed','','','saved',JSON.stringify(next));await env.OPS.batch([env.OPS.prepare("UPDATE settings SET value=?,updated_by=?,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE key='automation'").bind(JSON.stringify(next),user.id),e.statement]);return json({ok:true,automation:next,policies:next},200,headers);
+  requireRank(user,4);const input=await body(request),p=input.automation||input.policies||input;if(!p||typeof p!=='object'||Array.isArray(p))fail('Enter valid automation settings.');const old=await policy(env),next={...old,configurationReady:true};for(const k of ['enabled','onOpen'])if(p[k]!==undefined){if(typeof p[k]!=='boolean')fail('Choose a valid automation setting.');next[k]=p[k];}for(const [k,max] of [['maxPerDay',200],['maxPerRun',5]])if(p[k]!==undefined){if(!Number.isInteger(p[k])||p[k]<1||p[k]>max)fail(`Enter ${k} as a whole number from 1 to ${max}.`);next[k]=p[k];}
+  const e=eventStatement(env,user,'automation_settings_changed','','','saved',JSON.stringify(next));await env.OPS.batch([env.OPS.prepare("INSERT INTO settings(key,value,updated_by) VALUES('automation',?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')").bind(JSON.stringify(next),user.id),e.statement]);return json({ok:true,automation:next,policies:next},200,headers);
  }
  return json({error:'Endpoint not found.'},404,headers);
 }

@@ -46,9 +46,11 @@
     }
   },
   "annotations": {
-    "workers/message": "AUAPW portal: durable manual leads and unpaid orders; verified customer review links and provider setup; role-scoped forms and audited retries."
+    "workers/message": "AUAPW portal: final access, concurrency, session and configuration fixes; verified deployment parity and preserved provider settings."
   },
   "keep_bindings": [
-    "secret_text"
+    "secret_text",
+    "plain_text",
+    "json"
   ]
 }

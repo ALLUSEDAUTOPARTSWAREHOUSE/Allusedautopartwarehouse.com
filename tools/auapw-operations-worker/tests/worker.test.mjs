@@ -110,6 +110,52 @@ test('anonymous requests cannot read any protected API or business table',async 
   assert.equal(f.ops.prepare('SELECT count(*) n FROM events').get().n,0);
 });
 
+test('inactive accounts and inherited object-property role names cannot enter protected APIs',async t=>{
+ for(const user of [{...USERS.admin,is_active:0},{...USERS.admin,is_active:false},...['toString','constructor','__proto__','valueOf','unknown'].map(role=>({...USERS.admin,role}))]){
+  const f=fixture(user);t.after(()=>f.close());
+  for(const path of ['/api/session','/api/meta','/api/records/users','/api/records/orders/order-1?track=0','/api/activity','/api/settings'])assert.equal((await f.call(path)).response.status,401,`${user.role}: ${path}`);
+  assert.equal(f.env.READ.queries.length,0);assert.equal(f.ops.prepare('SELECT count(*) n FROM events').get().n,0);
+ }
+});
+
+test('settings derive connection readiness from current bindings and zero-row schema probes',async t=>{
+ const f=fixture(USERS.admin);t.after(()=>f.close());
+ f.ops.prepare('INSERT INTO deploy_checks(id,status,details) VALUES(?,?,?)').run('ai-runtime','passed','Historical fixture success');
+ const initial=await f.call('/api/settings');assert.equal(initial.response.status,200);assert.equal(initial.data.configuration.sourceReady,true);assert.equal(initial.data.configuration.operationsReady,true);assert.equal(initial.data.configuration.manualReady,false);assert.equal(initial.data.configuration.knowledgeReady,false);assert.equal(initial.data.configuration.reviewsReady,false);
+ assert.equal(initial.data.integrations.find(item=>item.name==='AUAPW Assistant service').status,'not connected');assert.equal(initial.data.integrations.find(item=>item.name==='Assistant queue').status,'not connected');
+ assert.ok(f.env.READ.queries.every(item=>item.query.endsWith('LIMIT 0')));
+ for(const schema of ['manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql'])f.ops.exec(readFileSync(new URL('../'+schema,import.meta.url),'utf8'));
+ let externalCalls=0;f.env.AI={async run(){externalCalls++;throw Error('Settings must not invoke inference');}};f.env.AI_QUEUE={async send(){externalCalls++;throw Error('Settings must not send queued work');}};
+ const configured=(await f.call('/api/settings')).data;assert.equal(configured.configuration.manualReady,true);assert.equal(configured.configuration.knowledgeReady,true);assert.equal(configured.configuration.reviewsReady,true);assert.equal(configured.configuration.queueBinding,true);assert.equal(configured.integrations.find(item=>item.name==='AUAPW Assistant service').status,'configured');assert.equal(externalCalls,0);
+ f.source.exec('ALTER TABLE parts_requests DROP COLUMN part_description');
+ const broken=(await f.call('/api/settings')).data;assert.equal(broken.configuration.sourceReady,false);assert.equal(broken.integrations.find(item=>item.name==='Staging records').status,'not connected');
+});
+
+test('settings remain diagnostic and read-only when operations storage is disconnected',async t=>{
+ const f=fixture(USERS.admin);t.after(()=>f.close());delete f.env.OPS;
+ const result=await f.call('/api/settings');assert.equal(result.response.status,200);assert.equal(result.data.readOnly,true);assert.equal(result.data.configuration.operationsReady,false);assert.equal(result.data.automation.enabled,false);assert.equal(result.data.automation.configurationReady,false);assert.match(result.data.notice,/read-only/);
+ assert.equal(result.data.integrations.find(item=>item.name==='Activity & job storage').status,'not connected');
+});
+
+test('missing or invalid automation configuration pauses processing and an explicit save restores a durable policy',async t=>{
+ const f=fixture(USERS.admin);t.after(()=>f.close());let calls=0;f.env.AI_QUEUE={async send(){calls++;}};
+ for(const stored of [null,'{broken',JSON.stringify({}),JSON.stringify({enabled:'yes',onOpen:true,maxPerDay:200,maxPerRun:5})]){
+  f.ops.prepare("DELETE FROM settings WHERE key='automation'").run();if(stored!==null)f.ops.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('automation',stored);
+  const settings=(await f.call('/api/settings')).data;assert.equal(settings.automation.enabled,false);assert.equal(settings.automation.onOpen,false);assert.equal(settings.configuration.automationReady,false);assert.match(settings.notice,/missing or invalid/);
+  const create=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-1'}});assert.equal(create.response.status,409);assert.equal(calls,0);
+ }
+ f.ops.prepare("DELETE FROM settings WHERE key='automation'").run();
+ const desired={enabled:false,onOpen:false,maxPerDay:5,maxPerRun:1};const saved=await f.call('/api/settings',{method:'PATCH',body:{policies:desired}});assert.equal(saved.response.status,200);assert.equal(saved.data.automation.configurationReady,true);
+ const stored=JSON.parse(f.ops.prepare("SELECT value FROM settings WHERE key='automation'").get().value);assert.equal(stored.maxPerDay,5);assert.equal(stored.enabled,false);
+ assert.equal((await f.call('/api/settings')).data.configuration.automationReady,true);assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='automation_settings_changed'").get().n,1);
+});
+
+test('automation settings reject out-of-range or noninteger budgets instead of increasing them silently',async t=>{
+ const f=fixture(USERS.admin);t.after(()=>f.close());
+ for(const policies of [{maxPerDay:0},{maxPerDay:201},{maxPerDay:1.5},{maxPerDay:'5'},{maxPerRun:0},{maxPerRun:6},{maxPerRun:1.5},{enabled:'false'}])assert.equal((await f.call('/api/settings',{method:'PATCH',body:{policies}})).response.status,400);
+ assert.equal(JSON.parse(f.ops.prepare("SELECT value FROM settings WHERE key='automation'").get().value).maxPerDay,1);assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='automation_settings_changed'").get().n,0);
+});
+
 test('mandatory password change and TOTP enrollment deny API data server-side',async t=>{
   for(const flag of ['mustChangePassword','mustEnrolTotp']) {
     const f=fixture(USERS.admin,{[flag]:true});t.after(()=>f.close());

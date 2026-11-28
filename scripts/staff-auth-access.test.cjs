@@ -9,7 +9,7 @@ const ts = require('typescript')
 function load(file, dependencies = {}) {
   const module = { exports: {} }
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
-  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name === '@/lib/email-sender' ? load('lib/email-sender.ts') : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const previousEnv = Object.fromEntries(['ADMIN_SESSION_SECRET', 'BETTER_AUTH_SECRET', 'ADMIN_PASSWORD', 'ADMIN_EMAIL'].map(key => [key, process.env[key]]))

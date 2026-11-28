@@ -144,7 +144,7 @@ npm run check
 
 The build generates the canonical reference module, embeds the native knowledge
 UI in the existing CSP-nonced page, checks the combined browser script, and copies
-eight Worker modules into `dist/`. `dist/manifest.json` records their SHA-256
+twelve Worker modules into `dist/`. `dist/manifest.json` records their SHA-256
 hashes; `dist/deployment.json` contains the reviewed binding metadata. Generated
 `dist/`, `src/ui.js`, local environment files, and Wrangler state are ignored by
 Git. The generation source remains in version control.
@@ -157,6 +157,31 @@ transaction rollback, concurrent retries, lost acknowledgments, immutable
 snapshots, missing storage, and additive migration replay. No live credentials,
 source records, provider calls, or live database writes are used by these tests.
 The deployment owner runs and records the complete Worker suite before rollout.
+
+### Deployment configuration verification
+
+The build checks both deployment files against `preserved-runtime.json` before
+generating any upload. It verifies the account, Worker, separate source and
+operations database IDs, sign-in service, assistant binding, durable queue and
+consumer limits, cron schedule, compatibility flags, and log/trace configuration.
+A matching binding name alone is insufficient. A mismatched resource or optional
+variable value stops packaging.
+
+API uploads preserve existing secret, text and JSON bindings. Wrangler uses
+`keep_vars: true` to preserve dashboard variables. Explicit non-secret variables,
+if added to the source configuration, must have identical values in both files;
+secret values must never be committed. `dist/manifest.json` records the validated
+configuration and module hashes without credential values. The syntax check now
+includes all application and build JavaScript modules.
+
+The GitHub verification workflow runs a separate Node 24 Worker regression and
+syntax job, alongside the existing Next.js checks. It needs no deployment secrets
+and does not apply migrations or publish an application.
+
+Settings now probes the live bindings and required schema with zero-row queries.
+It distinguishes missing storage from a connected service and reports provider
+setup separately. Missing or malformed automation settings pause processing;
+an administrator can review and save valid settings to restore the policy.
 
 ## Additive rollout and recovery
 

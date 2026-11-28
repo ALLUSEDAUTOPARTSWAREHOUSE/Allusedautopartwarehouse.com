@@ -1,5 +1,7 @@
 {
   "worker": "auapw-admin-preview",
+  "accountId": "c4c262e54ea8804038c2144e003ce0ea",
+  "authenticationService": "auapw-staging",
   "previousVersion": "7a1278d6-5cf4-4078-98e0-fc754e7b4b78",
   "queue": "auapw-admin-ai",
   "consumer": {

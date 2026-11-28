@@ -7,7 +7,7 @@
     "build": "node scripts/build.mjs",
     "pretest": "node scripts/build.mjs",
     "test": "node --test tests/*.test.mjs",
-    "check": "node --check src/worker.js && node --check src/data.js && node --check src/ai.js && node --check src/staging-auth.js && node --check src/knowledge.js && node --check src/knowledge-ui.js && node --check src/manual-records.js && node --check src/reviews.js && node --check src/reviews-providers.js && node --check src/reviews-ui.js && node --check src/review-links-page.js"
+    "check": "node scripts/check.mjs"
   },
   "engines": {
     "node": ">=24"

@@ -32,7 +32,7 @@ test('private admin/staff paths never mount public telemetry or customer scripts
     '@vercel/analytics/next': { Analytics: 'Analytics' }, '@vercel/speed-insights/next': { SpeedInsights: 'SpeedInsights' },
     '@/lib/public-site-privacy': privacy,
   })
-  for (const path of ['/admin', '/admin/team', '/staff', '/staff/login', '/staff/accept-invite?token=secret', '/%73taff/accept-invite', null]) {
+  for (const path of ['/admin', '/admin/team', '/staff', '/staff/login', '/staff/accept-invite?token=secret', '/%73taff/accept-invite', '/sign-up?invite=secret', '/sign-in', '/account/login?invite=secret', '/customer/dashboard', null]) {
     pathname = path
     assert.equal(privacy.isPrivatePortalPath(path), true)
     assert.equal(ui.PublicSiteOnly({ children: 'third-party-script' }), null)
@@ -55,6 +55,7 @@ test('invitation sender uses AUAPW setup/login links, bounded expiry and a provi
   const api = load('lib/staff-invites.ts', {
     'server-only': {}, '@/lib/db': { pool: {} }, '@/emails/staff-invite': { default: () => null },
     '@/lib/mailer': { emailFromAddress: () => 'AUAPW <team@example.test>', sendReactEmail: async input => { sent.push(input); return outcome } },
+    '@/lib/email-sender': { accountEmailSender: () => 'AUAPW <team@example.test>' },
   })
   const inviteUrl = 'https://portal.example.test/staff/accept-invite#token=local-test-token&staff=staff_1'
   const requestId = '11111111-1111-4111-8111-111111111111'

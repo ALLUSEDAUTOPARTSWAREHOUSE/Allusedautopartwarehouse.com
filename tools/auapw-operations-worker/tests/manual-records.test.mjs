@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {SOURCE_COLUMNS} from '../src/schema.js';
 import {createManualRecord,getManualRecordReceipt,manualCapabilities,countManualRecords} from '../src/manual-records.js';
-import {listRecords,readRecord,relatedRecords,applyAction,recordActivity,activityList,overview,metaModules} from '../src/data.js';
+import {listRecords,readRecord,relatedRecords,applyAction,recordActivity,activityList,reports,overview,metaModules} from '../src/data.js';
 
 const users={
  sales:{id:'sales-1',name:'Synthetic Sales',role:'sales'},
@@ -255,6 +255,43 @@ test('manual reassignment revokes former assignee reads, history, workflow updat
  assert.equal((await readRecord(f.env,users.other,'leads',saved.recordId)).workflow_assigned_to,users.other.id);
  for(const work of [()=>readRecord(f.env,users.sales,'leads',saved.recordId),()=>recordActivity(f.env,users.sales,'leads',saved.recordId),()=>applyAction(f.env,users.sales,'leads',saved.recordId,{action:'add_note',note:'No longer mine'})])await assert.rejects(work,error=>error.status===404);
  await assert.rejects(getManualRecordReceipt(f.env,users.sales,input.requestId),error=>error.status===403);await assert.rejects(createManualRecord(f.env,users.sales,'leads',input),error=>error.status===403);assert.equal(f.count('ops_manual_records'),1);
+});
+
+test('global activity, report totals and dashboard history revoke retained manual notes after reassignment',async t=>{
+ const f=fixture();t.after(()=>f.close());const saved=await createManualRecord(f.env,users.sales,'leads',request(lead()));
+ await applyAction(f.env,users.sales,'leads',saved.recordId,{action:'add_note',note:'Private former-assignee fixture note'});
+ assert.equal((await activityList(f.env,users.sales,params({search:saved.recordId}))).total,2);
+ await applyAction(f.env,users.manager,'leads',saved.recordId,{action:'assign',assignedTo:users.other.id});
+ assert.equal((await activityList(f.env,users.sales,params({search:saved.recordId}))).total,0);
+ assert.equal((await activityList(f.env,users.sales,params({search:'Private former-assignee'}))).rows.length,0);
+ assert.equal((await reports(f.env,users.sales,params({}))).summary.total_events,0);
+ const dashboard=await overview(f.env,users.sales);assert.equal(dashboard.activity.length,0);assert.equal(dashboard.report.summary.total_events,0);
+ const audit=await activityList(f.env,users.manager,params({search:saved.recordId}));assert.equal(audit.total,3);assert.ok(audit.rows.some(row=>row.detail==='Private former-assignee fixture note'));
+});
+
+test('global activity also respects current workspace permissions after a role downgrade',async t=>{
+ const f=fixture();t.after(()=>f.close());
+ f.ops.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,detail) VALUES(?,?,?,?,?,?,?,?)').run('old-refund-note',users.sales.id,users.sales.name,'manager','note_added','refunds','refund-fixture','Restricted refund fixture note');
+ f.ops.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,detail) VALUES(?,?,?,?,?,?,?,?)').run('session-event',users.sales.id,users.sales.name,'sales','signed_out','','','Session action');
+ const activity=await activityList(f.env,users.sales,params({}));assert.equal(activity.total,1);assert.equal(activity.rows[0].id,'session-event');
+ assert.equal((await reports(f.env,users.sales,params({module:'refunds'}))).summary.total_events,0);
+ assert.equal((await activityList(f.env,users.manager,params({}))).total,2);
+});
+
+test('source workflow saves preserve a concurrent owner change and report a conflict without a false audit',async t=>{
+ const f=fixture();t.after(()=>f.close());f.insertSource('parts_requests',{id:'source-lead',name:'Source customer',status:'new'});
+ await applyAction(f.env,users.sales,'leads','source-lead',{action:'assign',assignedTo:users.sales.id});
+ f.setBeforeBatch(()=>f.ops.prepare('UPDATE record_state SET assigned_to=?,assigned_name=? WHERE module=? AND record_id=?').run(users.other.id,users.other.name,'leads','source-lead'));
+ await assert.rejects(applyAction(f.env,users.sales,'leads','source-lead',{action:'set_status',status:'confirmed'}),error=>error.status===409);
+ const state=f.ops.prepare('SELECT * FROM record_state WHERE module=? AND record_id=?').get('leads','source-lead');assert.equal(state.assigned_to,users.other.id);assert.equal(state.status,'unreviewed');assert.equal(f.count('events'),1);
+ assert.equal(f.source.prepare('SELECT status FROM parts_requests WHERE id=?').get('source-lead').status,'new');
+});
+
+test('simultaneous first source-record claims cannot overwrite the winning owner',async t=>{
+ const f=fixture();t.after(()=>f.close());f.insertSource('parts_requests',{id:'unclaimed-lead',name:'Unclaimed customer',status:'new'});
+ const results=await Promise.allSettled([applyAction(f.env,users.sales,'leads','unclaimed-lead',{action:'assign',assignedTo:users.sales.id}),applyAction(f.env,users.other,'leads','unclaimed-lead',{action:'assign',assignedTo:users.other.id})]);
+ assert.equal(results.filter(result=>result.status==='fulfilled').length,1);assert.equal(results.find(result=>result.status==='rejected').reason.status,409);
+ const saved=results.find(result=>result.status==='fulfilled').value.record;assert.equal(f.ops.prepare('SELECT assigned_to FROM record_state WHERE record_id=?').get('unclaimed-lead').assigned_to,saved.workflow_assigned_to);assert.equal(f.count('events'),1);
 });
 
 test('a concurrent manager reassignment cannot be overwritten by a limited-role status change or note',async t=>{

@@ -55,7 +55,7 @@ function harness(responses = {}) {
       allTeams, buildNav, cell, recordCell, renderRecords, renderOverview, renderDepartments,
       renderSettings, renderAI, renderRoute, renderJobDrawer, outputHTML, reportHTML,
       activityTableRow, openActivity, openAgentReport, workspaceTabs, getMotionState,
-      applyMotionPreference, toggleMotion, columnsFor, api,
+      applyMotionPreference, toggleMotion, columnsFor, api, showAuth,
       renderDrawerForTest() { const original = drawDrawer; drawDrawer = (body,title,header) => { globalThis.renderedDrawer = {body,title,header}; }; renderJobDrawer(); drawDrawer = original; },
       stubKnowledge(callback) { globalThis.renderKnowledgeWorkspace = callback; },
       stubRoute(callback) { renderRoute = callback; },
@@ -73,6 +73,26 @@ const MODULES = ['leads','orders','parts','tickets','customers','users','supplie
 
 const TEAMS = ['sales','support','buying','orders','disputes','reputation','content']
   .map(key => ({ key, label: key + ' AI', description: 'Record recommendations.', modules: ['leads','orders','tickets','parts'] }));
+
+test('ending a session clears retained record data and invalidates pending route renders', () => {
+ const {ui,node}=harness();ui.S.data={kind:'records',rows:[{id:'private-fixture'}]};ui.S.settings={privateFixture:true};ui.S.reportData={byAgent:[{id:'private-agent'}]};ui.S.search='Private customer';ui.S.request=7;ui.S.csrf='old-fixture-token';ui.S.meta.modules=MODULES;node('#page').innerHTML='Private fixture content';
+ ui.showAuth('Session ended');
+ assert.equal(ui.S.user,null);assert.equal(ui.S.csrf,'');assert.equal(ui.S.data,null);assert.equal(ui.S.settings,null);assert.equal(ui.S.reportData,null);assert.equal(ui.S.search,'');assert.equal(ui.S.meta.modules.length,0);assert.equal(ui.S.request,8);assert.equal(ui.S.authEpoch,1);assert.equal(node('#page').innerHTML,'');
+});
+
+test('late success and unauthorized replies from an old session cannot update or sign out the current user', async () => {
+ for(const reply of [{csrf:'old-token',rows:[{id:'private-fixture'}]},{__status:401,error:'Old session expired'}]){
+  let resolve;const {ui}=harness({'/api/delayed':()=>new Promise(done=>{resolve=done})});const pending=ui.api('/api/delayed');
+  ui.S.user={id:'new-fixture-user',name:'New user',role:'sales'};ui.S.csrf='new-token';
+  resolve(reply);await assert.rejects(pending,error=>error.code==='SESSION_CHANGED');assert.equal(ui.S.user.id,'new-fixture-user');assert.equal(ui.S.csrf,'new-token');
+ }
+});
+
+test('a session reset rejects a late reply even when the same account signs in again', async () => {
+ let resolve;const {ui}=harness({'/api/delayed':()=>new Promise(done=>{resolve=done})});const user=ui.S.user,pending=ui.api('/api/delayed');
+ ui.showAuth();ui.S.user=user;ui.S.csrf='new-session-token';resolve({csrf:'old-session-token'});
+ await assert.rejects(pending,error=>error.code==='SESSION_CHANGED');assert.equal(ui.S.csrf,'new-session-token');
+});
 
 test('company aliases and every legacy native module remain addressable', () => {
   const { ui } = harness();
