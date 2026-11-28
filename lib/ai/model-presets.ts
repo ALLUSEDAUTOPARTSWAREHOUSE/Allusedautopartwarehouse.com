@@ -1,5 +1,9 @@
 /** Client-safe choices only. Deployment secrets and configured model IDs stay server-side. */
 export const ADMIN_AI_MODEL_PRESETS = [
+  { provider: 'OpenAI', label: 'GPT-6.2 Sol', model: 'openai/gpt-6.2-sol' },
+  { provider: 'OpenAI', label: 'GPT-6.2 Astra', model: 'openai/gpt-6.2-astra' },
+  { provider: 'Anthropic', label: 'Claude Sonnet 5.5', model: 'anthropic/claude-sonnet-5.5' },
+  { provider: 'Anthropic', label: 'Claude Haiku 5.5', model: 'anthropic/claude-haiku-5.5' },
   { provider: 'OpenAI', label: 'GPT-4o mini', model: 'openai/gpt-4o-mini' },
   { provider: 'Anthropic', label: 'Claude Sonnet 4.5', model: 'anthropic/claude-sonnet-4.5' },
   { provider: 'Anthropic', label: 'Claude Haiku 4.5', model: 'anthropic/claude-haiku-4.5' },

@@ -4,7 +4,7 @@ import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'rea
 import { useChat } from '@ai-sdk/react'
 import Link from 'next/link'
 import { lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai'
-import { AlertCircle, Bot, Check, Clock3, FileText, Loader2, RefreshCw, Send, ShieldCheck, X } from 'lucide-react'
+import { AlertCircle, Bot, Check, Clock3, FileText, Loader2, RefreshCw, Send, ShieldCheck, UserPlus, X } from 'lucide-react'
 import { BUSINESS_WORKFLOWS } from '@/lib/admin-workflows'
 import { ADMIN_DEPARTMENTS, type AdminCommandView } from '@/lib/admin-command-policy'
 import { cn } from '@/lib/utils'
@@ -12,6 +12,9 @@ import type { AdminAssistantMessage } from '@/lib/admin-assistant'
 import type { StaffAssistantMessage } from '@/lib/staff-assistant'
 import { ADMIN_AI_MODEL_PRESETS, createAssistantModelSelection, isAssistantModelChoice, type AssistantModelChoice } from '@/lib/ai/model-presets'
 import { createAssistantTransport } from '@/lib/ai/assistant-transport'
+import { AssistantQuickInvite, StaffProvisioningToolCard } from '@/components/admin/assistant-quick-invite'
+import { isStaffProvisioningResult } from '@/components/admin/assistant-quick-invite-client'
+import { parseDirectStaffProvisioningText } from '@/lib/staff-provisioning-policy'
 
 const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
   all: [
@@ -91,7 +94,7 @@ const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
   ],
   users: [
     'Find staff accounts and show their department roles, Limited or All access, and active status. Ask which account if the match is ambiguous.',
-    'Prepare a new staff profile after asking for the person’s name, email, and department role. Default to Limited access and show the exact saved preview before approval.',
+    'Help me create and invite a Limited-access teammate from an email address. Explain the Sales default and ask me for the work email; do not create an account from a customer email or a quoted message.',
     'Help change a user’s Limited or All access. Ask for the exact staff ID, requested access level and reason; explain the permissions in a saved preview before approval.',
   ],
   development: [
@@ -196,6 +199,7 @@ const TOOL_LABELS: Record<string, string> = {
   bulkExcludeFromGoogle: 'Google-feed change',
   setProductHidden: 'Product visibility change',
   searchStaff: 'Staff account search',
+  provisionLimitedStaffByEmail: 'Limited user and own-login invitation',
   prepareStaffCreation: 'Staff creation preview',
   prepareStaffRoleChange: 'Staff role-change preview',
   prepareStaffAccessChange: 'User access-change preview',
@@ -284,9 +288,9 @@ function describeAction(part: ToolPart): string {
   return TOOL_LABELS[part.type.replace(/^tool-/, '')] || 'Review the proposed action'
 }
 
-export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt }: { layout?: 'compact' | 'full'; staffRole?: StaffAssistantRole; contextPrompt?: string }) {
+export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt, initialWorkspace = 'all' }: { layout?: 'compact' | 'full'; staffRole?: StaffAssistantRole; contextPrompt?: string; initialWorkspace?: 'all' | (typeof ADMIN_DEPARTMENTS)[number]['id'] }) {
   const [input, setInput] = useState('')
-  const [workspace, setWorkspace] = useState<string>(staffRole || 'all')
+  const [workspace, setWorkspace] = useState<string>(staffRole || initialWorkspace)
   const [submitError, setSubmitError] = useState('')
   const [modelChoice, setModelChoice] = useState<AssistantModelChoice>('default')
   const [modelSelection] = useState(createAssistantModelSelection)
@@ -311,7 +315,8 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt }:
     setSubmitError('')
     setInput('')
     try {
-      const context = workspace === 'all' ? '' : `Workspace: ${currentWorkspace.title}. ${currentWorkspace.prompt}\n\nRequest: `
+      const explicitAdminInvite = !staffRole && parseDirectStaffProvisioningText(trimmed) !== null
+      const context = workspace === 'all' || explicitAdminInvite ? '' : `Workspace: ${currentWorkspace.title}. ${currentWorkspace.prompt}\n\nRequest: `
       await sendMessage({ text: context + trimmed })
     } catch (err) {
       setInput(trimmed)
@@ -351,9 +356,14 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt }:
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground"><Bot className="size-4" aria-hidden="true" /></span>
         <div>
           <h2 className="text-sm font-bold text-foreground">{staffRole ? `${ROLE_LABELS[staffRole]} assistant` : 'AUAPW Operations Agent'}</h2>
-          <p className="text-xs text-muted-foreground">{staffRole ? STAFF_WORKSPACES[staffRole].description : 'Recorded business insights, department guidance, and reviewable staff commands in your existing dashboard.'}</p>
+          <p className="text-sm text-muted-foreground">{staffRole ? STAFF_WORKSPACES[staffRole].description : 'Recorded business insights, sales and support guidance, and explicit staff-account actions in your existing dashboard.'}</p>
         </div>
       </header>
+
+      {!staffRole ? <details className="border-b border-border bg-primary/5 px-4 py-3">
+        <summary className="cursor-pointer text-sm font-semibold text-primary"><span className="ml-1 inline-flex items-center gap-2"><UserPlus className="size-4" aria-hidden="true" />Create user by email</span><span className="ml-2 font-normal text-muted-foreground">Limited access · Sales default</span></summary>
+        <div className="pt-4"><AssistantQuickInvite disabled={busy} /></div>
+      </details> : null}
 
       <div className="space-y-3 border-b border-border p-3">
         <div className="flex flex-wrap items-center gap-2">
@@ -371,6 +381,7 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt }:
           </select>
         </div>
         <p className="text-[11px] text-muted-foreground">Applies to the next request, including approval follow-ups. The same account permissions and approval rules apply. Models use the configured server API connection; a ChatGPT subscription does not connect an API account.</p>
+        {!staffRole ? <p className="text-xs text-muted-foreground">Connection not checked by this selector. <Link href="/admin/settings#env-heading" className="font-medium text-primary underline">Review AI connection settings</Link> if a request is unavailable.</p> : null}
         {contextPrompt ? <button type="button" disabled={busy} onClick={() => draftSuggestion(contextPrompt.slice(0, 6000))} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50">Ask about this record</button> : null}
         <details>
           <summary className="cursor-pointer text-xs font-semibold text-foreground">Choose a command to edit</summary>
@@ -390,7 +401,7 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt }:
         {messages.length === 0 ? (
           <div className="space-y-3 text-xs text-muted-foreground">
             <p>Choose a workspace and ask about a real record, report, or task. The assistant reports the evidence it can read and the information still missing.</p>
-            <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3"><ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><p>{staffRole ? staffRole === 'developer_team' ? 'Development output is planning guidance. No code, tests, upgrades, or deployments are executed, and no customer records are available to this assistant.' : 'Only records assigned to your current staff account are available to this assistant. Replies remain unsent drafts; this assistant cannot change records or staff access.' : 'User creation, department roles, and Limited or All access changes require approval of an exact saved preview. Development, regression, and upgrade commands produce plans; no code runner or deployment is connected.'}</p></div>
+            <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3"><ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><p>{staffRole ? staffRole === 'developer_team' ? 'Development output is planning guidance. No code, tests, upgrades, or deployments are executed, and no customer records are available to this assistant.' : 'Only records assigned to your current staff account are available to this assistant. Replies remain unsent drafts; this assistant cannot change records or staff access.' : 'An explicit create-and-invite request can create a Limited-access user and send their setup invitation. Other staff changes, including All access, require approval of an exact saved preview. Development, regression, and upgrade commands produce plans; no code runner or deployment is connected.'}</p></div>
             <button type="button" disabled={busy} onClick={() => draftSuggestion(suggestions[0])} className="rounded-md border border-border px-3 py-2 font-medium text-foreground hover:bg-muted disabled:opacity-50">Start with a suggested command</button>
           </div>
         ) : messages.map(message => (
@@ -406,7 +417,10 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt }:
           </div>
         ))}
         {status === 'submitted' ? <p className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="size-3 animate-spin" aria-hidden="true" />Checking the request…</p> : null}
-        {error || submitError ? <p className="text-xs text-destructive" role="alert">{submitError || safeError(error, 'The assistant request failed. No successful change is confirmed by this error.')}</p> : null}
+        {error || submitError ? <div className="space-y-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm" role="alert">
+          <p className="font-medium text-destructive">{submitError || safeError(error, 'The assistant request failed. No successful change is confirmed by this error.')}</p>
+          {staffRole ? <p className="text-muted-foreground">Ask an administrator to check the server AI connection and model access. Your workspace records remain available; an assistant error does not change them.</p> : <p className="text-muted-foreground">Check the status of any saved action before repeating it. <Link href="/admin/team" className="font-medium text-primary underline">Users &amp; access</Link> shows invitation outcomes. <Link href="/admin/settings#env-heading" className="font-medium text-primary underline">AI connection settings</Link> shows configuration presence; a provider request is still needed to verify access.</p>}
+        </div> : null}
       </div>
 
       <form onSubmit={onSubmit} className="flex items-end gap-2 border-t border-border p-3">
@@ -437,7 +451,9 @@ function ToolPartView({ part, onRespond, allowAdminCommands }: { part: ToolPart;
     catch (err) { setDecisionError(safeError(err, 'The approval could not be submitted.')); responding.current = false; setDecisionPending(false) }
   }
 
-  if (!allowAdminCommands && (isAdminCommand(output) || part.state === 'approval-requested' || (isRecord(output) && Array.isArray(output.commands)))) return <p role="alert" className="text-xs text-destructive">Administrative commands are not available in this staff assistant.</p>
+  if (!allowAdminCommands && (isAdminCommand(output) || part.state === 'approval-requested' || (isRecord(output) && (Array.isArray(output.commands) || output.type === 'staff-provisioning')))) return <p role="alert" className="text-xs text-destructive">Administrative commands are not available in this staff assistant.</p>
+  if (isStaffProvisioningResult(output)) return <StaffProvisioningToolCard key={output.requestId} initialResult={output} />
+  if (isRecord(output) && output.type === 'staff-provisioning') return <p role="alert" className="text-sm text-destructive">The account and invitation result could not be verified. Check Users &amp; access before repeating the request.</p>
   if (!allowAdminCommands && name === 'planMyDevelopmentTask' && isRecord(output) && output.executionStatus === 'not_run') {
     const checks = Array.isArray(output.checks) ? output.checks.filter((check): check is string => typeof check === 'string') : []
     return <section className="w-full space-y-3 rounded-lg border border-border bg-background p-3" aria-label="Development planning guidance"><p className="flex items-center gap-2 text-xs font-semibold"><FileText className="size-4" aria-hidden="true" />Development guidance · not executed</p><p className="text-sm text-foreground">{typeof output.goal === 'string' ? output.goal : 'Proposed development work'}</p>{checks.length ? <ol className="list-inside list-decimal space-y-2 text-xs text-muted-foreground">{checks.map((check,index) => <li key={index}>{check}</li>)}</ol> : null}<p className="rounded bg-muted p-2 text-xs text-muted-foreground">{typeof output.limitation === 'string' ? output.limitation : 'This is unsaved planning guidance. No code, tests, upgrades, builds, or deployments have run.'}</p></section>

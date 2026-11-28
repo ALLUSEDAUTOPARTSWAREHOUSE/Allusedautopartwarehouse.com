@@ -45,8 +45,8 @@ const GROUPS = [
 export function AdminSidebar({ email }: { email: string }) {
   const pathname = usePathname()
   const exact = GROUPS.some(group => group.links.some(link => link.href === pathname))
-  return <aside className="fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r border-border/40 bg-card lg:flex">
-    <Link prefetch={false} href="/admin/dashboard" className="border-b border-border/40 px-5 py-6 text-lg font-bold text-primary">AUAPW · Workspace</Link>
+  return <aside className="portal-sidebar fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r lg:flex">
+    <Link prefetch={false} href="/admin/workspace" className="portal-sidebar-brand flex items-center gap-3 border-b px-5 py-5"><span className="portal-brand-mark" aria-hidden="true">AU</span><span className="portal-brand-copy"><strong>AUAPW</strong><small>Company workspace</small></span></Link>
     <nav aria-label="Admin sidebar" className="flex-1 overflow-y-auto px-3 py-4">
       {GROUPS.map(group => <section key={group.title} className="mb-5">
         <h2 className="mb-2 px-3 text-[10px] font-semibold tracking-widest text-muted-foreground">{group.title}</h2>

@@ -18,7 +18,8 @@ const optionalText = (max: number) => singleLine(max).nullable().optional()
 export const staffIdSchema = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/)
 export const staffUpdatedAtSchema = z.string().datetime().max(40)
 const profileFields = {
-  name: singleLine(120).refine(value => value.length > 0, 'Name is required.'),
+  // An email-only invite uses the exact bounded email as a provisional label.
+  name: singleLine(200).refine(value => value.length > 0, 'Name is required.'),
   email: z.string().trim().email().max(200).transform(value => value.toLowerCase()),
   phone: optionalText(30),
   role: staffRoleSchema,

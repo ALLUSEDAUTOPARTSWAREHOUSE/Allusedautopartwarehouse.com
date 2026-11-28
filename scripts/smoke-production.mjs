@@ -66,6 +66,8 @@ try {
     { path: '/api/admin/workspace-summary', expected: 401 },
     { path: '/api/admin/operations', expected: 401 },
     { path: '/api/admin/staff', expected: 401 },
+    { path: '/api/admin/staff/provision', method: 'POST', expected: 401 },
+    { path: '/api/admin/staff/provision/12345678-1234-4234-9234-123456789012', expected: 401 },
     { path: '/api/admin/staff/anonymous-smoke/invite', expected: 401 },
     { path: '/api/order-operations', expected: 401 },
     { path: '/api/order-operations?orderId=anonymous-smoke', expected: 401 },
@@ -99,7 +101,7 @@ try {
   if (report.results.find(result => result.path === '/eve/v1/info')?.passed) {
     report.results.push(await probe({ path: '/eve/v1/session', method: 'POST', expected: 401 }))
   }
-  report.passed = report.results.length === 54 && report.results.every(result => result.passed)
+  report.passed = report.results.length === 56 && report.results.every(result => result.passed)
 } catch (error) {
   report.error = error.message
 } finally {

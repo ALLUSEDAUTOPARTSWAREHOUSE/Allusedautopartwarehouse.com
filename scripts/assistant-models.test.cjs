@@ -47,6 +47,7 @@ function routeFixture(staffMode = false, settings = {}) {
       return new Response('mock stream', { headers: options.headers })
     } },
     '@/lib/admin-auth': { getAdminSession: auth }, '@/lib/staff-auth': { getStaffSession: auth },
+    '@/lib/staff-provisioning-intent': { getDirectStaffProvisioningIntent: () => undefined },
     '@/lib/admin-assistant': { createAdminAssistant: model => { const agent = { model: modelConfig.getAdminAssistantModel(model), scope: 'admin' }; created.push(agent); return agent } },
     '@/lib/staff-assistant': { StaffAssistantError, normalizeStaffMessages, createStaffAssistant: (staff, dependencies, model) => { assert.equal(dependencies, undefined); const agent = { model: modelConfig.getAdminAssistantModel(model), scope: 'assigned', staff }; created.push(agent); return agent } },
     '@/lib/ai/model-config': modelConfig, '@/lib/ai/assistant-request': requestHelpers,
@@ -168,6 +169,7 @@ test('all admin models retain identical tools/approval rules and every staff mod
     '@/lib/crm-policy': clientPolicy('crm-policy'), '@/lib/marketing-policy': clientPolicy('marketing-policy'),
     '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
     '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
+    '@/lib/staff-provisioning-tools': { createStaffProvisioningTools: () => ({}) },
     '@/lib/staff-access': load('lib/staff-access.ts'),
   }
   const fallback = name => name.startsWith('@/') || name === 'next/cache' ? {} : require(name)
@@ -204,7 +206,7 @@ function content(tree) {
   if (tree == null || typeof tree === 'boolean') return ''
   return typeof tree === 'object' ? content(tree.props?.children) : String(tree)
 }
-function panelFixture(staffRole) {
+function panelFixture(staffRole, error) {
   const slots = [], sends = [], transports = []
   let cursor = 0, status = 'ready'
   const react = {
@@ -214,11 +216,14 @@ function panelFixture(staffRole) {
   }
   const dependencies = {
     react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    '@ai-sdk/react': { useChat: options => { transports.push(options.transport); return { messages: [], sendMessage: async value => sends.push({ value, model: options.transport.body().model }), addToolApprovalResponse() {}, status, error: undefined } } },
+    '@ai-sdk/react': { useChat: options => { transports.push(options.transport); return { messages: [], sendMessage: async value => sends.push({ value, model: options.transport.body().model }), addToolApprovalResponse() {}, status, error } } },
     ai: { lastAssistantMessageIsCompleteWithApprovalResponses() {} },
     'next/link': { __esModule: true, default: 'Link' }, 'lucide-react': new Proxy({}, { get: (_, property) => String(property) }),
     '@/lib/admin-workflows': { BUSINESS_WORKFLOWS: [] }, '@/lib/admin-command-policy': { ADMIN_DEPARTMENTS: [] }, '@/lib/utils': { cn: (...values) => values.filter(Boolean).join(' ') },
     '@/lib/ai/model-presets': presets, '@/lib/ai/assistant-transport': { createAssistantTransport: (api, getModel) => ({ api, body: () => ({ model: getModel() }) }) },
+    '@/components/admin/assistant-quick-invite': { AssistantQuickInvite: 'AssistantQuickInvite', StaffProvisioningToolCard: 'StaffProvisioningToolCard' },
+    '@/components/admin/assistant-quick-invite-client': { isStaffProvisioningResult: () => false },
+    '@/lib/staff-provisioning-policy': load('lib/staff-provisioning-policy.ts', { '@/lib/staff-access': load('lib/staff-access.ts') }),
   }
   const panel = load('components/admin/assistant-panel.tsx', dependencies)
   const render = (contextPrompt = 'Read the exact published article article-1 before answering.') => { cursor = 0; return panel.AssistantPanel({ staffRole, contextPrompt }) }
@@ -254,4 +259,30 @@ test('record context remains an editable bounded draft with no automatic model r
   assert.equal(nodes(after, 'textarea')[0].props.value.length, 6000)
   assert.equal(ui.sends.length, 0)
   assert.equal([...nodes(after, 'a'), ...nodes(after, 'Link')].filter(link => link.props.target === '_blank').length, 0)
+})
+
+test('only administrator panels expose email-only creation and configuration links', () => {
+  const admin = panelFixture(), tree = admin.render()
+  assert.equal(nodes(tree, 'AssistantQuickInvite').length, 1)
+  assert.match(content(tree), /Create user by email/)
+  assert.ok(nodes(tree, 'Link').some(link => link.props.href === '/admin/settings#env-heading'))
+  assert.equal(admin.sends.length, 0, 'opening the assistant does not create a user or send a model request')
+  admin.setStatus('streaming')
+  assert.equal(nodes(admin.render(), 'AssistantQuickInvite')[0].props.disabled, true)
+  for (const role of ['sales_agent', 'support_team', 'buying_team', 'finance_team', 'developer_team']) {
+    const staff = panelFixture(role), view = staff.render()
+    assert.equal(nodes(view, 'AssistantQuickInvite').length, 0)
+    assert.equal(nodes(view, 'Link').filter(link => link.props.href.startsWith('/admin/')).length, 0)
+    assert.equal(staff.transports[0].api, '/api/staff/assistant')
+  }
+})
+
+test('provider errors give role-appropriate next steps without implying a failed action was undone', () => {
+  const error = new Error(JSON.stringify({ error: 'The assistant is unavailable.' }))
+  const admin = panelFixture(undefined, error).render()
+  assert.match(content(admin), /Check the status of any saved action before repeating it/)
+  assert.ok(nodes(admin, 'Link').some(link => link.props.href === '/admin/team'))
+  const support = panelFixture('support_team', error).render()
+  assert.match(content(support), /Ask an administrator to check the server AI connection/)
+  assert.equal(nodes(support, 'Link').filter(link => link.props.href.startsWith('/admin/')).length, 0)
 })

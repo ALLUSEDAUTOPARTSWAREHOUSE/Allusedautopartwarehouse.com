@@ -72,6 +72,29 @@ function publicStaff(row: StaffProfile): StaffProfile {
     accessLevel: normalizeStaffAccessLevel(row.accessLevel), createdAt: String(row.createdAt), updatedAt: String(row.updatedAt),
   }
 }
+/** Shared transactional profile insertion. The caller must verify/lock its live
+ * administrator before calling and commit this profile with its audit/receipt. */
+export async function insertStaffProfile(client: Pick<PoolClient, 'query'>, actor: StaffManagementActor, raw: unknown): Promise<StaffProfile> {
+  const input = parse(staffCreateSchema, raw)
+  assertStaffEmailAllowed(input.email)
+  const duplicate = await client.query('SELECT id FROM public.staff_members WHERE lower(trim(email))=$1 LIMIT 1', [input.email])
+  if (duplicate.rows.length) throw new StaffManagementError('A staff profile already uses this email. Select the existing profile instead.', 409, 'STAFF_EMAIL_EXISTS')
+  const { rows } = await client.query<StaffProfile>(`INSERT INTO public.staff_members(id,name,email,phone,role,department,title,status,notes,access_level,"createdAt","updatedAt")
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW()) RETURNING ${STAFF_FIELDS}`, [
+    `staff_${randomUUID()}`, input.name, input.email, input.phone || null, input.role,
+    input.department || null, input.title || null, input.status, input.notes || null, input.accessLevel,
+  ])
+  if (!rows[0]) throw new StaffManagementError('The profile could not be saved.', 503, 'STAFF_NOT_SAVED')
+  const staff = publicStaff(rows[0])
+  await writeStaffAccessEvent(client, actor, { staffId: staff.id, action: 'staff_created', after: snapshot(staff), changedFields: ['name', 'email', 'role', 'status', 'accessLevel'] })
+  return staff
+}
+/** Internal server context only; never accepted from an HTTP/model payload. */
+export interface ProvisioningInvitationGuard {
+  actorId: string
+  verify: (client: PoolClient) => Promise<void>
+  onlyIfNeverInvited: true
+}
 interface InviteRow {
   id: string | number; staff_id: string; request_id: string | null; requested_by: string | null; request_hash: string | null;
   delivery_state: StaffInvitationDelivery | null; created_at: string | Date; expires_at: string | Date;
@@ -164,14 +187,8 @@ export function createStaffManagementService(deps: Dependencies) {
   async function createStaffProfile(raw: unknown) {
     const actor = await requireStaffAdministrator(), input = parse(staffCreateSchema, raw)
     return transaction(async client => {
-      await assertActor(client, actor); await checkEmail(client, input.email)
-      const { rows } = await client.query<StaffProfile>(`INSERT INTO public.staff_members(id,name,email,phone,role,department,title,status,notes,access_level,"createdAt","updatedAt")
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,NOW(),NOW()) RETURNING ${STAFF_FIELDS}`, [
-        `staff_${randomUUID()}`, input.name, input.email, input.phone || null, input.role,
-        input.department || null, input.title || null, input.status, input.notes || null, input.accessLevel,
-      ])
-      const staff = publicStaff(rows[0])
-      await writeStaffAccessEvent(client, actor, { staffId: staff.id, action: 'staff_created', after: snapshot(staff), changedFields: ['name', 'email', 'role', 'status', 'accessLevel'] })
+      await assertActor(client, actor)
+      const staff = await insertStaffProfile(client, actor, input)
       return { success: true as const, staff: { ...staff, invitation: staffInvitationSummary(null, now()) }, provisioning: 'profile_only', credentialsChanged: false, invitationSent: false }
     })
   }
@@ -226,7 +243,7 @@ export function createStaffManagementService(deps: Dependencies) {
       return { success: true as const, staffId: id, invitationsRevoked: invites.rowCount || 0, message: 'Staff login enabled or password reset. Existing sessions and unused invitations were revoked.' }
     })
   }
-  async function inviteStaffMember(staffId: string, raw: unknown = {}) {
+  async function inviteStaffMember(staffId: string, raw: unknown = {}, provisioning?: ProvisioningInvitationGuard) {
     const actor = await requireStaffAdministrator(), id = parse(staffIdSchema, staffId), input = parse(staffInviteSchema, raw)
     let origin: string | null = null
     try {
@@ -240,6 +257,10 @@ export function createStaffManagementService(deps: Dependencies) {
     const actorId = actor.source === 'staff' ? actor.staffId! : `admin:${actor.email}`
     const prepared = await transaction(async client => {
       await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`staff-invitation:${input.requestId}`])
+      if (provisioning) {
+        if (provisioning.actorId !== actorId) throw new StaffManagementError('The requesting administrator changed. Start from the user directory.', 401, 'AUTH_REVOKED')
+        await provisioning.verify(client)
+      }
       await assertActor(client, actor)
       const staff = await target(client, id)
       const existing = await client.query<InviteRow>(`SELECT ${INVITE_FIELDS} FROM public.staff_invites WHERE request_id=$1`, [input.requestId])
@@ -249,6 +270,12 @@ export function createStaffManagementService(deps: Dependencies) {
         return { staff, token: null, duplicate: true, invitation: staffInvitationSummary(previous, now()) }
       }
       assertCurrent(staff, input.expectedUpdatedAt)
+      if (provisioning?.onlyIfNeverInvited) {
+        const other = await client.query('SELECT id FROM public.staff_invites WHERE staff_id=$1 LIMIT 1', [id])
+        if (other.rows.length) throw new StaffManagementError('Another invitation already exists for this user. Review it in the directory; this workflow will not replace it.', 409, 'INVITATION_CHANGED')
+        const credentials = await client.query('SELECT staff_id FROM public.staff_credentials WHERE staff_id=$1', [id])
+        if (credentials.rows.length) throw new StaffManagementError('Login credentials were already configured for this user. Review the directory; this workflow will not replace their login.', 409, 'STAFF_CREDENTIALS_CHANGED')
+      }
       if (staff.status !== 'active') throw new StaffManagementError('Activate this staff member before sending an invitation.', 409, 'STAFF_INACTIVE')
       if (!staffRoleSchema.safeParse(staff.role).success) throw new StaffManagementError('Choose a supported department role before inviting this user.', 409, 'STAFF_ROLE_INVALID')
       const recent = await client.query<{ created_at: string | Date }>('SELECT created_at FROM public.staff_invites WHERE staff_id=$1 AND created_at>$2 ORDER BY created_at DESC LIMIT 10', [id, new Date(now().getTime() - 86400000).toISOString()])

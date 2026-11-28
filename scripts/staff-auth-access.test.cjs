@@ -181,7 +181,7 @@ test('inactive, reassigned, version-revoked, deleted and invalidly signed staff 
 test('a stale owner cookie cannot give a limited or invalid staff session owner access', async () => {
   const f = fixture()
   f.jar.set(f.adminAuth.ADMIN_COOKIE, f.adminAuth.generateAdminToken('owner@example.test', 0))
-  assert.deepEqual(await f.adminAuth.getAdminSession(), { email: 'owner@example.test', source: 'owner' })
+  assert.deepEqual(await f.adminAuth.getAdminSession(), { email: 'owner@example.test', source: 'owner', sessionVersion: 0 })
   for (const token of [f.token(), 'invalid-staff-token']) {
     f.jar.set(f.staffAuth.STAFF_COOKIE, token)
     assert.equal(await f.adminAuth.getAdminSession(), null)

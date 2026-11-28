@@ -53,6 +53,7 @@ export function SalesWorkspace({
       </p>
 
       <nav className="mt-8 flex flex-wrap gap-2">
+        <a href="#sales-ai" className="rounded-full border border-primary/30 bg-primary/5 px-4 py-1.5 text-sm font-semibold text-primary hover:bg-primary/10">Sales AI assistant</a>
         {tabs.map((item) => (
           <Link
             key={item.id}

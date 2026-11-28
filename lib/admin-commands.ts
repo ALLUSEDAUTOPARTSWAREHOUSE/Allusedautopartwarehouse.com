@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { pool } from '@/lib/db'
 import { getAdminSession } from '@/lib/admin-auth'
+import { getStaffSession } from '@/lib/staff-auth'
 import { assertStaffEmailAllowed, StaffManagementError, writeStaffAccessEvent } from '@/lib/staff-management'
 import {
   commandIdSchema, developmentPlanSchema, staffCreationSchema, staffRoleChangeSchema, staffAccessChangeSchema,
@@ -15,7 +16,7 @@ const APPROVAL_TTL_MS = 15 * 60 * 1000
 const STAFF_FIELDS = 'id, name, email, role, access_level AS "accessLevel", department, title, status, extract(epoch from "updatedAt")::text AS version'
 type Json = Record<string, unknown>
 type StaffRow = { id: string; name: string; email: string; role: string; accessLevel: 'limited' | 'all'; department: string | null; title: string | null; status: string; version: string }
-type CommandActor = { email: string; staffId?: string; name?: string; source?: 'owner' | 'staff' }
+type CommandActor = { email: string; staffId?: string; name?: string; source?: 'owner' | 'staff'; staffRole?: string; sessionVersion?: number }
 type CommandRow = {
   id: string; kind: CommandKind; status: CommandStatus; actor_email: string;
   summary: string; payload: Json; preview: Json; target_id: string | null;
@@ -69,9 +70,28 @@ export function createAdminCommandService(deps: Dependencies) {
     let session: CommandActor | null
     try { session = await deps.session() } catch { throw new AdminCommandError('Administrator authorization could not be verified. No command was processed.', 503, 'AUTH_UNAVAILABLE') }
     if (!session || typeof session.email !== 'string' || !session.email.trim()) throw new AdminCommandError('Administrator sign-in is required.', 401, 'UNAUTHORIZED')
+    if (session.source === 'staff' && (!session.staffId || !Number.isSafeInteger(session.sessionVersion) || session.sessionVersion! < 0 || !STAFF_COMMAND_ROLES.includes(session.staffRole as typeof STAFF_COMMAND_ROLES[number]))) throw new AdminCommandError('Your staff authorization could not be verified. Sign in again.', 401, 'AUTH_REVOKED')
     return { ...session, email: session.email.trim().toLowerCase() }
   }
   async function actor() { return (await actorIdentity()).email }
+  async function assertDecisionActor(client: PoolClient, identity: CommandActor) {
+    if (identity.source === 'staff') {
+      // Acquire this only after the command lock. Parallel retries for the
+      // same command must not hold actor locks while waiting for each other.
+      const { rows } = await client.query(`SELECT s.name,s.email,s.role,s.status,s.access_level,c.session_version
+        FROM public.staff_members s JOIN public.staff_credentials c ON c.staff_id=s.id WHERE s.id=$1 FOR SHARE OF s,c`, [identity.staffId])
+      const current = rows[0]
+      if (!current || current.status !== 'active' || current.access_level !== 'all' || String(current.email).trim().toLowerCase() !== identity.email || current.role !== identity.staffRole || Number(current.session_version) !== identity.sessionVersion) throw new AdminCommandError('Your All access or staff session changed while this command was waiting. Sign in again; no decision was applied.', 401, 'AUTH_REVOKED')
+      identity.name = String(current.name || current.email)
+      return
+    }
+    // The initial owner session supplies its already verified token version.
+    // Recheck with this client: entering the pool again while holding a
+    // transaction could exhaust every connection under concurrent approvals.
+    if (!Number.isSafeInteger(identity.sessionVersion) || identity.sessionVersion! < 0) throw new AdminCommandError('Owner session metadata could not be verified. Sign in again.', 401, 'AUTH_REVOKED')
+    const current = (await client.query('SELECT session_version FROM public.admin_security_settings WHERE id=1 FOR SHARE')).rows[0]
+    if (!current || Number(current.session_version) !== identity.sessionVersion) throw new AdminCommandError('Owner credentials changed while this command was waiting. Sign in again; no decision was applied.', 401, 'AUTH_REVOKED')
+  }
   async function audit(client: PoolClient, commandId: string, email: string, action: string, outcome: string, detail: Json = {}) {
     await client.query('INSERT INTO public.admin_command_events (id, command_id, actor_email, action, outcome, detail) VALUES ($1,$2,$3,$4,$5,$6)', [newId(), commandId, email, action, outcome, JSON.stringify(detail)])
   }
@@ -184,6 +204,7 @@ export function createAdminCommandService(deps: Dependencies) {
       const selected = await client.query<CommandRow>('SELECT * FROM public.admin_commands WHERE id=$1 AND actor_email=$2 FOR UPDATE', [id, email])
       const command = selected.rows[0]
       if (!command) throw new AdminCommandError('Command not found.', 404, 'COMMAND_NOT_FOUND')
+      await assertDecisionActor(client, identity)
       // An already committed decision is idempotent; denied/expired/stale commands cannot be revived.
       if ((command.status === 'completed' && decision === 'approve') || (command.status === 'denied' && decision === 'deny')) { await client.query('COMMIT'); return publicCommand(command, now()) }
       if (command.status !== 'pending_approval') throw new AdminCommandError('This command is no longer awaiting approval. Prepare a new command if another change is needed.', 409, 'COMMAND_NOT_PENDING')
@@ -237,5 +258,11 @@ export function createAdminCommandService(deps: Dependencies) {
   return { searchStaff, prepareStaffCreation, prepareStaffRoleChange, prepareStaffAccessChange, planDevelopmentTask, getAdminCommandStatus, listAdminCommandHistory, decideAdminCommand }
 }
 
-const commands = createAdminCommandService({ database: pool, session: getAdminSession })
+const commands = createAdminCommandService({ database: pool, session: async () => {
+  const session = await getAdminSession()
+  if (session?.source !== 'staff') return session
+  const staff = await getStaffSession()
+  if (!staff || staff.id !== session.staffId || staff.email !== session.email || staff.accessLevel !== 'all') return null
+  return { ...session, staffRole: staff.role, sessionVersion: staff.sessionVersion }
+} })
 export const { searchStaff, prepareStaffCreation, prepareStaffRoleChange, prepareStaffAccessChange, planDevelopmentTask, getAdminCommandStatus, listAdminCommandHistory, decideAdminCommand } = commands

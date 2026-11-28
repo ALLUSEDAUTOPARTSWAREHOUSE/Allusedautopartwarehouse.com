@@ -13,7 +13,7 @@ export type PortalEmployee = {
 type Sessions = { admin: () => Promise<AdminSession | null>; staff: () => Promise<StaffSession | null> }
 export async function requirePortalEmployee(requireAdmin = false, sessions: Sessions = { admin: getAdminSession, staff: getStaffSession }): Promise<PortalEmployee> {
   const admin = await sessions.admin()
-  if (admin && admin.source !== 'staff') return { id: `admin:${admin.email.toLowerCase()}`, email: admin.email, name: admin.name || admin.email, role: 'admin', source: 'owner', administrator: true, sessionVersion: null }
+  if (admin && admin.source !== 'staff') return { id: `admin:${admin.email.toLowerCase()}`, email: admin.email, name: admin.name || admin.email, role: 'admin', source: 'owner', administrator: true, sessionVersion: admin.sessionVersion ?? null }
   const staff = await sessions.staff()
   if (!staff || !Number.isSafeInteger(staff.sessionVersion) || (staff.sessionVersion ?? -1) < 0) throw new PortalAccessError()
   const administrator = Boolean(admin && admin.source === 'staff' && admin.staffId === staff.id && admin.email === staff.email && staff.accessLevel === 'all')

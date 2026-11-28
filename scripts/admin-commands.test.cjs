@@ -11,18 +11,21 @@ function load(path, dependencies = {}) {
 const staffAccess = load('lib/staff-access.ts')
 const policy = load('lib/admin-command-policy.ts', { '@/lib/staff-access': staffAccess })
 class StaffManagementError extends Error { constructor(message,status,code) { super(message);this.status=status;this.code=code } }
-const commands = load('lib/admin-commands.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': { getAdminSession: async () => null }, '@/lib/admin-command-policy': policy,
+const commands = load('lib/admin-commands.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': { getAdminSession: async () => null }, '@/lib/staff-auth': { getStaffSession: async () => null }, '@/lib/admin-command-policy': policy,
   '@/lib/staff-management': { StaffManagementError, assertStaffEmailAllowed: email => { if(email==='owner@example.com')throw new StaffManagementError('Owner email reserved.',409,'OWNER_EMAIL_RESERVED') }, writeStaffAccessEvent: async (client, actor, event) => client.query('INSERT INTO public.staff_access_events (actor, event) VALUES ($1,$2)', [actor, event]) },
 })
 
 function database() {
-  let state = { commands: new Map(), staff: new Map(), credentials: new Map(), invitations: new Map(), events: [], accessEvents: [] }
-  let lock = Promise.resolve(), failAudit = false, failAccessAudit = false, staffWrites = 0
+  let state = { commands: new Map(), staff: new Map(), credentials: new Map(), invitations: new Map(), events: [], accessEvents: [], ownerVersion: 0 }
+  let lock = Promise.resolve(), failAudit = false, failAccessAudit = false, staffWrites = 0, commandWait = null
+  const calls = []
   const copy = value => structuredClone(value)
   const rows = value => ({ rows: copy(value), rowCount: value.length })
   async function query(sql, args = []) {
     sql = sql.replace(/\s+/g, ' ').trim()
+    calls.push(sql)
     if (sql.startsWith('LOCK TABLE')) return rows([])
+    if (sql.includes('FROM public.admin_security_settings')) return rows(state.ownerVersion === undefined ? [] : [{session_version:state.ownerVersion}])
     if (sql.startsWith('INSERT INTO public.staff_access_events')) {
       if (failAccessAudit) throw new Error('simulated access audit failure')
       state.accessEvents.push({ actor: copy(args[0]), event: copy(args[1]) }); return rows([])
@@ -54,6 +57,7 @@ function database() {
     if (sql.startsWith('UPDATE public.staff_credentials')) { if (!state.credentials.has(args[0])) return rows([]); state.credentials.set(args[0],state.credentials.get(args[0])+1); return rows([{staff_id:args[0]}]) }
     if (sql.startsWith('UPDATE public.staff_invites')) { if (!state.invitations.has(args[0])) return rows([]); state.invitations.set(args[0],true); return rows([{staff_id:args[0]}]) }
     if (sql.includes('FROM public.staff_members')) {
+      if (sql.includes('JOIN public.staff_credentials')) { const s=state.staff.get(args[0]); return rows(s && state.credentials.has(args[0]) ? [{name:s.name,email:s.email,role:s.role,status:s.status,access_level:s.accessLevel,session_version:state.credentials.get(args[0])}] : []) }
       if (sql.includes('lower(trim(email))')) return rows([...state.staff.values()].filter(s => s.email.trim().toLowerCase() === args[0]).slice(0,1))
       if (sql.includes('WHERE id')) { const s = state.staff.get(args[0]); return rows(s ? [s] : []) }
       return rows([...state.staff.values()].slice(0,args[3] || 20))
@@ -61,25 +65,33 @@ function database() {
     throw new Error(`Unhandled fixture query: ${sql}`)
   }
   return {
-    get state() { return state }, get staffWrites() { return staffWrites }, set failAudit(value) { failAudit=value }, set failAccessAudit(value) { failAccessAudit=value }, query,
+    get state() { return state }, get staffWrites() { return staffWrites }, set failAudit(value) { failAudit=value }, set failAccessAudit(value) { failAccessAudit=value }, query, calls,
+    pauseCommandLock() { let entered, resume; const waiting=new Promise(resolve=>{entered=resolve}), gate=new Promise(resolve=>{resume=resolve}); commandWait=async()=>{entered();await gate};return {waiting,resume} },
     async connect() {
       let releaseLock, snapshot
       return { async query(sql,args) {
         if (sql === 'BEGIN') { const prior=lock; lock=new Promise(resolve => { releaseLock=resolve }); await prior; snapshot=copy(state); return rows([]) }
         if (sql === 'COMMIT') { snapshot=null; releaseLock?.(); releaseLock=null; return rows([]) }
         if (sql === 'ROLLBACK') { if(snapshot)state=snapshot; snapshot=null; releaseLock?.(); releaseLock=null; return rows([]) }
+        if (commandWait && sql.includes('FROM public.admin_commands') && sql.includes('FOR UPDATE')) { const wait=commandWait;commandWait=null;await wait();snapshot=copy(state) }
         return query(sql,args)
       }, release() { releaseLock?.() } }
     },
   }
 }
 function fixture() {
-  const db=database(); let identity={email:'admin@example.com'}, clock=new Date('2026-11-28T12:00:00Z')
+  const db=database(); let identity={email:'admin@example.com',sessionVersion:0}, clock=new Date('2026-11-28T12:00:00Z')
   const service=commands.createAdminCommandService({ database:db, session:async()=>identity, now:()=>clock })
-  return {db,service,setEmail(value){identity=value?{email:value}:null},setIdentity(value){identity=value},advance(minutes){clock=new Date(clock.getTime()+minutes*60000)}}
+  return {db,service,setEmail(value){identity=value?{email:value,sessionVersion:0}:null},setIdentity(value){identity=value},advance(minutes){clock=new Date(clock.getTime()+minutes*60000)}}
 }
 const staff = { id:'staff_existing',name:'Alex Example',email:'alex@example.com',role:'sales_agent',accessLevel:'limited',department:'Sales',title:'Agent',status:'active',version:'100.000001' }
 const creation = { name:'Taylor Example',email:'taylor@example.com',role:'support_team' }
+function manager(f) {
+  const member={...staff,id:'staff_manager',email:'manager@example.com',name:'Live Manager',role:'support_team',accessLevel:'all'}
+  f.db.state.staff.set(member.id,member);f.db.state.credentials.set(member.id,4)
+  f.setIdentity({email:member.email,staffId:member.id,source:'staff',staffRole:member.role,sessionVersion:4,name:'Old Token Name'})
+  return member
+}
 
 test('staff commands reject unsupported roles/access, credentials, and unapproved extra fields',()=>{
   assert.equal(policy.staffCreationSchema.safeParse({...creation,role:'admin'}).success,false)
@@ -169,7 +181,7 @@ test('AI creation cannot shadow the owner identity in the shared login',async()=
 
 test('approved access change preserves role, revokes sessions/invitations and records the exact actor',async()=>{
   const f=fixture();f.db.state.staff.set(staff.id,{...staff});f.db.state.credentials.set(staff.id,8);f.db.state.invitations.set(staff.id,false)
-  f.setIdentity({email:'manager@example.com',staffId:'staff_manager',source:'staff'})
+  manager(f)
   const command=await f.service.prepareStaffAccessChange({staffId:staff.id,accessLevel:'all',reason:'Manage the store and its users.'})
   assert.equal(command.preview.currentAccessLevel,'limited');assert.equal(command.preview.newAccessLevel,'all')
   assert.equal(f.db.state.staff.get(staff.id).accessLevel,'limited')
@@ -187,7 +199,7 @@ test('access changes reject stale permissions and self-downgrades',async()=>{
   const command=await f.service.prepareStaffAccessChange({staffId:staff.id,accessLevel:'all',reason:'Change responsibility.'})
   f.db.state.staff.get(staff.id).accessLevel='all'
   assert.equal((await f.service.decideAdminCommand(command.commandId,'approve')).status,'stale')
-  f.setIdentity({email:staff.email,staffId:staff.id,source:'staff'})
+  f.setIdentity({email:staff.email,staffId:staff.id,source:'staff',staffRole:staff.role,sessionVersion:0})
   await assert.rejects(f.service.prepareStaffAccessChange({staffId:staff.id,accessLevel:'limited',reason:'Remove my own access.'}),error=>error.code==='SELF_ACCESS_CHANGE')
   assert.equal(f.db.staffWrites,0)
 })
@@ -199,6 +211,64 @@ test('access audit failure rolls back permission, session and invitation changes
   await assert.rejects(f.service.decideAdminCommand(command.commandId,'approve'),error=>error.status===503)
   assert.equal(f.db.state.staff.get(staff.id).accessLevel,'limited');assert.equal(f.db.state.credentials.get(staff.id),3)
   assert.equal(f.db.state.invitations.get(staff.id),false);assert.equal(f.db.state.commands.get(command.commandId).status,'pending_approval')
+})
+
+test('revoked All access while waiting for the command row cannot approve, deny or replay a privileged decision',async()=>{
+  for (const decision of ['approve','deny']) {
+    const f=fixture(), account=manager(f), command=await f.service.prepareStaffCreation(creation), pause=f.db.pauseCommandLock()
+    const pending=f.service.decideAdminCommand(command.commandId,decision)
+    await pause.waiting
+    f.db.state.staff.get(account.id).accessLevel='limited'
+    pause.resume()
+    await assert.rejects(pending,error=>error.status===401&&error.code==='AUTH_REVOKED')
+    assert.equal(f.db.state.commands.get(command.commandId).status,'pending_approval');assert.equal(f.db.staffWrites,0)
+    assert.equal(f.db.state.events.filter(event=>event.action==='staff_profile_created'||event.action==='command_denied').length,0)
+    const commandLock=f.db.calls.findLastIndex(sql=>sql.includes('FROM public.admin_commands')&&sql.includes('FOR UPDATE'))
+    const actorLock=f.db.calls.findLastIndex(sql=>sql.includes('JOIN public.staff_credentials')&&sql.includes('FOR SHARE OF s,c'))
+    assert.ok(actorLock>commandLock)
+  }
+  const f=fixture(), account=manager(f), command=await f.service.prepareStaffCreation(creation)
+  await f.service.decideAdminCommand(command.commandId,'approve')
+  f.db.state.staff.get(account.id).accessLevel='limited'
+  await assert.rejects(f.service.decideAdminCommand(command.commandId,'approve'),error=>error.code==='AUTH_REVOKED')
+  assert.equal(f.db.staffWrites,1)
+})
+
+test('password revocation, department change and deactivation during command wait fail closed with no staff mutation',async()=>{
+  for (const revoke of [
+    (f,id)=>f.db.state.credentials.set(id,5),
+    (f,id)=>{f.db.state.staff.get(id).role='finance_team'},
+    (f,id)=>{f.db.state.staff.get(id).status='inactive'},
+  ]) {
+    const f=fixture(), account=manager(f), command=await f.service.prepareStaffCreation(creation), pause=f.db.pauseCommandLock()
+    const pending=f.service.decideAdminCommand(command.commandId,'approve');await pause.waiting
+    revoke(f,account.id);pause.resume()
+    await assert.rejects(pending,error=>error.code==='AUTH_REVOKED');assert.equal(f.db.staffWrites,0)
+    assert.equal(f.db.state.commands.get(command.commandId).status,'pending_approval')
+  }
+})
+
+test('command approval rechecks owner version on the same client after waiting and uses live staff name in audit',async()=>{
+  const f=fixture(), command=await f.service.prepareStaffCreation(creation), pause=f.db.pauseCommandLock()
+  const pending=f.service.decideAdminCommand(command.commandId,'approve');await pause.waiting;f.db.state.ownerVersion=1;pause.resume()
+  await assert.rejects(pending,error=>error.status===401);assert.equal(f.db.staffWrites,0)
+  assert.ok(f.db.calls.some(sql=>sql==='SELECT session_version FROM public.admin_security_settings WHERE id=1 FOR SHARE'))
+  const g=fixture();manager(g);const permitted=await g.service.prepareStaffCreation(creation)
+  await g.service.decideAdminCommand(permitted.commandId,'approve')
+  assert.equal(g.db.state.accessEvents[0].actor.name,'Live Manager')
+})
+
+test('owner approval cannot treat missing verified session metadata as unrestricted authority or re-enter the pool',async()=>{
+  const f=fixture(), command=await f.service.prepareStaffCreation(creation)
+  f.setIdentity({email:'admin@example.com',source:'owner'})
+  await assert.rejects(f.service.decideAdminCommand(command.commandId,'approve'),error=>error.code==='AUTH_REVOKED')
+  assert.equal(f.db.staffWrites,0)
+  const db=database();let inTransaction=false,sessionCalls=0
+  const originalConnect=db.connect
+  db.connect=async()=>{const client=await originalConnect();return {...client,query:async(sql,args)=>{if(sql==='BEGIN')inTransaction=true;try{return await client.query(sql,args)}finally{if(sql==='COMMIT'||sql==='ROLLBACK')inTransaction=false}}}}
+  const service=commands.createAdminCommandService({database:db,session:async()=>{sessionCalls++;assert.equal(inTransaction,false,'authentication must not acquire another pool connection inside an approval transaction');return {email:'owner@example.com',source:'owner',sessionVersion:0}}})
+  const saved=await service.prepareStaffCreation(creation);await service.decideAdminCommand(saved.commandId,'approve')
+  assert.equal(sessionCalls,2);assert.equal(db.staffWrites,1)
 })
 
 test('staff mutation and completion status roll back if audit persistence fails',async()=>{

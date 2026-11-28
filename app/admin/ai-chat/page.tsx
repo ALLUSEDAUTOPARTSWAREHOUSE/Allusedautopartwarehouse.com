@@ -1,6 +1,6 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Activity, ArrowRight, CheckCircle2, Clock3, Database, GitBranch, ShieldCheck, Sparkles, Truck } from 'lucide-react'
+import { Activity, ArrowRight, Clock3, Database, GitBranch, ShieldCheck, Sparkles, Truck } from 'lucide-react'
 import { getAdminSession } from '@/lib/admin-auth'
 import { AssistantPanel } from '@/components/admin/assistant-panel'
 
@@ -44,7 +44,7 @@ export default async function AdminAiChatPage() {
           <div>
             <h1 className="text-3xl font-bold tracking-tight">AI Agent</h1>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground sm:text-base">
-              Ask questions about real store operations. The agent can query connected records, summarize risks, and propose next steps instead of guessing. It cannot send customer replies or deploy code.
+              Ask questions about real store operations, switch between admin, sales and support work, or create a Limited-access teammate from an email address. Customer replies remain drafts and development work remains a plan.
             </p>
           </div>
           <Link href="/admin/ai-workflows" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold transition hover:bg-muted">
@@ -53,7 +53,7 @@ export default async function AdminAiChatPage() {
         </div>
         <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          All access stays behind admin authentication. Catalog write actions require an explicit approval in the conversation. Secrets are not exposed to the agent.
+          Administrator access is checked on every action. Creating a Limited user and emailing their invitation requires your explicit create request. All-access changes and catalog writes retain their separate approval steps.
         </p>
       </header>
 
@@ -69,8 +69,8 @@ export default async function AdminAiChatPage() {
 
       <section className="space-y-2" aria-label="Operations assistant">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <CheckCircle2 className="size-4 text-green-600" aria-hidden="true" />
-          Connected data is queried on demand; overview and feed-history responses include their source timestamps when available.
+          <Database className="size-4" aria-hidden="true" />
+          Records are queried on demand. Provider connectivity is confirmed only by an actual request; model choices do not prove that an API account is connected.
         </div>
         <AssistantPanel layout="full" />
       </section>

@@ -3,16 +3,20 @@ import { getAdminSession } from "@/lib/admin-auth"
 import { createAdminAssistant } from "@/lib/admin-assistant"
 import { AssistantModelSelectionError } from '@/lib/ai/model-config'
 import { AssistantRequestError, assistantResponseHeaders, readAssistantRequest, validateAdminConversation } from '@/lib/ai/assistant-request'
+import { getDirectStaffProvisioningIntent } from '@/lib/staff-provisioning-intent'
 
 export const runtime = 'nodejs'
 export const maxDuration = 60
 
 export async function POST(request: Request) {
   try {
-    if (!(await getAdminSession())) return Response.json({ error: 'Administrator sign-in is required.' }, { status: 401, headers: assistantResponseHeaders })
+    const session = await getAdminSession()
+    if (!session) return Response.json({ error: 'Administrator sign-in is required.' }, { status: 401, headers: assistantResponseHeaders })
     const body = await readAssistantRequest(request)
+    const messages = validateAdminConversation(body.messages)
+    const provisioningIntent = getDirectStaffProvisioningIntent({ ...body, messages, actorId: session.source === 'staff' ? session.staffId || '' : `admin:${session.email.trim().toLowerCase()}` })
     return await createAgentUIStreamResponse({
-      agent: createAdminAssistant(body.model), uiMessages: validateAdminConversation(body.messages),
+      agent: createAdminAssistant(body.model, { provisioningIntent }), uiMessages: messages,
       headers: assistantResponseHeaders, abortSignal: request.signal, timeout: 45_000,
       onError: () => 'The assistant request could not be completed. Check any saved action status before retrying.',
     })

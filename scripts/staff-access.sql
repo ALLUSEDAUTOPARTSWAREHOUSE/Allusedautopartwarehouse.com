@@ -65,3 +65,19 @@ CREATE TABLE IF NOT EXISTS public.staff_access_events (
 );
 CREATE INDEX IF NOT EXISTS staff_access_events_staff_idx ON public.staff_access_events(staff_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS staff_access_events_actor_idx ON public.staff_access_events(actor_id,created_at DESC);
+
+-- Email-first provisioning commits the profile and this actor-bound receipt in
+-- one transaction. Invitation delivery happens after commit with its own fixed
+-- idempotency UUID. No password, invitation token, or email body is stored here.
+CREATE TABLE IF NOT EXISTS public.staff_provisioning_requests (
+  id UUID PRIMARY KEY,
+  actor_id TEXT NOT NULL,
+  payload_hash TEXT NOT NULL,
+  staff_id TEXT NOT NULL,
+  profile_fingerprint TEXT NOT NULL,
+  profile_updated_at TEXT NOT NULL,
+  name_provisional BOOLEAN NOT NULL,
+  invitation_request_id UUID NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS staff_provisioning_actor_idx ON public.staff_provisioning_requests(actor_id,created_at DESC);

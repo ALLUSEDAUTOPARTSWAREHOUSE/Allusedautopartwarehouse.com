@@ -24,13 +24,23 @@ export interface TableCheck {
 
 const anySet = (...names: string[]) => names.some((n) => Boolean(process.env[n]))
 
+/** Match staff invitation origin acceptance without fetching the configured host. */
+function invitationOriginConfigured() {
+  try {
+    const configured = process.env.AUAPW_PUBLIC_URL || process.env.BETTER_AUTH_URL
+    if (!configured) return false
+    const url = new URL(configured)
+    return url.protocol === 'https:' && !url.username && !url.password
+  } catch { return false }
+}
+
 export function checkEnvironment(): EnvCheck[] {
   return [
     { name: "DATABASE_URL", set: anySet("DATABASE_URL"), required: true, purpose: "Orders, quotes, chats and every admin page" },
-    { name: "ADMIN_PASSWORD", set: anySet("ADMIN_PASSWORD"), required: true, purpose: "Admin login" },
+    { name: "ADMIN_PASSWORD", set: anySet("ADMIN_PASSWORD"), required: false, purpose: "Owner bootstrap/fallback password when no saved administrator password exists. A saved database password takes precedence; presence does not verify sign-in." },
     { name: "BETTER_AUTH_SECRET", set: anySet("BETTER_AUTH_SECRET", "ADMIN_SESSION_SECRET"), required: true, purpose: "Signs admin and customer sessions" },
     { name: "RESEND_API_KEY", set: anySet("RESEND_API_KEY"), required: true, purpose: "Order, quote and daily-report emails" },
-    { name: "AUAPW_PUBLIC_URL or BETTER_AUTH_URL", set: anySet("AUAPW_PUBLIC_URL", "BETTER_AUTH_URL"), required: false, purpose: "Explicit trusted HTTPS origin for individual staff invitation/setup links" },
+    { name: "AUAPW_PUBLIC_URL or BETTER_AUTH_URL", set: invitationOriginConfigured(), required: false, purpose: "Required for staff invitation/setup links: explicitly configured HTTPS URL without embedded credentials. Syntax is checked; domain ownership and reachability are not verified." },
     { name: "RESEND_READ_API_KEY", set: anySet("RESEND_READ_API_KEY"), required: false, purpose: "Optional separate Resend credential for email/domain indexes in Communications" },
     { name: "RESEND_RECEIVING_ENABLED", set: process.env.RESEND_RECEIVING_ENABLED === 'true', required: false, purpose: "Enables received-email indexing after Resend receiving is configured for the intended domain" },
     { name: "JUSTCALL_API_KEY", set: anySet("JUSTCALL_API_KEY"), required: false, purpose: "JustCall phone call index (requires the matching API secret)" },
@@ -54,12 +64,12 @@ export function checkEnvironment(): EnvCheck[] {
       purpose: "Shows the card form at checkout",
     },
     { name: "STRIPE_WEBHOOK_SECRET", set: anySet("STRIPE_WEBHOOK_SECRET"), required: false, purpose: "Confirms card payments within seconds" },
-    { name: "CRON_SECRET", set: anySet("CRON_SECRET"), required: false, purpose: "Protects scheduled jobs and automated reports" },
+    { name: "CRON_SECRET", set: anySet("CRON_SECRET"), required: false, purpose: "Required when scheduled jobs or automation are enabled. All protected cron routes reject requests while this setting is absent." },
     {
-      name: "AI_GATEWAY_API_KEY",
-      set: anySet("AI_GATEWAY_API_KEY"),
+      name: "AI_GATEWAY_API_KEY or VERCEL_OIDC_TOKEN",
+      set: anySet("AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"),
       required: false,
-      purpose: "AI assistant model access (Netlify-compatible API key)",
+      purpose: "AI Gateway authentication using an API key or Vercel OIDC token. This presence check does not verify provider/model access, token validity, credits or quota.",
     },
     {
       name: "AUAPW_ADMIN_AI_MODEL",
@@ -76,7 +86,7 @@ const TABLES: { table: string; columns: string; purpose: string }[] = [
   {
     table: "orders",
     columns:
-      "id, ordernumber, status, totalamount, subtotal, tax, shippingcost, shippingaddress, items, customer_name, customer_email, customer_phone, customer_notes, internal_notes, payment_gateway, stripe_session_id, createdat, updatedat",
+      "id, ordernumber, status, totalamount, subtotal, tax, shippingcost, shippingaddress, items, checkout_details, customer_name, customer_email, customer_phone, customer_notes, internal_notes, payment_gateway, stripe_session_id, createdat, updatedat",
     purpose: "Orders, revenue numbers, customers",
   },
   {
@@ -98,6 +108,12 @@ const TABLES: { table: string; columns: string; purpose: string }[] = [
   { table: "merchant_feed_snapshots", columns: "day, taken_at, total, eligible, brands, alerts", purpose: "Daily feed health history" },
   { table: "payment_gateways", columns: `id, name, slug, type, "isEnabled", "isDefault", "sortOrder"`, purpose: "Payment methods at checkout" },
   { table: "staff_members", columns: `id, name, email, role, access_level, status`, purpose: "Team directory and live Limited/All access" },
+  { table: "staff_credentials", columns: "staff_id, password_hash, session_version, updated_at", purpose: "Individual credential/session schema; metadata check only, no password hashes are read" },
+  { table: "admin_security_settings", columns: "id, password_hash, session_version, updated_at", purpose: "Owner password and session-revocation schema; metadata check only, no password hashes are read" },
+  { table: "admin_commands", columns: "id, kind, status, actor_email, summary, payload, preview, target_id, target_fingerprint, result, created_at, expires_at, decided_at, decided_by", purpose: "Saved AI user-management approvals and command receipts" },
+  { table: "admin_command_events", columns: "id, command_id, actor_email, action, outcome, detail, created_at", purpose: "AI command approval and execution audit" },
+  { table: "record_activity", columns: "id, actor_id, actor_name, actor_role, record_type, record_id, action, outcome, source_status, note, created_at", purpose: "Assigned record opens, outcomes and saved-status audit" },
+  { table: "staff_provisioning_requests", columns: "id, actor_id, staff_id, profile_updated_at, name_provisional, invitation_request_id, created_at", purpose: "Duplicate-safe AI staff onboarding and its invitation link to a recorded request" },
   { table: "staff_access_events", columns: "id, actor_id, staff_id, action, created_at", purpose: "User-access audit" },
   { table: "staff_invites", columns: "id, staff_id, expires_at, consumed_at, accepted_at, request_id, requested_by, request_hash, delivery_state, delivery_recorded_at, provider_id, created_at", purpose: "Single-use staff invitations, exact retry receipts, provider outcomes and completed password setup" },
   { table: "followup_assignments", columns: "record_type, record_id, staff_id, assigned_by_email, created_at, updated_at", purpose: "Sales/support assignment ownership" },

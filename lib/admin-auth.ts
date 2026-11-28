@@ -22,6 +22,7 @@ export type AdminSession = {
   staffId?: string
   name?: string
   staffRole?: StaffRole
+  readonly sessionVersion?: number
 }
 const SESSION_TTL_MS = 1000 * 60 * 60 * 8 // 8 hours
 
@@ -155,7 +156,7 @@ export async function getOwnerAdminSession(): Promise<AdminSession | null> {
   const currentVersion = await getAdminSessionVersion()
   const tokenPayload = JSON.parse(Buffer.from(token!.split('.')[0], 'base64url').toString())
   if (Number(tokenPayload.sessionVersion ?? 0) !== currentVersion) return null
-  return { email: result.email, source: 'owner' }
+  return { email: result.email, source: 'owner', sessionVersion: currentVersion }
 }
 
 /** Every staff request is checked against its live status, version and grant. */

@@ -39,7 +39,7 @@ export default async function SalesWorkspacePage({
       page={workspace?.page ?? 1}
       hasMore={workspace?.hasMore[tab] ?? false}
     />
-    <section className="mx-auto max-w-6xl px-5 pb-10" aria-label="Sales team AI"><AssistantPanel staffRole="sales_agent" layout="full" /></section>
+    <section id="sales-ai" className="mx-auto max-w-6xl scroll-mt-6 px-5 pb-10" aria-label="Sales team AI"><AssistantPanel staffRole="sales_agent" layout="full" /></section>
     </>
   )
 }

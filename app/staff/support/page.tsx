@@ -20,9 +20,10 @@ export default async function SupportWorkspace({ searchParams }: { searchParams?
     <p className="text-sm text-muted-foreground">AUAPW · Support workspace</p>
     <h1 className="mt-2 text-3xl font-bold">Welcome, {staff.name}</h1>
     <p className="mt-2 text-muted-foreground">Support Team · {staff.email}</p>
+    <a href="#support-ai" className="mt-4 inline-flex rounded-lg border border-primary/30 bg-primary/5 px-4 py-2 text-sm font-semibold text-primary hover:bg-primary/10">Support AI assistant</a>
     <div className="mt-8"><AssignedChatWorkspace staffId={staff.id} selectedChatId={selectedChatId?.data ?? null} /></div>
     <section className="mt-8" aria-label="Assigned shipment tracking"><FulfillmentConsole /></section>
-    <section className="mt-8" aria-label="Team AI assistant"><AssistantPanel staffRole="support_team" layout="full" /></section>
+    <section id="support-ai" className="mt-8 scroll-mt-6" aria-label="Team AI assistant"><AssistantPanel staffRole="support_team" layout="full" /></section>
     <p className="mt-6 text-sm text-muted-foreground">Your workspace shows your assigned customer work. Individual account access is checked for every request.</p>
     <form action="/api/admin/auth/logout" method="post" className="mt-8"><button className="rounded-lg border border-border px-4 py-2 text-sm">Sign out</button></form>
   </main>
