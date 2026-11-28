@@ -1,11 +1,12 @@
 # AUAPW configuration status and completion guide
 
-Reviewed November 28, 2026. This document separates confirmed configuration from
+Reviewed November 29, 2026 (IST; November 28 UTC). This document separates confirmed configuration from
 provider access and end-to-end delivery. No credential value is included.
 
-The final deployed build is `2026.11.28-unified.5`. See the
-[final review and release report](AUAPW_FINAL_REVIEW_2026_11_28.md) for the exact
-source commit, deployment receipt and verified boundaries.
+The current deployed Worker build is `2026.11.28-unified.6`. See the
+[indexing and deployment report](AUAPW_INDEXING_DEPLOYMENT_2026_11_28.md) for the
+latest source commits, deployment receipt and verified boundaries. The
+[preceding final review](AUAPW_FINAL_REVIEW_2026_11_28.md) records the v5 release.
 
 ## Operations portal: verified runtime
 
@@ -16,6 +17,10 @@ zero-row queries verified all expected columns in 11 source tables and 14
 operations tables. The source and operations databases remain separate. These
 checks returned no customer rows and wrote no data. No new migration was needed
 for the final access and configuration fixes.
+
+The indexing audit also confirmed all 18 declared operations secondary indexes.
+Article-specific knowledge history now uses its existing scoped index, while
+global history retains its chronological index. No index migration was needed.
 
 The assistant binding, queue producer and consumer, 15-minute schedule, logs and
 traces were verified after rollout. The saved automation policy is valid:
@@ -61,12 +66,20 @@ The primary project is `allusedautopartswarehouse.com`, team `teamauapw`.
 It already uses Next.js and Node 24.x. Existing verified project domains include
 the apex, `www`, and `admin.allusedautopartswarehouse.com`.
 
-Application source commit `19ce3fc50a8d87622cc6bd09fbbd90c2d7294afe` has three
-failing Vercel project statuses with the exact description **Account is blocked.** A successful local production
-build is not a Vercel deployment. The account owner must resolve this account
-restriction through Vercel before a new storefront deployment can succeed.
+A fresh production deployment of verified source commit
+`136cc30637711cf922265ddec4d783b1b99f9bd8` was rejected with HTTP **402**,
+code **resource_creation_blocked**. Vercel explicitly reported that the account
+is suspended and requires a valid payment method to reactivate the subscription.
+The public homepage, robots file and sitemap also returned HTTP 402 with
+`x-vercel-error: DEPLOYMENT_DISABLED`. The account restriction therefore affects
+both new deployments and the public site's current availability.
+
+The account owner must restore the AUAPW team's billing status through Vercel.
+After reactivation, deploy the reviewed final source and verify the live homepage,
+robots file, sitemap and authenticated application workflows. A successful local
+production build does not establish a Vercel deployment or successful indexing.
 No account transfer, billing change, bypass or duplicate hosting project was
-attempted.
+attempted. The current workspace has no authenticated Vercel CLI fallback.
 
 The primary project's environment metadata response was truncated upstream.
 It confirmed `ADMIN_RESET_FROM`, `BLOB_READ_WRITE_TOKEN`, and Stripe public/secret
@@ -99,9 +112,15 @@ for the configured primary project.
 
 Use the primary project's secure environment settings to complete these fields.
 Do not paste credentials into chat or a portal article. Existing credentials
-should be checked before adding replacements. The local build has no customer
-authentication secret/canonical URL, so its successful compilation and signed-out
-runtime checks do not verify customer authentication or live email delivery.
+should be checked before adding replacements. The local build has no production
+customer authentication secret or database. Its credential-free build completes
+but emits missing-secret diagnostics from BetterAuth. Local runtime checks supply
+an ephemeral child-process-only secret and loopback origin when those settings
+are absent; the report identifies those fixtures without storing the secret.
+Anonymous sign-in and invitation pages now avoid initializing the database-backed
+verifier when no session cookie exists. Any present session token still receives
+full verification. These checks do not verify real customer authentication,
+live catalog contents or email delivery.
 
 ## Release verification boundaries
 

@@ -10,6 +10,25 @@ Generated `.next`, `.eve` and `.output` artifacts are excluded from version cont
 
 A successful source build establishes that the application packages and starts locally. It does not establish hosting-account deployment permission, live environment variables, provider access, database migrations or authenticated production behavior. Those are separate deployment checks.
 
+### Local production smoke fixtures
+
+`scripts/smoke-production.mjs` starts a local production-mode server on loopback.
+When the local BetterAuth session secret is missing, the script supplies a fresh
+cryptographically random secret only to that child process. When the effective
+application/auth origin is missing, it supplies the local loopback origin. The
+secret is neither printed nor persisted, and no hosting-provider settings change.
+The JSON report lists the injected variable names and purposes and explicitly
+records that live sign-in and customer accounts were not verified.
+
+These fixtures let the credential-free CI job verify public page initialization
+and anonymous access controls. They do not supply a database, provider API keys,
+customer identities or authentication cookies. With no local database configured,
+the public parts-chat probe requires an explicit unavailable response rather than
+an invented empty catalog. Real authentication, live catalog contents, provider
+delivery and deployment configuration require separate checks after access is
+available. Host-specific checks use native HTTP so the requested host reaches the
+local server instead of being replaced by the fetch client.
+
 ## Copilot setup correction
 
 `.github/workflows/copilot-setup-steps.yml` previously contained a top-level list with an incomplete IBM Code Engine deployment action. It was not a valid GitHub Actions workflow and did not define the job Copilot expects.
