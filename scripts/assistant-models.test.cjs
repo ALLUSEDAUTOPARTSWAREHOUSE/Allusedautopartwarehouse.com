@@ -169,6 +169,8 @@ test('all admin models retain identical tools/approval rules and every staff mod
     '@/lib/crm-policy': clientPolicy('crm-policy'), '@/lib/marketing-policy': clientPolicy('marketing-policy'),
     '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
     '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
+    '@/lib/admin-analytics-tools': { createAnalyticsAssistantTools: () => ({}) },
+    '@/lib/content-crm-assistant-tools': { createContentCrmAssistantTools: () => ({}) },
     '@/lib/staff-provisioning-tools': { createStaffProvisioningTools: () => ({}) },
     '@/lib/staff-access': load('lib/staff-access.ts'),
   }

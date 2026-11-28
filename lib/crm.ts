@@ -3,8 +3,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { pool } from '@/lib/db'
 import { getAdminSession } from '@/lib/admin-auth'
+import { crmContactCtes } from '@/lib/crm-identity'
+import type { CrmDataScope } from '@/lib/crm-sync-policy'
 import {
-  crmContactKeySchema, crmCreateRequestSchema, crmQuerySchema, crmUpdateRequestSchema,
+  crmContactKeySchema, crmCreateRequestSchema, crmQuerySchema, crmUpdateRequestSchema, crmDataScopeSchema,
   type CrmContact, type CrmContactDetail, type CrmLead, type CrmNote, type CrmOrder, type CrmSnapshot, type CrmTask,
 } from '@/lib/crm-policy'
 
@@ -14,40 +16,12 @@ type QueryClient = Pick<PoolClient, 'query'>
 export class CrmError extends Error {
   constructor(message: string, readonly status = 400, readonly code = 'INVALID_CRM_REQUEST') { super(message); this.name = 'CrmError' }
 }
-const CONTACT_CTE = `WITH source_contacts AS (
-  SELECT 'order'::text AS source_type,id::text AS source_id,
-    CASE WHEN nullif(trim(customer_email),'') IS NOT NULL THEN 'email:'||md5(lower(trim(customer_email)))
-      WHEN regexp_replace(coalesce(customer_phone,''),'[^0-9]','','g')<>'' THEN 'phone:'||md5(regexp_replace(customer_phone,'[^0-9]','','g'))
-      ELSE 'order:'||id::text END AS contact_key,
-    nullif(trim(customer_name),'') AS name,nullif(trim(customer_email),'') AS email,nullif(trim(customer_phone),'') AS phone,
-    NULL::text AS company,status,totalamount::numeric AS amount,coalesce(updatedat,createdat)::timestamptz AS activity_at
-  FROM public.orders
-  UNION ALL
-  SELECT 'quote',id::text,
-    CASE WHEN nullif(trim(email),'') IS NOT NULL THEN 'email:'||md5(lower(trim(email)))
-      WHEN regexp_replace(coalesce(phone,''),'[^0-9]','','g')<>'' THEN 'phone:'||md5(regexp_replace(phone,'[^0-9]','','g'))
-      ELSE 'quote:'||id::text END,
-    nullif(trim(full_name),''),nullif(trim(email),''),nullif(trim(phone),''),NULL::text,status,quote_amount::numeric,coalesce(updated_at,created_at)::timestamptz
-  FROM public.leads
-  UNION ALL
-  SELECT 'manual',id::text,contact_key,name,email,phone,company,NULL::text,NULL::numeric,updated_at
-  FROM public.crm_contacts
-), contacts AS (
-  SELECT contact_key,
-    coalesce(max(name) FILTER(WHERE source_type='manual'),max(name),'Unnamed source contact') AS name,
-    coalesce(max(email) FILTER(WHERE source_type='manual'),max(email)) AS email,
-    coalesce(max(phone) FILTER(WHERE source_type='manual'),max(phone)) AS phone,
-    max(company) AS company,bool_or(source_type='manual') AS manual,
-    count(*) FILTER(WHERE source_type='order')::int AS orders_count,
-    count(*) FILTER(WHERE source_type='quote')::int AS leads_count,
-    coalesce(sum(amount) FILTER(WHERE source_type='order' AND status IN ('paid','shipped','delivered')),0) AS paid_total,
-    max(activity_at) AS last_activity
-  FROM source_contacts GROUP BY contact_key
-)`
-const CONTACT_FROM = `contacts c LEFT JOIN public.crm_contact_assignments a ON a.contact_key=c.contact_key LEFT JOIN public.staff_members owner ON owner.id=a.staff_id`
+const CONTACT_CTE = crmContactCtes('operational')
+const CONTACT_FROM = `contacts c LEFT JOIN crm_alias_owners a ON a.contact_key=c.contact_key LEFT JOIN public.staff_members owner ON owner.id=a.staff_id`
 const CONTACT_FIELDS = 'c.*,a.staff_id AS owner_id,owner.name AS owner_name'
 const TASK_FROM = 'public.crm_tasks t LEFT JOIN public.staff_members owner ON owner.id=t.owner_staff_id'
 const TASK_FIELDS = 't.*,owner.name AS owner_name'
+const SCOPED_TASK_FROM = 'scoped_tasks t LEFT JOIN public.staff_members owner ON owner.id=t.owner_staff_id'
 const scalar = (value: unknown) => value === null || value === undefined ? null : String(value)
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : String(value)
 const nullableIso = (value: unknown) => value === null || value === undefined ? null : iso(value)
@@ -62,7 +36,7 @@ const contact = (row: Row): CrmContact => ({
 const lead = (row: Row): CrmLead => ({ id: String(row.id), contactKey: String(row.contact_key), reference: `Quote #${row.id}`, part: String(row.part || ''), status: String(row.status), quoteAmount: row.quote_amount === null ? null : Number(row.quote_amount), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), sourceUrl: sourceUrl('quote', String(row.id)) })
 const order = (row: Row): CrmOrder => ({ id: String(row.id), contactKey: String(row.contact_key), orderNumber: String(row.ordernumber), status: String(row.status), totalAmount: Number(row.totalamount), createdAt: iso(row.createdat), updatedAt: iso(row.updatedat), sourceUrl: sourceUrl('order', String(row.id)) })
 const task = (row: Row): CrmTask => ({
-  id: String(row.id), contactKey: String(row.contact_key), title: String(row.title), status: row.status as CrmTask['status'], dueAt: nullableIso(row.due_at),
+  id: String(row.id), contactKey: String(row.canonical_contact_key || row.contact_key), title: String(row.title), status: row.status as CrmTask['status'], dueAt: nullableIso(row.due_at),
   ownerId: String(row.owner_staff_id), ownerName: scalar(row.owner_name), sourceType: row.source_type as CrmTask['sourceType'], sourceId: scalar(row.source_id),
   sourceUrl: row.source_type && row.source_id ? sourceUrl(String(row.source_type), String(row.source_id)) : null,
   createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), completedAt: nullableIso(row.completed_at),
@@ -110,8 +84,8 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
     const { rows } = await client.query('SELECT email,status,access_level FROM public.staff_members WHERE id=$1 FOR SHARE', [actor.staffId])
     if (!rows[0] || rows[0].status !== 'active' || rows[0].access_level !== 'all' || String(rows[0].email).trim().toLowerCase() !== actor.email) throw new CrmError('Your dashboard access changed. Sign in again.', 401, 'AUTH_REVOKED')
   }
-  async function getContact(client: QueryClient, key: string) {
-    const { rows } = await client.query<Row>(`${CONTACT_CTE} SELECT ${CONTACT_FIELDS} FROM ${CONTACT_FROM} WHERE c.contact_key=$1`, [key])
+  async function getContact(client: QueryClient, key: string, scope: CrmDataScope = 'operational') {
+    const { rows } = await client.query<Row>(`${crmContactCtes(scope)} SELECT ${CONTACT_FIELDS} FROM ${CONTACT_FROM} WHERE c.contact_key=CASE WHEN EXISTS(SELECT 1 FROM contacts WHERE contact_key=$1) THEN $1 ELSE coalesce((SELECT canonical_key FROM contact_aliases WHERE original_contact_key=$1),$1) END`, [key])
     if (!rows[0]) throw new CrmError('CRM contact not found. Refresh the contact index.', 404, 'CRM_CONTACT_NOT_FOUND')
     return contact(rows[0])
   }
@@ -125,7 +99,7 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
   }
   async function getCrmSnapshot(raw: unknown = {}): Promise<CrmSnapshot> {
     await requireCrmAdministrator()
-    const input = parse(crmQuerySchema, raw), pattern = like(input.search), offset = (input.page - 1) * input.pageSize
+    const input = parse(crmQuerySchema, raw), pattern = like(input.search), offset = (input.page - 1) * input.pageSize, contactCte = crmContactCtes(input.scope)
     let from: string, fields: string, where: string, sort: string, params: unknown[], mapper: (row: Row) => CrmContact | CrmLead | CrmOrder | CrmTask
     if (input.view === 'contacts') {
       from = CONTACT_FROM; fields = CONTACT_FIELDS; where = '($1::text IS NULL OR c.name ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1 OR c.company ILIKE $1)'; sort = 'c.last_activity DESC NULLS LAST,c.contact_key'; params = [pattern]; mapper = contact
@@ -138,39 +112,39 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
       fields = 'o.id,source.contact_key,o.ordernumber,o.status,o.totalamount,o.createdat,o.updatedat'
       where = '($1::text IS NULL OR o.ordernumber ILIKE $1 OR o.customer_name ILIKE $1 OR o.customer_email ILIKE $1 OR o.customer_phone ILIKE $1) AND ($2::text IS NULL OR o.status=$2)'; sort = 'o.updatedat DESC,o.id'; params = [pattern, input.status || null]; mapper = order
     } else {
-      from = TASK_FROM; fields = TASK_FIELDS; where = '($1::text IS NULL OR t.title ILIKE $1 OR owner.name ILIKE $1) AND ($2::text IS NULL OR t.status=$2)'; sort = 't.created_at DESC,t.id'; params = [pattern, input.status || null]; mapper = task
+      from = SCOPED_TASK_FROM; fields = TASK_FIELDS; where = '($1::text IS NULL OR t.title ILIKE $1 OR owner.name ILIKE $1) AND ($2::text IS NULL OR t.status=$2)'; sort = 't.created_at DESC,t.id'; params = [pattern, input.status || null]; mapper = task
     }
     try {
       const [items, total, summary, owners, pipeline] = await Promise.all([
-        database.query<Row>(`${CONTACT_CTE} SELECT ${fields} FROM ${from} WHERE ${where} ORDER BY ${sort} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, input.pageSize, offset]),
-        database.query<Row>(`${CONTACT_CTE} SELECT count(*)::int AS total FROM ${from} WHERE ${where}`, params),
-        database.query<Row>(`${CONTACT_CTE} SELECT (SELECT count(*)::int FROM contacts) AS contacts,
-          (SELECT count(*)::int FROM public.leads) AS leads,(SELECT count(*)::int FROM public.orders) AS orders,
-          (SELECT count(*)::int FROM public.crm_tasks WHERE status IN ('open','in_progress')) AS open_tasks,
-          (SELECT count(*)::int FROM public.crm_tasks WHERE status IN ('open','in_progress') AND due_at<NOW()) AS overdue_tasks`),
+        database.query<Row>(`${contactCte} SELECT ${fields} FROM ${from} WHERE ${where} ORDER BY ${sort} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, input.pageSize, offset]),
+        database.query<Row>(`${contactCte} SELECT count(*)::int AS total FROM ${from} WHERE ${where}`, params),
+        database.query<Row>(`${contactCte} SELECT (SELECT count(*)::int FROM contacts) AS contacts,
+          (SELECT count(*)::int FROM source_contacts WHERE source_type='quote') AS leads,(SELECT count(*)::int FROM source_contacts WHERE source_type='order') AS orders,
+          (SELECT count(*)::int FROM scoped_tasks WHERE status IN ('open','in_progress')) AS open_tasks,
+          (SELECT count(*)::int FROM scoped_tasks WHERE status IN ('open','in_progress') AND due_at<NOW()) AS overdue_tasks`),
         database.query<Row>("SELECT id,name,role FROM public.staff_members WHERE status='active' AND role IN ('sales_agent','support_team') ORDER BY name,id"),
-        database.query<Row>('SELECT status,count(*)::int AS count FROM public.leads GROUP BY status ORDER BY status'),
+        database.query<Row>(`${contactCte} SELECT status,count(*)::int AS count FROM source_contacts WHERE source_type='quote' GROUP BY status ORDER BY status`),
       ])
       const metrics = summary.rows[0], count = Number(total.rows[0].total)
       return {
-        available: true, checkedAt: new Date().toISOString(), view: input.view, items: items.rows.map(mapper), pagination: { page: input.page, pageSize: input.pageSize, total: count, hasMore: offset + items.rows.length < count },
+        available: true, checkedAt: new Date().toISOString(), view: input.view, scope: input.scope, items: items.rows.map(mapper), pagination: { page: input.page, pageSize: input.pageSize, total: count, hasMore: offset + items.rows.length < count },
         summary: { contacts: Number(metrics.contacts), leads: Number(metrics.leads), orders: Number(metrics.orders), openTasks: Number(metrics.open_tasks), overdueTasks: Number(metrics.overdue_tasks) },
         owners: owners.rows.map(row => ({ id: String(row.id), name: String(row.name), role: String(row.role) })), pipeline: pipeline.rows.map(row => ({ status: String(row.status), count: Number(row.count) })),
-        sourceUrl: '/admin/crm', currency: 'USD', note: 'Contact identity uses exact normalized email, otherwise phone digits; records without either stay separate. Summary and pipeline cover all current source records; the table is filtered and paginated. Paid totals follow recorded paid/shipped/delivered order status, not reconciled accounting. CRM ownership and tasks do not change source-record assignments or send messages.',
+        sourceUrl: '/admin/crm', currency: 'USD', note: 'Contact history uses source email/phone identity and current reviewed matching evidence; stale links are not applied. Summary and pipeline follow the selected data scope, while table search/status/pagination are narrower. Operational scope excludes only confirmed test records and includes unreviewed records. Paid totals follow recorded paid/shipped/delivered order status, not reconciled accounting. CRM ownership and tasks do not change source-record assignments or send messages.',
       }
     } catch (error) { return storageError(error) }
   }
-  async function getCrmContact(rawKey: string): Promise<CrmContactDetail> {
-    await requireCrmAdministrator(); const key = parse(crmContactKeySchema, rawKey)
+  async function getCrmContact(rawKey: string, rawScope: unknown = 'operational'): Promise<CrmContactDetail> {
+    await requireCrmAdministrator(); const key = parse(crmContactKeySchema, rawKey), scope = parse(crmDataScopeSchema, rawScope), contactCte = crmContactCtes(scope)
     try {
-      const current = await getContact(database, key)
+      const current = await getContact(database, key, scope)
       const [leads, orders, tasks, notes] = await Promise.all([
-        database.query<Row>(`${CONTACT_CTE} SELECT l.id,source.contact_key,l.status,l.quote_amount,l.created_at,l.updated_at,concat_ws(' ',l.year,l.make,l.model,l.part_type) AS part FROM public.leads l JOIN source_contacts source ON source.source_type='quote' AND source.source_id=l.id::text WHERE source.contact_key=$1 ORDER BY l.created_at DESC,l.id DESC LIMIT 101`, [key]),
-        database.query<Row>(`${CONTACT_CTE} SELECT o.id,source.contact_key,o.ordernumber,o.status,o.totalamount,o.createdat,o.updatedat FROM public.orders o JOIN source_contacts source ON source.source_type='order' AND source.source_id=o.id::text WHERE source.contact_key=$1 ORDER BY o.createdat DESC,o.id LIMIT 101`, [key]),
-        database.query<Row>(`SELECT ${TASK_FIELDS} FROM ${TASK_FROM} WHERE t.contact_key=$1 ORDER BY t.created_at DESC,t.id LIMIT 101`, [key]),
-        database.query<Row>('SELECT id,body,author_name,created_at FROM public.crm_notes WHERE contact_key=$1 ORDER BY created_at DESC,id LIMIT 101', [key]),
+        database.query<Row>(`${contactCte} SELECT l.id,source.contact_key,l.status,l.quote_amount,l.created_at,l.updated_at,concat_ws(' ',l.year,l.make,l.model,l.part_type) AS part FROM public.leads l JOIN source_contacts source ON source.source_type='quote' AND source.source_id=l.id::text WHERE source.contact_key=$1 ORDER BY l.created_at DESC,l.id DESC LIMIT 101`, [current.key]),
+        database.query<Row>(`${contactCte} SELECT o.id,source.contact_key,o.ordernumber,o.status,o.totalamount,o.createdat,o.updatedat FROM public.orders o JOIN source_contacts source ON source.source_type='order' AND source.source_id=o.id::text WHERE source.contact_key=$1 ORDER BY o.createdat DESC,o.id LIMIT 101`, [current.key]),
+        database.query<Row>(`${contactCte} SELECT ${TASK_FIELDS} FROM ${SCOPED_TASK_FROM} WHERE t.canonical_contact_key=$1 ORDER BY t.created_at DESC,t.id LIMIT 101`, [current.key]),
+        database.query<Row>(`${contactCte} SELECT id,body,author_name,created_at FROM public.crm_notes WHERE contact_key=$1 OR contact_key IN (SELECT original_contact_key FROM contact_aliases WHERE canonical_key=$1) ORDER BY created_at DESC,id LIMIT 101`, [current.key]),
       ])
-      return { contact: current, leads: leads.rows.slice(0, 100).map(lead), orders: orders.rows.slice(0, 100).map(order), tasks: tasks.rows.slice(0, 100).map(task), notes: notes.rows.slice(0, 100).map(note), checkedAt: new Date().toISOString(), limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: leads.rows.length > 100, orders: orders.rows.length > 100, tasks: tasks.rows.length > 100, notes: notes.rows.length > 100 } }
+      return { requestedKey: key, resolution: { requestedKey: key, canonicalKey: current.key, alias: key !== current.key, reason: key === current.key ? 'source_key' : 'current_unique_alias' }, scope, contact: current, leads: leads.rows.slice(0, 100).map(lead), orders: orders.rows.slice(0, 100).map(order), tasks: tasks.rows.slice(0, 100).map(task), notes: notes.rows.slice(0, 100).map(note), checkedAt: new Date().toISOString(), limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: leads.rows.length > 100, orders: orders.rows.length > 100, tasks: tasks.rows.length > 100, notes: notes.rows.length > 100 } }
     } catch (error) { return storageError(error) }
   }
   async function createCrmItem(raw: unknown) {
@@ -180,7 +154,7 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
       if (input.action === 'create_contact') {
         const email = input.contact.email || null, phone = input.contact.phone || null, digits = phone?.replace(/\D/g, '') || null
         const key = `${email ? 'email' : 'phone'}:${createHash('md5').update(email || digits!).digest('hex')}`
-        const duplicate = await client.query(`${CONTACT_CTE} SELECT contact_key FROM source_contacts WHERE contact_key=$1 OR ($2::text IS NOT NULL AND lower(trim(email))=$2) OR ($3::text IS NOT NULL AND regexp_replace(coalesce(phone,''),'[^0-9]','','g')=$3) LIMIT 1`, [key, email, digits])
+        const duplicate = await client.query(`${crmContactCtes('all')} SELECT contact_key FROM source_contacts WHERE contact_key=$1 OR ($2::text IS NOT NULL AND lower(trim(email))=$2) OR ($3::text IS NOT NULL AND regexp_replace(coalesce(phone,''),'[^0-9]','','g')=$3) LIMIT 1`, [key, email, digits])
         if (duplicate.rows[0]) throw new CrmError('A matching contact already exists in CRM or the order/lead records. Open that contact instead.', 409, 'CRM_DUPLICATE')
         const id = randomUUID()
         await client.query('INSERT INTO public.crm_contacts(id,contact_key,name,email,phone,company,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)', [id, key, input.contact.name, email, phone, input.contact.company || null, actorId(actor)])
@@ -188,30 +162,30 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
         return { success: true as const, contact: await getContact(client, key) }
       }
       if (input.action === 'create_task') {
-        const value = input.task; await getContact(client, value.contactKey); await owner(client, value.ownerId)
+        const value = input.task, current = await getContact(client, value.contactKey); await owner(client, value.ownerId)
         if (value.sourceType && value.sourceId) {
           const table = value.sourceType === 'order' ? 'orders' : 'leads'
           await client.query(`SELECT id FROM public.${table} WHERE id::text=$1 FOR SHARE`, [value.sourceId])
-          const source = await client.query(`${CONTACT_CTE} SELECT source_id FROM source_contacts WHERE source_type=$1 AND source_id=$2 AND contact_key=$3`, [value.sourceType, value.sourceId, value.contactKey])
+          const source = await client.query(`${CONTACT_CTE} SELECT source_id FROM source_contacts WHERE source_type=$1 AND source_id=$2 AND contact_key=$3`, [value.sourceType, value.sourceId, current.key])
           if (!source.rows[0]) throw new CrmError('The source record does not belong to this contact.', 409, 'CRM_SOURCE_MISMATCH')
         }
         const id = randomUUID()
-        await client.query(`INSERT INTO public.crm_tasks(id,contact_key,title,owner_staff_id,due_at,source_type,source_id,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, [id, value.contactKey, value.title, value.ownerId, value.dueAt || null, value.sourceType || null, value.sourceId || null, actorId(actor)])
-        await audit(client, actor, 'task_created', value.contactKey, id, { ownerId: value.ownerId, sourceType: value.sourceType || null, sourceId: value.sourceId || null })
+        await client.query(`INSERT INTO public.crm_tasks(id,contact_key,title,owner_staff_id,due_at,source_type,source_id,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, [id, current.key, value.title, value.ownerId, value.dueAt || null, value.sourceType || null, value.sourceId || null, actorId(actor)])
+        await audit(client, actor, 'task_created', current.key, id, { ownerId: value.ownerId, sourceType: value.sourceType || null, sourceId: value.sourceId || null })
         const saved = await client.query<Row>(`SELECT ${TASK_FIELDS} FROM ${TASK_FROM} WHERE t.id=$1`, [id])
         return { success: true as const, task: task(saved.rows[0]) }
       }
       if (input.action === 'add_note') {
-        await getContact(client, input.note.contactKey)
-        const { rows } = await client.query<Row>('INSERT INTO public.crm_notes(id,contact_key,body,author_id,author_name) VALUES($1,$2,$3,$4,$5) RETURNING id,body,author_name,created_at', [randomUUID(), input.note.contactKey, input.note.body, actorId(actor), actorName(actor)])
-        await audit(client, actor, 'note_added', input.note.contactKey, String(rows[0].id))
+        const current = await getContact(client, input.note.contactKey)
+        const { rows } = await client.query<Row>('INSERT INTO public.crm_notes(id,contact_key,body,author_id,author_name) VALUES($1,$2,$3,$4,$5) RETURNING id,body,author_name,created_at', [randomUUID(), current.key, input.note.body, actorId(actor), actorName(actor)])
+        await audit(client, actor, 'note_added', current.key, String(rows[0].id))
         return { success: true as const, note: note(rows[0]) }
       }
-      const { contactKey, ownerId } = input.assignment
-      await getContact(client, contactKey)
+      const { ownerId } = input.assignment
+      const { key: contactKey } = await getContact(client, input.assignment.contactKey)
       const selected = ownerId ? await owner(client, ownerId) : null
       if (ownerId) await client.query(`INSERT INTO public.crm_contact_assignments(contact_key,staff_id,updated_by,updated_at) VALUES($1,$2,$3,NOW()) ON CONFLICT(contact_key) DO UPDATE SET staff_id=EXCLUDED.staff_id,updated_by=EXCLUDED.updated_by,updated_at=NOW()`, [contactKey, ownerId, actorId(actor)])
-      else await client.query('DELETE FROM public.crm_contact_assignments WHERE contact_key=$1', [contactKey])
+      else await client.query(`${CONTACT_CTE} DELETE FROM public.crm_contact_assignments WHERE contact_key=$1 OR contact_key IN (SELECT original_contact_key FROM contact_aliases WHERE canonical_key=$1)`, [contactKey])
       await audit(client, actor, 'contact_assigned', contactKey, null, { ownerId })
       return { success: true as const, assignment: { contactKey, ownerId, ownerName: selected ? String(selected.name) : null } }
     })

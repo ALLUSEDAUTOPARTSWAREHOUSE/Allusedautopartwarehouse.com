@@ -67,6 +67,8 @@ function tools(getDashboardMetrics, overrides = {}) {
     '@/lib/admin-metrics': { getDashboardMetrics },
     '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
     '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
+    '@/lib/admin-analytics-tools': { createAnalyticsAssistantTools: () => ({}) },
+    '@/lib/content-crm-assistant-tools': { createContentCrmAssistantTools: () => ({}) },
     '@/lib/staff-provisioning-tools': { createStaffProvisioningTools: () => ({}) },
     ai: { tool: definition => definition, isStepCount: () => null, ToolLoopAgent: class { constructor(config) { Object.assign(this, config) } } },
     zod: { z: require('zod').z },

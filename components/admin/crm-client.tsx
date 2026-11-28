@@ -63,6 +63,7 @@ export function CrmClient() {
   const [loadError, setLoadError] = useState('')
   const [search, setSearch] = useState('')
   const [status, setStatus] = useState('')
+  const [scope, setScope] = useState('operational')
   const [notice, setNotice] = useState('')
   const [detailKey, setDetailKey] = useState<string | null>(null)
   const [detail, setDetail] = useState<CrmContactDetail | null>(null)
@@ -81,12 +82,13 @@ export function CrmClient() {
   const readSequence = useRef(0)
   const detailSequence = useRef(0)
   const saveInFlight = useRef(false)
+  const scopeRef = useRef('operational')
 
   const loadIndex = useCallback(async (nextView: CrmView, page = 1, query = '', nextStatus = '', signal?: AbortSignal) => {
     const sequence = ++readSequence.current
     setLoading(true); setLoadError('')
     try {
-      const params = new URLSearchParams({ view: nextView, page: String(page), pageSize: '25', search: query, ...(nextStatus ? { status: nextStatus } : {}) })
+      const params = new URLSearchParams({ view: nextView, page: String(page), pageSize: '25', search: query, scope: scopeRef.current, ...(nextStatus ? { status: nextStatus } : {}) })
       const data = await request(`/api/admin/crm?${params}`, { signal })
       if (!validSnapshot(data, nextView)) throw new Error('The CRM response is incomplete; records and totals could not be verified.')
       if (sequence === readSequence.current && !signal?.aborted) setSnapshot(data)
@@ -107,8 +109,8 @@ export function CrmClient() {
     const sequence = ++detailSequence.current
     setDetailKey(key); setDetail(null); setDetailError(''); setNote(''); setSaveError(''); setUncertain(false)
     try {
-      const data = await request(`/api/admin/crm/contacts/${encodeURIComponent(key)}`)
-      if (data.contact?.key !== key || !['leads', 'orders', 'tasks', 'notes'].every(name => Array.isArray(data[name])) || !data.limits || !data.truncated) throw new Error('The contact record could not be verified.')
+      const data = await request(`/api/admin/crm/contacts/${encodeURIComponent(key)}?scope=${scopeRef.current}`)
+      if (data.requestedKey !== key || data.resolution?.requestedKey !== key || data.resolution?.canonicalKey !== data.contact?.key || data.resolution?.alias !== (key !== data.contact?.key) || data.resolution?.reason !== (key === data.contact?.key ? 'source_key' : 'current_unique_alias') || !['leads', 'orders', 'tasks', 'notes'].every(name => Array.isArray(data[name])) || !data.limits || !data.truncated) throw new Error('The contact record could not be verified.')
       if (sequence === detailSequence.current) { setDetail(data); setOwnerId(data.contact.ownerId ?? '') }
     } catch (error) {
       if (sequence === detailSequence.current) setDetailError(error instanceof Error ? error.message : 'Contact details are unavailable.')
@@ -118,6 +120,12 @@ export function CrmClient() {
   function changeView(nextView: CrmView, nextStatus = '') {
     setView(nextView); setStatus(nextStatus); setSearch('')
     void loadIndex(nextView, 1, '', nextStatus)
+  }
+  function changeScope(nextScope: string) {
+    if (!['operational', 'test', 'unreviewed', 'all'].includes(nextScope)) return
+    scopeRef.current = nextScope; setScope(nextScope); setSnapshot(null)
+    ++detailSequence.current; setDetailKey(null); setDetail(null); setDetailError(''); setContactMatches([])
+    void loadIndex(view, 1, search, status)
   }
   function openCreateContact() {
     setContactForm({ name: '', email: '', phone: '', company: '' }); setSaveError(''); setUncertain(false); setEditor({ kind: 'contact' })
@@ -130,7 +138,7 @@ export function CrmClient() {
   async function findContacts() {
     setSearchingContacts(true); setSaveError('')
     try {
-      const data = await request(`/api/admin/crm?${new URLSearchParams({ view: 'contacts', search: contactSearch, page: '1', pageSize: '25' })}`)
+      const data = await request(`/api/admin/crm?${new URLSearchParams({ view: 'contacts', search: contactSearch, page: '1', pageSize: '25', scope: scopeRef.current })}`)
       if (!validSnapshot(data, 'contacts')) throw new Error('Contact search returned an invalid result.')
       setContactMatches(data.items as CrmContact[])
     } catch (error) { setSaveError(error instanceof Error ? error.message : 'Contact search failed.') } finally { setSearchingContacts(false) }
@@ -192,7 +200,7 @@ export function CrmClient() {
         <section aria-labelledby="crm-pipeline" className="rounded-xl border border-border bg-card p-4"><h2 id="crm-pipeline" className="text-sm font-semibold">Lead pipeline · source status</h2><div className="mt-3 flex flex-wrap gap-2">{snapshot.pipeline.map(stage => <button type="button" key={stage.status} className={button} onClick={() => changeView('leads', stage.status)}><span className="capitalize">{friendly(stage.status)}</span><span className="rounded bg-muted px-2 py-0.5 text-xs tabular-nums">{stage.count}</span></button>)}</div><p className="mt-3 text-xs text-muted-foreground">Open a source lead to update its saved status. CRM ownership and follow-up tasks do not reassign source orders or leads.</p></section>
       </> : null}
       <div className="flex flex-wrap items-center justify-between gap-3"><div role="group" aria-label="CRM record view" className="flex flex-wrap gap-2">{VIEWS.map(item => <button type="button" key={item.key} aria-pressed={view === item.key} className={`${button} ${view === item.key ? 'border-primary bg-primary/10 text-primary' : ''}`} onClick={() => changeView(item.key)}>{item.label}</button>)}</div><Link href="/admin/communications" className="inline-flex items-center gap-2 text-sm text-primary underline"><Phone className="size-4" aria-hidden="true" />Phone & email indexes</Link></div>
-      <form aria-label="Search CRM records" className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void loadIndex(view, 1, search, status) }}><label className="min-w-56 flex-1 text-xs font-medium">Search this record index<input className={field} maxLength={160} value={search} onChange={event => setSearch(event.target.value)} placeholder="Customer, email, reference, or task…" /></label>{STATUSES[view].length ? <label className="text-xs font-medium">Status<select className={field} value={status} onChange={event => setStatus(event.target.value)}><option value="">All statuses</option>{STATUSES[view].map(value => <option key={value} value={value}>{friendly(value)}</option>)}</select></label> : null}<button type="submit" className={button} disabled={loading}><Search className="size-4" aria-hidden="true" />Search</button><button type="button" className={button} disabled={loading} onClick={() => void loadIndex(view, current?.pagination.page ?? 1, search, status)}><RefreshCw className="size-4" aria-hidden="true" />Refresh</button></form>
+      <form aria-label="Search CRM records" className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); void loadIndex(view, 1, search, status) }}><label className="text-xs font-medium">Record scope<select name="recordScope" className={field} value={scope} disabled={saving || uncertain} onChange={event => changeScope(event.target.value)}><option value="operational">Operational · exclude confirmed tests</option><option value="test">Confirmed tests</option><option value="unreviewed">Classification not reviewed</option><option value="all">All records</option></select></label><label className="min-w-56 flex-1 text-xs font-medium">Search this record index<input className={field} maxLength={160} value={search} onChange={event => setSearch(event.target.value)} placeholder="Customer, email, reference, or task…" /></label>{STATUSES[view].length ? <label className="text-xs font-medium">Status<select className={field} value={status} onChange={event => setStatus(event.target.value)}><option value="">All statuses</option>{STATUSES[view].map(value => <option key={value} value={value}>{friendly(value)}</option>)}</select></label> : null}<button type="submit" className={button} disabled={loading}><Search className="size-4" aria-hidden="true" />Search</button><button type="button" className={button} disabled={loading} onClick={() => void loadIndex(view, current?.pagination.page ?? 1, search, status)}><RefreshCw className="size-4" aria-hidden="true" />Refresh</button></form>
       {loading ? <p role="status" className="text-sm text-muted-foreground">Reading CRM records…</p> : null}
       {current && !loading && !loadError ? <>
         {current.items.length ? <div className="overflow-x-auto rounded-xl border border-border"><table className="w-full min-w-[1150px] text-left text-xs"><caption className="sr-only">{VIEWS.find(item => item.key === view)?.label}; all columns are available by horizontal scrolling</caption><thead className="bg-muted/40"><tr>{headers[view].map(label => <th key={label} scope="col" className={`${cell} font-semibold`}>{label}</th>)}</tr></thead><tbody>{current.items.map(item => {

@@ -5,6 +5,7 @@ import { WorkspaceOverview } from '@/components/admin/workspace-overview'
 import { OrderRoutingSummary } from '@/components/admin/order-routing-summary'
 import { MarketingClient } from '@/components/admin/marketing-client'
 import { AssistantPanel } from '@/components/admin/assistant-panel'
+import { AnalyticsInsights } from '@/components/admin/analytics-insights'
 import { getAdminSession } from '@/lib/admin-auth'
 import {
   ArrowUpRight, Boxes, ChartNoAxesCombined, CreditCard, Facebook, Gauge,
@@ -16,6 +17,19 @@ export const dynamic = 'force-dynamic'
 export const metadata = { title: 'Admin Workspace | AUAPW', robots: { index: false, follow: false } }
 
 const workspaces = [
+  {
+    title: 'Intelligence',
+    description: 'Use recorded analytics, customer matching, and reviewable AI guidance across the business.',
+    icon: Bot,
+    links: [
+      { label: 'AI Analytics', href: '/admin/analytics', icon: ChartNoAxesCombined },
+      { label: 'AI CRM & follow-ups', href: '/admin/crm', icon: Users },
+      { label: 'CRM sync & matching', href: '/admin/crm-sync', icon: Workflow },
+      { label: 'Content studio', href: '/admin/content-studio', icon: Globe },
+      { label: 'AI assistant', href: '/admin/ai-chat', icon: Bot },
+      { label: 'AI Operations Center', href: '/admin/operations-center', icon: Activity },
+    ],
+  },
   {
     title: 'Commerce & inventory',
     description: 'Manage automotive parts, catalog quality, availability, and product publishing.',
@@ -143,6 +157,7 @@ export default async function AdminWorkspacePage() {
         </div>
       </section>
 
+      <AnalyticsInsights />
       <WorkspaceOverview />
       <OrderRoutingSummary compact />
       <MarketingClient compact />

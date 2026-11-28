@@ -8,10 +8,11 @@ const text = (max: number) => z.string().trim().max(max).refine(value => !/[\u00
 export const crmContactKeySchema = z.string().max(160).regex(/^(?:(?:email|phone):[a-f0-9]{32}|order:[A-Za-z0-9_-]{1,64}|quote:[0-9]+|manual:[a-f0-9-]{36})$/)
 const staffId = z.string().regex(/^[A-Za-z0-9_-]{1,120}$/)
 const date = z.string().datetime().max(40)
+export const crmDataScopeSchema = z.enum(['operational', 'test', 'unreviewed', 'all'])
 export const crmQuerySchema = z.object({
   view: z.enum(CRM_VIEWS).default('contacts'), search: text(160).default(''),
   page: z.coerce.number().int().min(1).max(100000).default(1), pageSize: z.coerce.number().int().min(1).max(50).default(25),
-  status: text(40).optional(),
+  status: text(40).optional(), scope: crmDataScopeSchema.default('operational'),
 }).strict()
 export const crmCreateContactSchema = z.object({
   name: text(120).refine(value => value.length > 0),
@@ -55,13 +56,14 @@ export interface CrmTask {
 }
 export interface CrmNote { id: string; body: string; authorName: string; createdAt: string }
 export interface CrmSnapshot {
-  available: true; checkedAt: string; view: CrmView; items: Array<CrmContact | CrmLead | CrmOrder | CrmTask>
+  available: true; checkedAt: string; view: CrmView; scope: 'operational' | 'test' | 'unreviewed' | 'all'; items: Array<CrmContact | CrmLead | CrmOrder | CrmTask>
   pagination: { page: number; pageSize: number; total: number; hasMore: boolean }
   summary: { contacts: number; leads: number; orders: number; openTasks: number; overdueTasks: number }
   owners: CrmOwner[]; pipeline: Array<{ status: string; count: number }>; sourceUrl: string; currency: 'USD'; note: string
 }
 export interface CrmContactDetail {
-  contact: CrmContact; leads: CrmLead[]; orders: CrmOrder[]; tasks: CrmTask[]; notes: CrmNote[]; checkedAt: string
+  requestedKey: string; resolution: { requestedKey: string; canonicalKey: string; alias: boolean; reason: 'source_key' | 'current_unique_alias' };
+  scope: 'operational' | 'test' | 'unreviewed' | 'all'; contact: CrmContact; leads: CrmLead[]; orders: CrmOrder[]; tasks: CrmTask[]; notes: CrmNote[]; checkedAt: string
   limits: { leads: number; orders: number; tasks: number; notes: number }
   truncated: { leads: boolean; orders: boolean; tasks: boolean; notes: boolean }
 }

@@ -4,10 +4,11 @@ const { readFileSync } = require('node:fs')
 const { createHash } = require('node:crypto')
 const { DatabaseSync } = require('node:sqlite')
 const ts = require('typescript')
+const { installCrmSqliteFunctions, crmSqliteQuery } = require('./test-support/crm-sqlite.cjs')
 function load(path, dependencies = {}) {
   const module = { exports: {} }
   const output = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  new Function('require', 'module', 'exports', output)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', output)(name => name === '@/lib/crm-identity' ? load('lib/crm-identity.ts', { 'server-only': {} }) : name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const policy = load('lib/crm-policy.ts')
@@ -19,29 +20,21 @@ const aliceKey = key('alice@example.test'), otherKey = key('other@example.test')
 function fixture() {
   const db = new DatabaseSync(':memory:')
   let clock = Date.parse('2026-11-28T12:00:00Z'), session = { email: ' OWNER@example.test ', source: 'owner' }, failAudit = false, lock = Promise.resolve()
-  db.function('test_now', () => new Date(++clock).toISOString())
-  db.function('md5', value => createHash('md5').update(String(value)).digest('hex'))
-  db.function('regexp_replace', (value, pattern, replacement, flags) => String(value).replace(new RegExp(pattern, flags), replacement))
+  installCrmSqliteFunctions(db, () => new Date(++clock).toISOString())
   db.exec(`CREATE TABLE orders(id TEXT PRIMARY KEY,ordernumber TEXT,status TEXT,customer_name TEXT,customer_email TEXT,customer_phone TEXT,totalamount NUMERIC,createdat TEXT,updatedat TEXT,email_verify_token TEXT,stripe_session_id TEXT);
     CREATE TABLE leads(id INTEGER PRIMARY KEY,full_name TEXT,email TEXT,phone TEXT,status TEXT,quote_amount NUMERIC,year TEXT,make TEXT,model TEXT,part_type TEXT,created_at TEXT,updated_at TEXT,internal_notes TEXT);
     CREATE TABLE staff_members(id TEXT PRIMARY KEY,name TEXT,email TEXT,role TEXT,status TEXT,access_level TEXT);
     INSERT INTO orders VALUES('order_1','AUA-1','paid','Alice Order','Alice@Example.test','5550101',250,'2026-11-20T10:00:00Z','2026-11-21T10:00:00Z','private-email-token','private-stripe-session'),('order_2','AUA-2','pending','Other Person','other@example.test','5550102',400,'2026-11-20T10:00:00Z','2026-11-22T10:00:00Z',NULL,NULL),('order_blank','AUA-3','pending',NULL,NULL,NULL,0,'2026-11-20T10:00:00Z','2026-11-20T10:00:00Z',NULL,NULL);
     INSERT INTO leads VALUES(1,'Alice Lead','alice@example.test','5550101','quoted',275,'2020','Test','Model','100% Part','2026-11-18T10:00:00Z','2026-11-23T10:00:00Z','private internal text'),(2,'Phone Contact',NULL,'5550103','new',NULL,'2021','Other','Model','100x Part','2026-11-18T10:00:00Z','2026-11-18T10:00:00Z',NULL),(3,'Unknown Contact',NULL,NULL,'new',NULL,NULL,NULL,NULL,NULL,'2026-11-18T10:00:00Z','2026-11-18T10:00:00Z',NULL);
     INSERT INTO staff_members VALUES('sales','Sales Person','sales@example.test','sales_agent','active','limited'),('support','Support Person','support@example.test','support_team','active','limited'),('developer','Developer','dev@example.test','developer_team','active','limited'),('admin','Full Access','full@example.test','support_team','active','all'),('inactive','Inactive','inactive@example.test','sales_agent','inactive','limited');`)
+  db.exec(`CREATE TABLE chat_conversations(id TEXT PRIMARY KEY,customer_name TEXT,customer_email TEXT,status TEXT,last_message_at TEXT,created_at TEXT); CREATE TABLE order_ops_cases(id TEXT PRIMARY KEY,title TEXT,status TEXT,updated_at TEXT,order_id TEXT);`)
+  db.exec(readFileSync('scripts/crm-sync.sql', 'utf8').replace(/public\./g, '').replace(/::jsonb/g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
   db.exec(readFileSync('scripts/crm.sql', 'utf8').replace(/public\./g, '').replace(/::jsonb/g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
   const calls = [], revalidated = []
   async function query(sql, args = [], source = 'pool') {
     calls.push({ sql, args, source })
     if (failAudit && sql.includes('INSERT INTO public.crm_events')) throw Error('private-provider-error')
-    const binds = []
-    // Preserve the real predicates, joins, grouping, pagination and writes.
-    // Only PostgreSQL casts/ILIKE/aggregate syntax and row locks are translated.
-    const translated = sql.replace(/public\./g, '').replace(/ FOR (UPDATE|SHARE)/g, '')
-      .replace(/([A-Za-z_]\w*(?:\.\w+)?|\$\d+)::text/g, 'CAST($1 AS TEXT)')
-      .replace(/::(?:text|numeric|timestamptz|int)/g, '')
-      .replace(/bool_or\(/g, 'max(').replace(/NOW\(\)/gi, 'test_now()')
-      .replace(/ILIKE (\$\d+)/g, 'LIKE $1 ESCAPE char(92)')
-      .replace(/\$(\d+)/g, (_, n) => { binds.push(args[Number(n) - 1] ?? null); return '?' })
+    const { sql: translated, values: binds } = crmSqliteQuery(sql, args)
     try {
       const rows = db.prepare(translated).all(...binds).map(row => ({ ...row }))
       return { rows, rowCount: /^\s*(SELECT|WITH)/i.test(translated) ? rows.length : rows.length || db.prepare('SELECT changes() AS n').get().n }

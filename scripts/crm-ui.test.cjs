@@ -20,7 +20,7 @@ const contact = { key, name: 'Alice Customer', email: 'alice@example.test', phon
 const owner = { id: 'staff-one', name: 'Sam Agent', role: 'sales_agent' }
 const task = { id: '00000000-0000-4000-8000-000000000001', contactKey: key, title: 'Check shipment', ownerId: owner.id, ownerName: owner.name, status: 'open', dueAt: null, sourceType: 'order', sourceId: 'order-one', sourceUrl: '/admin/orders?recordId=order-one', createdAt: '2026-11-28T12:00:00Z', updatedAt: '2026-11-28T12:00:00Z', completedAt: null }
 const order = { id: 'order-one', contactKey: key, orderNumber: 'AUA-1', status: 'paid', totalAmount: 125, createdAt: task.createdAt, updatedAt: task.updatedAt, sourceUrl: '/admin/orders?recordId=order-one' }
-const detail = { contact, orders: [order], leads: [], tasks: [task], notes: [], checkedAt: task.updatedAt, limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: false, orders: false, tasks: false, notes: false } }
+const detail = { requestedKey: key, resolution: { requestedKey: key, canonicalKey: key, alias: false, reason: 'source_key' }, contact, orders: [order], leads: [], tasks: [task], notes: [], checkedAt: task.updatedAt, limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: false, orders: false, tasks: false, notes: false } }
 const response = (body, status = 200) => ({ ok: status < 400, status, json: async () => body })
 function snapshot(view = 'contacts') { return { available: true, view, checkedAt: task.updatedAt, currency: 'USD', items: view === 'contacts' ? [contact] : view === 'tasks' ? [task] : view === 'orders' ? [order] : [], summary: { contacts: 1, leads: 0, orders: 1, openTasks: 1, overdueTasks: 0 }, owners: [owner], pipeline: [{ status: 'new', count: 0 }], pagination: { page: 1, pageSize: 25, total: 1, hasMore: false }, sourceUrl: '/admin/crm', note: 'Source records and CRM follow-ups are separate.' } }
 function fixture(handler) {
@@ -72,8 +72,26 @@ test('source records link to their exact ID and opening a contact uses its encod
   const ui = fixture(); await ui.load(); await ui.click('Orders')
   assert.ok(nodes(ui.render(), 'Link').some(node => node.props.href === '/admin/orders?recordId=order-one'))
   await ui.click('Open contact')
-  assert.equal(ui.requests.at(-1).url, `/api/admin/crm/contacts/${encodeURIComponent(key)}`)
+  assert.equal(ui.requests.at(-1).url, `/api/admin/crm/contacts/${encodeURIComponent(key)}?scope=operational`)
   assert.match(text(ui.render()), /Alice Customer/)
+})
+
+test('CRM record scope is sent with index and detail reads and clears the previous selection', async () => {
+  const ui = fixture(); await ui.load(); await ui.click('Alice Customer')
+  ui.change('recordScope', 'test'); await ui.flush()
+  assert.equal(new URL(ui.requests.at(-1).url, 'https://example.test').searchParams.get('scope'), 'test')
+  await ui.click('Alice Customer')
+  assert.match(ui.requests.at(-1).url, /\?scope=test$/)
+})
+
+test('CRM alias resolution requires exact requested and canonical identity evidence', async () => {
+  const otherKey = 'email:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  let correct = false
+  const ui = fixture(request => request.url.includes('/contacts/') ? response({ ...detail, contact: { ...contact, key: otherKey }, resolution: { requestedKey: key, canonicalKey: otherKey, alias: true, reason: correct ? 'current_unique_alias' : 'source_key' } }) : undefined)
+  await ui.load(); await ui.click('Alice Customer')
+  assert.match(text(ui.render()), /contact record could not be verified/)
+  correct = true; await ui.click('Alice Customer')
+  assert.doesNotMatch(text(ui.render()), /contact record could not be verified/)
 })
 
 test('contact creation requires a reachable identity and saves only the entered contact', async () => {

@@ -26,7 +26,9 @@
     "test": "node --test scripts/*.test.cjs",
     "test:production": "node scripts/smoke-production.mjs",
     "test:coverage": "c8 npm test",
-    "email": "email dev --dir emails --port 3333"
+    "email": "email dev --dir emails --port 3333",
+    "migrate:crm-sync": "node scripts/migrate-crm-sync.mjs",
+    "migrate:content-studio": "node scripts/migrate-content-studio.mjs"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.23",

@@ -3,13 +3,14 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { pool } from '@/lib/db'
 import { getAdminSession, type AdminSession } from '@/lib/admin-auth'
+import { getStaffSession } from '@/lib/staff-auth'
 import { BRAND_DIRECTORY, getProductDisplayImage, resolveBrandPartImage, type BrandProduct } from '@/lib/brand-catalog'
 import { isStorefrontProduct } from '@/lib/catalog-reset-policy'
 import { isProductImageUrl, productEditorMutationSchema, productEditorTargetSchema, type ProductEditorDocument, type ProductEditorTarget, type ProductEditorValues } from '@/lib/product-editor-policy'
 
 type Row = Record<string, unknown>
 type Queryable = Pick<PoolClient, 'query'>
-type Actor = { id: string; email: string; name: string; role: string; source: 'owner' | 'staff' }
+type Actor = { id: string; email: string; name: string; role: string; source: 'owner' | 'staff'; sessionVersion: number }
 type State = { target: ProductEditorTarget; manual: Row | null; listing: Row | null; override: Row | null; link: Row | null; draft: Row | null; key: string }
 type Dependencies = { database: Pick<Pool, 'query' | 'connect'>; session: () => Promise<AdminSession | null> }
 export class ProductEditorError extends Error {
@@ -42,17 +43,23 @@ export function createProductEditorService(deps: Dependencies) {
   async function actor(): Promise<Actor> {
     const session = await deps.session()
     if (!session) throw new ProductEditorError('Sign in with full administrator access to edit products.', 401, 'UNAUTHORIZED')
+    if (!Number.isSafeInteger(session.sessionVersion) || (session.sessionVersion ?? -1) < 0) throw new ProductEditorError('Your administrator credential version could not be verified. Sign in again.', 401, 'UNAUTHORIZED')
     if (session.source === 'staff') {
       if (!session.staffId || !session.staffRole) throw new ProductEditorError('Your individual administrator identity could not be verified.', 401, 'UNAUTHORIZED')
-      return { id: session.staffId, email: session.email, name: session.name || session.email, role: session.staffRole, source: 'staff' }
+      return { id: session.staffId, email: session.email, name: session.name || session.email, role: session.staffRole, source: 'staff', sessionVersion: session.sessionVersion! }
     }
-    return { id: `admin:${session.email.toLowerCase()}`, email: session.email, name: session.name || session.email, role: 'admin', source: 'owner' }
+    return { id: `admin:${session.email.toLowerCase()}`, email: session.email, name: session.name || session.email, role: 'admin', source: 'owner', sessionVersion: session.sessionVersion! }
   }
   async function lockActor(client: Queryable, person: Actor) {
-    if (person.source === 'owner') return
-    const { rows } = await client.query(`SELECT s.email,s.name,s.role,s.status,coalesce(to_jsonb(s)->>'access_level','limited') AS access_level FROM public.staff_members s WHERE s.id=$1 FOR SHARE`, [person.id])
+    if (person.source === 'owner') {
+      const current = (await client.query('SELECT session_version FROM public.admin_security_settings WHERE id=1 FOR SHARE')).rows[0]
+      if (!current || Number(current.session_version) !== person.sessionVersion) throw new ProductEditorError('Owner credentials changed while this request was waiting. Sign in again.', 401, 'ACCESS_CHANGED')
+      return
+    }
+    const { rows } = await client.query(`SELECT s.email,s.name,s.role,s.status,coalesce(to_jsonb(s)->>'access_level','limited') AS access_level,c.session_version
+      FROM public.staff_members s JOIN public.staff_credentials c ON c.staff_id=s.id WHERE s.id=$1 FOR SHARE OF s,c`, [person.id])
     const member = rows[0]
-    if (!member || member.email !== person.email || member.role !== person.role || member.status !== 'active' || member.access_level !== 'all') throw new ProductEditorError('Your administrator access changed. Sign in again.', 401, 'ACCESS_CHANGED')
+    if (!member || member.email !== person.email || member.role !== person.role || member.status !== 'active' || member.access_level !== 'all' || Number(member.session_version) !== person.sessionVersion) throw new ProductEditorError('Your administrator access changed. Sign in again.', 401, 'ACCESS_CHANGED')
     person.name = String(member.name || member.email)
   }
   async function load(client: Queryable, target: ProductEditorTarget, lock = false): Promise<State> {
@@ -117,10 +124,12 @@ export function createProductEditorService(deps: Dependencies) {
     let client: PoolClient | undefined, committing = false, failed = true
     try {
       client = await database.connect(); await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ')
-      await lockActor(client, person)
       // Short catalog writes share one lock so catalog/listing aliases cannot create competing links.
       // No network work is performed while this transaction is open.
       await client.query('SELECT pg_advisory_xact_lock(815231, 1)')
+      // Recheck after waiting. Reuse this client; a session helper here would
+      // borrow another pooled connection while the catalog lock is held.
+      await lockActor(client, person)
       const previous = (await client.query('SELECT actor_id,payload_hash,response_json FROM public.product_editor_events WHERE id=$1', [input.requestId])).rows[0]
       if (previous) {
         if (previous.actor_id !== person.id || previous.payload_hash !== payloadHash) throw new ProductEditorError('This request ID was already used for a different product action.', 409, 'REQUEST_CONFLICT')
@@ -182,4 +191,11 @@ export function createProductEditorService(deps: Dependencies) {
   return { getProductEditor, mutateProductEditor }
 }
 
-export const { getProductEditor, mutateProductEditor } = createProductEditorService({ database: pool, session: getAdminSession })
+export const { getProductEditor, mutateProductEditor } = createProductEditorService({ database: pool, session: async () => {
+  const session = await getAdminSession()
+  if (session?.source !== 'staff') return session
+  // Capture the verified individual version before opening the write transaction.
+  const staff = await getStaffSession()
+  if (!staff || staff.id !== session.staffId || staff.email !== session.email || staff.role !== session.staffRole || staff.accessLevel !== 'all') return null
+  return { ...session, sessionVersion: staff.sessionVersion }
+} })

@@ -15,15 +15,19 @@ const policy = load('lib/product-editor-policy.ts')
 const visibility = load('lib/catalog-reset-policy.ts')
 const fields = load('lib/catalog-fields.ts')
 const target = { kind: 'catalog', brand: 'mazda', slug: 'engine-one' }
-const owner = { email: 'owner@example.test', source: 'owner' }
+const owner = { email: 'owner@example.test', source: 'owner', sessionVersion: 0 }
 function fixture() {
   const db = new DatabaseSync(':memory:')
-  let session = owner, lock = Promise.resolve(), tick = 0, failAudit = false, loseCommit = false, serializeFailure = false
+  let session = owner, lock = Promise.resolve(), tick = 0, failAudit = false, loseCommit = false, serializeFailure = false, catalogPause = null, verifiedStaff = undefined
   db.function('test_now', () => `2026-11-28T10:00:${String(Math.floor(++tick / 1000)).padStart(2, '0')}.${String(tick % 1000).padStart(3, '0')}Z`)
   db.exec(`CREATE TABLE manual_products(id INTEGER PRIMARY KEY AUTOINCREMENT,brand TEXT,slug TEXT,name TEXT,description TEXT,price NUMERIC,image_url TEXT,category TEXT,model TEXT,year TEXT,source TEXT DEFAULT 'manual',gallery TEXT DEFAULT '[]',availability TEXT,quantity INTEGER,condition TEXT,publication_state TEXT DEFAULT 'legacy',published_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(brand,slug));
     CREATE TABLE product_overrides(brand TEXT,slug TEXT,title TEXT,description TEXT,price NUMERIC,image_url TEXT,availability TEXT,hidden INTEGER DEFAULT 0,exclude_from_feed INTEGER DEFAULT 0,notes TEXT,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,PRIMARY KEY(brand,slug));
     CREATE TABLE listings(id TEXT PRIMARY KEY,sellerId TEXT,sku TEXT,title TEXT,description TEXT,category TEXT,price NUMERIC NOT NULL,quantity INTEGER NOT NULL,images TEXT,specifications TEXT,condition TEXT,status TEXT,updatedAt TEXT);
     CREATE TABLE staff_members(id TEXT PRIMARY KEY,name TEXT,email TEXT,role TEXT,status TEXT,access_level TEXT);
+    CREATE TABLE staff_credentials(staff_id TEXT PRIMARY KEY,password_hash TEXT,session_version INTEGER);
+    CREATE TABLE admin_security_settings(id INTEGER PRIMARY KEY,session_version INTEGER);
+    INSERT INTO admin_security_settings VALUES(1,0);
+    INSERT INTO staff_credentials VALUES('staff_all','private-credential-hash',4);
     CREATE TABLE product_publication_links(listing_id TEXT PRIMARY KEY,brand TEXT,slug TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(brand,slug));
     CREATE TABLE product_editor_drafts(target_key TEXT PRIMARY KEY,values_json TEXT,revision TEXT,actor_id TEXT,updated_at TEXT);
     CREATE TABLE product_editor_events(id TEXT PRIMARY KEY,target_key TEXT,actor_id TEXT,actor_email TEXT,actor_name TEXT,actor_role TEXT,intent TEXT,payload_hash TEXT,previous_version TEXT,next_version TEXT,changed_fields TEXT,response_json TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
@@ -34,11 +38,18 @@ function fixture() {
   const calls = [], revalidated = []
   async function query(sql, args = [], source = 'pool') {
     calls.push({ sql, args, source })
-    if (sql.includes('pg_advisory_xact_lock')) return { rows: [] }
+    if (sql.includes('pg_advisory_xact_lock')) {
+      if (catalogPause) {
+        // Model another transaction committing a revocation while this request
+        // waits for the shared catalog lock, before any product write.
+        const pause = catalogPause; catalogPause = null; db.exec('ROLLBACK'); pause.reached(); await pause.wait; db.exec('BEGIN')
+      }
+      return { rows: [] }
+    }
     if (serializeFailure && sql.includes('INSERT INTO public.product_overrides')) throw Object.assign(Error('Concurrent legacy override insertion'), { code: '40001' })
     if (failAudit && sql.includes('INSERT INTO public.product_editor_events')) throw Error('private provider error that must not be returned')
     const values = []
-    const translated = sql.replace(/public\./g, '').replace(/ FOR (?:UPDATE|SHARE)/g, '')
+    const translated = sql.replace(/public\./g, '').replace(/ FOR (?:UPDATE|SHARE)(?: OF [\w,]+)?/g, '')
       .replace(/coalesce\(to_jsonb\(s\)->>'access_level','limited'\)/g, "coalesce(s.access_level,'limited')")
       .replace(/to_jsonb\(m\)->>'publication_state'/g, 'm.publication_state')
       .replace(/\(\(CASE WHEN jsonb_typeof\(specifications::jsonb\)='object' THEN specifications::jsonb ELSE '\{\}'::jsonb END\) \|\| \$10::jsonb\)::json/g, "json_patch(CASE WHEN json_type(specifications)='object' THEN specifications ELSE '{}' END,$10)")
@@ -69,7 +80,7 @@ function fixture() {
     }, release() { unlock?.() } }
   } }
   const catalog = load('lib/brand-catalog.ts', { 'server-only': {}, '@/lib/catalog-reset-policy': visibility, '@/lib/catalog-fields': fields })
-  const module = load('lib/product-editor.ts', { 'server-only': {}, '@/lib/db': { pool: database }, '@/lib/admin-auth': { getAdminSession: async () => session }, '@/lib/brand-catalog': catalog, '@/lib/catalog-reset-policy': visibility, '@/lib/product-editor-policy': policy })
+  const module = load('lib/product-editor.ts', { 'server-only': {}, '@/lib/db': { pool: database }, '@/lib/admin-auth': { getAdminSession: async () => session }, '@/lib/staff-auth': { getStaffSession: async () => verifiedStaff }, '@/lib/brand-catalog': catalog, '@/lib/catalog-reset-policy': visibility, '@/lib/product-editor-policy': policy })
   const service = module.createProductEditorService({ database, session: async () => session })
   const manual = load('lib/manual-products.ts', { 'server-only': {}, xlsx: {}, '@/lib/db': { pool: database }, '@/lib/catalog-reset-policy': visibility, '@/lib/brand-catalog': catalog })
   const merchant = load('lib/merchant.ts', { 'server-only': {}, react: { cache: fn => fn }, '@/lib/db': { pool: database }, '@/lib/catalog-fields': fields, '@/lib/brand-catalog': catalog, '@/lib/manual-products': manual })
@@ -79,8 +90,9 @@ function fixture() {
   const legacy = load('lib/legacy-product-url.ts', { 'server-only': {}, '@/lib/brand-catalog': catalog, '@/lib/catalog-reset-policy': visibility, '@/lib/uploaded-product-link': resolver })
   const http = load('lib/product-editor-http.ts', { '@/lib/product-editor': module })
   const route = load('app/api/admin/product-editor/route.ts', { 'next/cache': { revalidatePath: (...args) => revalidated.push(args) }, '@/lib/admin-auth': { getAdminSession: async () => session }, '@/lib/product-editor': service, '@/lib/product-editor-http': http })
-  return { db, calls, revalidated, service, manual, catalog, merchant, pricing, resolver, legacy, route, feed,
-    setSession(value) { session = value }, failAudit(value) { failAudit = value }, loseCommit() { loseCommit = true },
+  return { db, calls, revalidated, service, defaultService: module, manual, catalog, merchant, pricing, resolver, legacy, route, feed,
+    setSession(value) { session = value }, setVerifiedStaff(value) { verifiedStaff = value },
+    pauseCatalogLock() { let reached, release; const ready = new Promise(resolve => { reached = resolve }); const wait = new Promise(resolve => { release = resolve }); catalogPause = { reached, wait }; return { reached: ready, release } }, failAudit(value) { failAudit = value }, loseCommit() { loseCommit = true },
     serializeFailure(value) { serializeFailure = value },
     events: () => db.prepare('SELECT * FROM product_editor_events ORDER BY rowid').all(),
     source: (slug = 'engine-one') => db.prepare('SELECT * FROM manual_products WHERE slug=?').get(slug),
@@ -279,7 +291,7 @@ test('PostgreSQL concurrent legacy-write serialization failures return stale409 
 
 test('all-access staff preserve their live individual identity and a revoked grant is denied inside the transaction', async () => {
   const f = fixture()
-  f.setSession({ email: 'staff@example.test', source: 'staff', staffId: 'staff_all', name: 'Old token name', staffRole: 'sales_agent' })
+  f.setSession({ email: 'staff@example.test', source: 'staff', staffId: 'staff_all', name: 'Old token name', staffRole: 'sales_agent', sessionVersion: 4 })
   const document = await f.service.getProductEditor(target)
   await f.service.mutateProductEditor(change(document, { title: 'Individual staff edit' }, 'save_draft'))
   assert.equal(f.events()[0].actor_id, 'staff_all'); assert.equal(f.events()[0].actor_name, 'Live Staff Name'); assert.equal(f.events()[0].actor_role, 'sales_agent')
@@ -307,5 +319,54 @@ test('HTTP endpoint enforces origin and bounded JSON, returns private responses 
   const savedDocument = (await saved.json()).document
   const published = await f.route.POST(request(change(savedDocument, { title: 'Published HTTP' })))
   assert.equal(published.status, 200); assert.ok(f.revalidated.some(([path]) => path === '/brands/mazda/engine-one')); assert.ok(f.revalidated.some(([path]) => path === '/feeds/google-shopping.xml'))
+  f.db.close()
+})
+
+
+test('owner password revocation while awaiting the catalog lock prevents draft, publish and receipt replay', async () => {
+  for (const intent of ['save_draft', 'publish', 'replay']) {
+    const f = fixture(), document = await f.service.getProductEditor(target), input = change(document, { title: 'No revoked product write' }, intent === 'replay' ? 'save_draft' : intent)
+    if (intent === 'replay') await f.service.mutateProductEditor(input)
+    const before = f.source(), events = f.events().length, drafts = f.db.prepare('SELECT count(*) AS n FROM product_editor_drafts').get().n
+    const pause = f.pauseCatalogLock(), pending = f.service.mutateProductEditor(input)
+    await pause.reached
+    f.db.exec('UPDATE admin_security_settings SET session_version=1 WHERE id=1')
+    pause.release()
+    await assert.rejects(pending, error => error.status === 401 && error.code === 'ACCESS_CHANGED')
+    assert.deepEqual(f.source(), before); assert.equal(f.events().length, events); assert.equal(f.db.prepare('SELECT count(*) AS n FROM product_editor_drafts').get().n, drafts)
+    assert.equal(f.db.prepare('SELECT session_version FROM admin_security_settings').get().session_version, 1, 'external revocation is not rolled back')
+    const lockAt = f.calls.findLastIndex(call => call.sql.includes('pg_advisory_xact_lock'))
+    const actorAt = f.calls.findLastIndex(call => call.sql === 'SELECT session_version FROM public.admin_security_settings WHERE id=1 FOR SHARE')
+    assert.ok(actorAt > lockAt); assert.equal(f.calls[actorAt].source, 'client')
+    f.db.close()
+  }
+})
+
+test('All-access staff credential, role, status and grant revocations win while awaiting the catalog lock', async () => {
+  for (const mutation of ["UPDATE staff_credentials SET session_version=5 WHERE staff_id='staff_all'", "UPDATE staff_members SET role='support_team' WHERE id='staff_all'", "UPDATE staff_members SET status='inactive' WHERE id='staff_all'", "UPDATE staff_members SET access_level='limited' WHERE id='staff_all'"]) {
+    const f = fixture(); f.setSession({ email: 'staff@example.test', source: 'staff', staffId: 'staff_all', name: 'Old token name', staffRole: 'sales_agent', sessionVersion: 4 })
+    const document = await f.service.getProductEditor(target), before = f.source(), pause = f.pauseCatalogLock()
+    const pending = f.service.mutateProductEditor(change(document, { title: 'Must remain unchanged' }, 'save_draft'))
+    await pause.reached; f.db.exec(mutation); pause.release()
+    await assert.rejects(pending, error => error.status === 401 && error.code === 'ACCESS_CHANGED')
+    assert.deepEqual(f.source(), before); assert.equal(f.events().length, 0)
+    const lockAt = f.calls.findIndex(call => call.sql.includes('pg_advisory_xact_lock'))
+    const actorAt = f.calls.findIndex(call => call.sql.includes('JOIN public.staff_credentials'))
+    assert.ok(actorAt > lockAt); assert.equal(f.calls[actorAt].source, 'client'); assert.match(f.calls[actorAt].sql, /FOR SHARE OF s,c/)
+    f.db.close()
+  }
+})
+
+test('missing credential version fails closed and the production adapter captures verified individual staff metadata before mutation', async () => {
+  const f = fixture(); f.setSession({ email: owner.email, source: 'owner' })
+  await assert.rejects(f.service.getProductEditor(target), error => error.status === 401)
+  assert.equal(f.calls.length, 0)
+  f.setSession({ email: 'staff@example.test', source: 'staff', staffId: 'staff_all', name: 'Token Name', staffRole: 'sales_agent' })
+  f.setVerifiedStaff({ id: 'staff_all', email: 'staff@example.test', name: 'Verified Staff', role: 'sales_agent', accessLevel: 'all', sessionVersion: 4 })
+  const document = await f.defaultService.getProductEditor(target)
+  await f.defaultService.mutateProductEditor(change(document, { title: 'Captured version draft' }, 'save_draft'))
+  assert.equal(f.events()[0].actor_name, 'Live Staff Name'); assert.equal(f.events()[0].actor_id, 'staff_all')
+  f.setVerifiedStaff({ id: 'someone_else', email: 'staff@example.test', role: 'sales_agent', accessLevel: 'all', sessionVersion: 4 })
+  await assert.rejects(f.defaultService.getProductEditor(target), error => error.status === 401)
   f.db.close()
 })

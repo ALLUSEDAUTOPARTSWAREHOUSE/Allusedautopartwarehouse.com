@@ -46,6 +46,9 @@ try {
     { path: '/admin/activity', expected: 307, location: '/admin/login' },
     { path: '/admin/team', expected: 307, location: '/admin/login' },
     { path: '/admin/crm', expected: 307, location: '/admin/login' },
+    { path: '/admin/analytics', expected: 307, location: '/admin/login' },
+    { path: '/admin/crm-sync', expected: 307, location: '/admin/login' },
+    { path: '/admin/content-studio', expected: 307, location: '/admin/login' },
     { path: '/admin/order-operations', expected: 307, location: '/admin/login' },
     { path: '/admin/order-operations/anonymous-smoke', expected: 307, location: '/admin/login' },
     { path: '/admin/communications', expected: 307, location: '/admin/login' },
@@ -73,6 +76,11 @@ try {
     { path: '/api/order-operations?orderId=anonymous-smoke', expected: 401 },
     { path: '/api/admin/order-operations-routing', expected: 401 },
     { path: '/api/admin/crm', expected: 401 },
+    { path: '/api/admin/analytics', expected: 401 },
+    { path: '/api/admin/crm/sync', expected: 401 },
+    { path: '/api/admin/crm/sync', method: 'POST', expected: 401 },
+    { path: '/api/admin/content-studio', expected: 401 },
+    { path: '/api/admin/content-studio', method: 'POST', expected: 401 },
     { path: '/api/admin/communications', expected: 401 },
     { path: '/api/admin/marketing', expected: 401 },
     { path: '/api/admin/fulfillment', expected: 401 },
@@ -88,6 +96,8 @@ try {
     { path: '/api/cron/work-routing', expected: 401 },
     { path: '/api/cron/order-operations-routing', expected: 401 },
     { path: '/api/cron/marketing', expected: 401 },
+    { path: '/api/cron/crm-sync', expected: 401 },
+    { path: '/parts-guides/not-a-published-run', expected: 404 },
     { path: '/api/record-activity', expected: 401 },
     { path: '/api/admin/assistant', method: 'POST', expected: 401 },
     { path: '/api/staff/assistant', method: 'POST', expected: 401 },
@@ -101,7 +111,7 @@ try {
   if (report.results.find(result => result.path === '/eve/v1/info')?.passed) {
     report.results.push(await probe({ path: '/eve/v1/session', method: 'POST', expected: 401 }))
   }
-  report.passed = report.results.length === 56 && report.results.every(result => result.passed)
+  report.passed = report.results.length === 66 && report.results.every(result => result.passed)
 } catch (error) {
   report.error = error.message
 } finally {

@@ -2,7 +2,7 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { LayoutDashboard, Package, ShoppingCart, Users, MessageSquare, FileText, Settings, Code, Megaphone, KeyRound, Star, Share2, Bot, CreditCard, PanelsTopLeft, Activity } from 'lucide-react'
+import { LayoutDashboard, Package, ShoppingCart, Users, MessageSquare, FileText, Settings, Code, Megaphone, KeyRound, Star, Share2, Bot, CreditCard, PanelsTopLeft, Activity, ChartNoAxesCombined, RefreshCw } from 'lucide-react'
 
 const GROUPS = [
   { title: 'Overview', links: [
@@ -10,12 +10,18 @@ const GROUPS = [
     { href: '/admin/dashboard', label: 'Control center', icon: LayoutDashboard },
     { href: '/admin/activity', label: 'Team activity & outcomes', icon: Activity },
     { href: '/admin/work-routing', label: 'Availability & assignments', icon: Users },
-    { href: '/admin/operations-center', label: 'AI Operations Center', icon: Bot },
+  ] },
+  { title: 'Intelligence', links: [
+    { href: '/admin/analytics', label: 'AI Analytics', icon: ChartNoAxesCombined },
+    { href: '/admin/crm', label: 'AI CRM', icon: Users },
+    { href: '/admin/crm-sync', label: 'CRM sync & matching', icon: RefreshCw },
+    { href: '/admin/content-studio', label: 'Content studio', icon: FileText },
+    { href: '/admin/ai-chat', label: 'AI assistant', icon: Bot },
+    { href: '/admin/operations-center', label: 'AI Operations Center', icon: Activity },
   ] },
   { title: 'Products', links: [{ href: '/admin/products', label: 'Brands & products', icon: Package }, { href: '/admin/knowledge', label: 'Knowledge & sales guidance', icon: FileText }, { href: '/admin/uploads', label: 'Upload monitor', icon: Package }] },
   { title: 'Sales & support', links: [
     { href: '/admin/order-operations', label: 'Order desk, buying & refunds', icon: ShoppingCart },
-    { href: '/admin/crm', label: 'Customer CRM', icon: Users },
     { href: '/admin/communications', label: 'Phone & email', icon: MessageSquare },
     { href: '/admin/sales', label: 'Sales dashboard', icon: ShoppingCart },
     { href: '/admin/orders', label: 'Orders', icon: ShoppingCart },
@@ -30,7 +36,6 @@ const GROUPS = [
     { href: '/admin/team', label: 'Users & access', icon: Users },
     { href: '/admin/settings', label: 'System settings', icon: Settings },
     { href: '/admin/security', label: 'Password management', icon: KeyRound },
-    { href: '/admin/ai-chat', label: 'AI planning', icon: Bot },
     { href: '/admin/agent', label: 'eve agent workspace', icon: PanelsTopLeft },
   ] },
   { title: 'Marketing', links: [

@@ -2,7 +2,9 @@
 
 The CRM uses the existing administration session and PostgreSQL database. It reads the original `public.leads` and `public.orders` records in place. It does not copy orders or leads into a second system or connect to an external CRM account.
 
-The contact index groups exact normalized emails. When a source record has no email, it uses phone digits; a record with neither remains separate under its source ID. This deliberately avoids fuzzy identity merges. A phone-only record and a record carrying an email can remain separate even when they describe the same person. Correct the source identity only after review. CRM contact keys reflect those current identifiers, so source identity corrections can change a derived key; historical task/note keys are not silently reassigned.
+The contact index groups exact normalized emails and phone digits, with source IDs for records carrying neither. The matching service can connect a phone-only source to one unique email identity using current evidence. Shared/conflicting phones require review; changed source evidence immediately stops applying a stale link. Current unique aliases can preserve earlier CRM notes, tasks and a unique owner without rewriting their stored keys. The detail API returns both requested and canonical keys. See [CRM_SYNC.md](./CRM_SYNC.md) for matching, ambiguity and test-classification rules.
+
+The scope selector offers operational, confirmed test, unreviewed and all records. Operational includes unreviewed records and excludes only explicitly confirmed test records. Scope applies before totals, pipeline aggregation and pagination; a source identity does not prove an exact order or grant source-record access.
 
 ## Available operations
 
@@ -17,5 +19,7 @@ The CRM does not send email, SMS or calls, approve refunds, change order status,
 ## Setup and verification
 
 Review `scripts/crm.sql` and run `pnpm run migrate:crm` against the intended database after its existing commerce and staff schemas are ready. The migration creates only manual-contact, task, note, contact-owner and CRM-audit tables. It does not migrate or alter the original orders/leads. Missing required storage yields a useful 503 response instead of invented empty data.
+
+Also apply `pnpm run migrate:crm-sync` after the commerce, CRM, live-chat and order-operations schemas are ready; its classification and matching storage is required for scoped reads. No record is automatically classified or imported by that migration.
 
 Apply the staff-access migration before granting all-access staff admission to this workspace. Runtime CRM handlers do not run migrations. All API responses are private and uncached; mutation requests require the current administrator session, same origin, bounded JSON and strict schemas. No live database operation or customer message is part of the local test workflow.

@@ -27,3 +27,16 @@ The health page now checks command storage and its audit, record activity, staff
 AI authentication readiness recognizes either `AI_GATEWAY_API_KEY` or an available `VERCEL_OIDC_TOKEN`, matching the installed Gateway SDK's API-key-first/OIDC fallback. It reports configuration presence, not a verified model call, account credit or quota. Invitation URL readiness validates the selected HTTPS URL and rejects embedded credentials; it does not contact the host or verify domain ownership. `CRON_SECRET` remains optional for a deployment that has no enabled scheduled work, with an explicit explanation that protected jobs reject requests when it is absent. `ADMIN_PASSWORD` is described as the owner bootstrap/fallback: a saved database password takes precedence, so an absent environment password alone is not a failed sign-in diagnosis.
 
 Saved AI user-management approval now rechecks live authority after acquiring the command row lock. For an individual All-access staff user it locks the current staff and credential rows and compares active status, email, department, All access and the signed session version before any decision or receipt replay. Owner authorization is also reread after the wait. This closes the interval in which a staff grant or password could be revoked while a pending request waited for a command lock. Existing command ownership, approval expiry, stale-target checks, transactional audit and replay rules remain in effect.
+
+
+## Analytics, CRM sync and content rollout
+
+The shared Intelligence navigation adds native `/admin/analytics`, `/admin/crm-sync` and `/admin/content-studio` routes. Their APIs remain full-administrator-only. Public `/parts-guides` reads only explicitly published snapshots. Both dashboard homes consume the same read-only analytics report. The implementation uses the existing Next.js repository; no unrelated canvas or static prototype manifest is required.
+
+New additive setup commands are `pnpm run migrate:crm-sync` and `pnpm run migrate:content-studio`, after the existing commerce, CRM, product-editor and order-operations schemas. Health checks cover their exact tables/columns without reading stored customer rows. Missing classification/content storage is unavailable, not an empty successful report. No runtime handler auto-migrates.
+
+The CRM cron endpoint is scheduled daily at 13:40 UTC (19:10 Asia/Kolkata). It requires `CRON_SECRET` and explicit `AUAPW_CRM_SYNC_ENABLED=true`; the default is off. Each enabled run uses its own system identity and processes at most 100 pending/stale source records with a stable per-day receipt. No provider or customer message is sent by this job.
+
+Content templates need no model credential. Optional layout selection uses the existing Gateway setup. `AUAPW_SUPPORT_PHONE` and `AUAPW_COMPANY_ADDRESS` are optional verified-company settings for unsent response drafts. The primary line remains the existing site-policy value.
+
+The product editor now revalidates both owner and individual staff credential versions with the current transaction client after acquiring its shared catalog lock, before replaying a receipt or writing a draft/publication. This protects content handoff and direct product edits when access is revoked during a lock wait.

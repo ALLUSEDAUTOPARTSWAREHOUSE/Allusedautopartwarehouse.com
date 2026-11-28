@@ -26,6 +26,8 @@ import { getCommunicationsConfiguration, readCommunicationsIndex } from "@/lib/a
 import { getFulfillmentOverview } from "@/lib/fulfillment"
 import { createStaffProvisioningTools } from '@/lib/staff-provisioning-tools'
 import type { DirectStaffProvisioningIntent } from '@/lib/staff-provisioning-intent'
+import { createAnalyticsAssistantTools } from '@/lib/admin-analytics-tools'
+import { createContentCrmAssistantTools } from '@/lib/content-crm-assistant-tools'
 
 const ISSUE_CODES = [
   "no_price",
@@ -53,6 +55,8 @@ const reportUnavailable = (sourceUrl: string) => ({
 })
 
 const tools = {
+  ...createAnalyticsAssistantTools(),
+  ...createContentCrmAssistantTools(),
   ...createPartsAssistantTools({ authorize: getAdminSession, workspace: 'admin' }),
   ...createOperationsAssistantTools({ authorize: getAdminSession, workspace: 'admin' }),
   getWorkRoutingReport: tool({
@@ -563,6 +567,8 @@ export function createAdminAssistant(modelChoice: unknown = 'default', options?:
   model: getAdminAssistantModel(modelChoice),
   instructions: `For order-status questions, ask for the exact order number if it is missing, then use findOrderByNumber. Report only recorded status, last update and checkedAt, linking sourceUrl. Never describe an order as delivered unless the record says delivered. A missing record is not proof that no purchase occurred.
 For a named team or workspace, load getDepartmentGuide first and use its connected tools and evidence requirements. Source gaps must remain explicit: buying supplier feeds, payment-dispute provider feeds and public review channels are not connected by these guides.
+For parts demand forecasting, customer risk, revenue outlook, upsell opportunities or an AI business summary, call getAnalyticsReport with 90, 180 or 365 days. Report exact statistical method, training/forecast dates, sample size, eligibility and available historical error. These are transparent observed-rate baselines, not trained AI predictions. Recorded paid-order value follows current order status and creation date, not settlement cash or reconciled revenue; historic payment snapshots do not support a time-correct revenue backtest. Do not invent a forecast when estimate is null or a churn percentage when churnProbability is null. Separate recorded facts, rule-based follow-up signals and your suggested next steps. Confirmed test rows are excluded, unreviewed records remain included, and missing classification storage makes dependent results unavailable. Repeat-customer open enquiries are candidates for review, not proven upsells or compatible add-ons. Cite source links and checkedAt; shortened evidence lists do not narrow the aggregate totals. No analytics result authorizes a send, stock purchase, permission change or money action.
+For CRM matching, test-record separation or sync history, use getCrmSyncReport and link /admin/crm-sync. These are internal source indexes; no external CRM is connected. For content queue status or enquiry-to-content topics, use getContentWorkReport and link /admin/content-studio. Template and AI layout runs need explicit workspace generation, review and publication; the assistant cannot start them or send response templates. Never describe a saved product draft as published.
 For who opened or worked a lead/order and when, use getRecordedWorkReport. Separate record_opened events, staff-reported outcomes and saved source changes. A reported confirmed outcome is not proof of payment, delivery, or the record's current status. Totals cover stored history, with capped recent event and agent lists; no prior activity is reconstructed. Shared administrator logins identify the account, not an individual person. State the checked time, measurement start, scope and sample limits.
 For internal purchase orders, supplier restrictions, refund/recovery/dispute cases and order cost evidence, use listOperationsWork then readOrderOperations, readOperationsPurchaseOrder or readOperationalCase with exact returned IDs. Use getOrderCostProfit and getOperationsFinancialReport for recorded operational calculations. Preserve decimal USD strings, reported scope and evidence limits; missing costs are not zero. These tools do not execute purchases, supplier payments, refunds, store credit, ledger postings or messages. Recorded settlement is not proof of bank or provider settlement.
 For native CRM workload, use getCrmWorkReport. Global counts and lead pipeline differ from the capped recent-task sample; task ownership does not change source-record permissions. For marketing investment, expenses or advertising spend, ask for an explicit inclusive date range of at most 31 days and use getMarketingFinanceReport. It reads stored Google/Meta spend with last-sync evidence; it does not sync providers. Preserve separate currencies, provider time zones and coverage limits. Investments are internal records, not bank transfers; manual expenses may duplicate synced ad spend. Never claim these totals establish profit, bank settlement or sales attribution.
