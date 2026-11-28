@@ -24,6 +24,7 @@ export const ADMIN_NAV = [
   { href: '/admin/work-routing', label: 'Availability & assignment', color: 'border-green-600 text-green-900 dark:text-green-200', selected: 'bg-green-50 dark:bg-green-950' },
   { href: '/admin/marketing', label: 'Marketing & expenses', color: 'border-yellow-600 text-yellow-900 dark:text-yellow-200', selected: 'bg-yellow-50 dark:bg-yellow-950' },
   { href: '/admin/knowledge', label: 'Parts knowledge & AI', color: 'border-purple-600 text-purple-900 dark:text-purple-200', selected: 'bg-purple-50 dark:bg-purple-950' },
+  { href: '/admin/order-operations', label: 'Order desk & buying', color: 'border-teal-600 text-teal-900 dark:text-teal-200', selected: 'bg-teal-50 dark:bg-teal-950' },
 ] as const
 
 type TabPreference = { href: string; label: string; visible: boolean; palette: number }
@@ -98,7 +99,7 @@ export function AdminNav() {
         <label className="text-xs"><input type="checkbox" checked={tab.visible} disabled={tab.href === '/admin/settings' || tab.href === '/admin/dashboard'} onChange={event => update(index, { visible: event.target.checked })} /> Show</label>
         <input aria-label={`Label for ${tab.href}`} maxLength={32} value={tab.label} onChange={event => update(index, { label: event.target.value })} className="w-36 rounded border bg-background px-2 py-1 text-sm" />
         <select aria-label={`Color for ${tab.href}`} value={tab.palette} onChange={event => update(index, { palette: Number(event.target.value) })} className="rounded border bg-background text-sm">
-          {['Blue', 'Amber', 'Orange', 'Cyan', 'Teal', 'Fuchsia', 'Violet', 'Emerald', 'Indigo', 'Lime', 'Pink', 'Slate', 'Sky', 'Rose', 'Zinc', 'Cyan deep', 'Green', 'Yellow', 'Purple'].map((name, i) => <option key={name} value={i}>{name}</option>)}
+          {['Blue', 'Amber', 'Orange', 'Cyan', 'Teal', 'Fuchsia', 'Violet', 'Emerald', 'Indigo', 'Lime', 'Pink', 'Slate', 'Sky', 'Rose', 'Zinc', 'Cyan deep', 'Green', 'Yellow', 'Purple', 'Teal deep'].map((name, i) => <option key={name} value={i}>{name}</option>)}
         </select>
         <button type="button" aria-label={`Move ${tab.label} earlier`} disabled={index === 0} onClick={() => move(index, -1)} className="rounded border px-2 disabled:opacity-40">↑</button>
         <button type="button" aria-label={`Move ${tab.label} later`} disabled={index === tabs.length - 1} onClick={() => move(index, 1)} className="rounded border px-2 disabled:opacity-40">↓</button>

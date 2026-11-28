@@ -46,6 +46,8 @@ try {
     { path: '/admin/activity', expected: 307, location: '/admin/login' },
     { path: '/admin/team', expected: 307, location: '/admin/login' },
     { path: '/admin/crm', expected: 307, location: '/admin/login' },
+    { path: '/admin/order-operations', expected: 307, location: '/admin/login' },
+    { path: '/admin/order-operations/anonymous-smoke', expected: 307, location: '/admin/login' },
     { path: '/admin/communications', expected: 307, location: '/admin/login' },
     { path: '/admin/marketing', expected: 307, location: '/admin/login' },
     { path: '/admin/fulfillment', expected: 307, location: '/admin/login' },
@@ -56,12 +58,18 @@ try {
     { path: '/staff/support', expected: 307, location: '/staff/login' },
     { path: '/staff/developer', expected: 307, location: '/staff/login' },
     { path: '/staff/knowledge', expected: 307, location: '/staff/login' },
+    { path: '/staff/operations', expected: 307, location: '/staff/login' },
+    { path: '/staff/operations/anonymous-smoke', expected: 307, location: '/staff/login' },
     { path: '/staff/catalog', expected: 307, location: '/staff/login' },
     { path: '/staff/catalog/acura/anonymous-smoke', expected: 307, location: '/staff/login' },
     { path: '/api/admin/commands/12345678-1234-4234-9234-123456789012', expected: 401 },
     { path: '/api/admin/workspace-summary', expected: 401 },
     { path: '/api/admin/operations', expected: 401 },
     { path: '/api/admin/staff', expected: 401 },
+    { path: '/api/admin/staff/anonymous-smoke/invite', expected: 401 },
+    { path: '/api/order-operations', expected: 401 },
+    { path: '/api/order-operations?orderId=anonymous-smoke', expected: 401 },
+    { path: '/api/admin/order-operations-routing', expected: 401 },
     { path: '/api/admin/crm', expected: 401 },
     { path: '/api/admin/communications', expected: 401 },
     { path: '/api/admin/marketing', expected: 401 },
@@ -76,6 +84,7 @@ try {
     { path: '/api/fulfillment?orderId=anonymous-smoke', expected: 401 },
     { path: '/api/cron/fulfillment', expected: 401 },
     { path: '/api/cron/work-routing', expected: 401 },
+    { path: '/api/cron/order-operations-routing', expected: 401 },
     { path: '/api/cron/marketing', expected: 401 },
     { path: '/api/record-activity', expected: 401 },
     { path: '/api/admin/assistant', method: 'POST', expected: 401 },
@@ -90,7 +99,7 @@ try {
   if (report.results.find(result => result.path === '/eve/v1/info')?.passed) {
     report.results.push(await probe({ path: '/eve/v1/session', method: 'POST', expected: 401 }))
   }
-  report.passed = report.results.length === 45 && report.results.every(result => result.passed)
+  report.passed = report.results.length === 54 && report.results.every(result => result.passed)
 } catch (error) {
   report.error = error.message
 } finally {

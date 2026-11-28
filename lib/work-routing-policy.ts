@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import type { StaffDepartmentRole } from '@/lib/staff-access'
 
 /** Client-safe contracts. Browser presence is a reported signal, not proof of work. */
 export const WORK_HEARTBEAT_SECONDS = 30
@@ -39,7 +40,7 @@ export interface StaffPresenceResponse {
   idleSeconds: number
 }
 export interface RoutingStaff extends StaffPresenceResponse {
-  id: string; name: string; role: 'sales_agent' | 'support_team' | 'developer_team'; status: string
+  id: string; name: string; role: StaffDepartmentRole; status: string
 }
 export interface RoutingAssignment {
   id: string; recordType: WorkType; recordId: string; staffId: string; staffName: string | null
@@ -51,7 +52,7 @@ export interface WorkRoutingOverview {
   staff: RoutingStaff[]
   backlog: WorkCounts
   recentAssignments: RoutingAssignment[]
-  eligibleUsers: { sales: number; support: number }
+  eligibleUsers: { sales: number; support: number; buying: number; finance: number }
   limits: { staff: number; staffTotal: number; staffTruncated: boolean; assignments: number; sweep: number }
   note: string
 }

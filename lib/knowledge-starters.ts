@@ -1,6 +1,6 @@
 import type { KnowledgeStarter } from '@/lib/knowledge-policy'
 
-const audience: KnowledgeStarter['audience'] = ['sales_agent', 'support_team', 'developer_team']
+const audience: KnowledgeStarter['audience'] = ['sales_agent', 'support_team', 'buying_team', 'finance_team', 'developer_team']
 const sourceLabel = 'AUAPW operational guidance; verify product specifications and written store policies before promising an outcome.'
 const article = (item: Omit<KnowledgeStarter, 'audience' | 'sourceLabel'>): KnowledgeStarter => ({ ...item, audience: [...audience], sourceLabel })
 

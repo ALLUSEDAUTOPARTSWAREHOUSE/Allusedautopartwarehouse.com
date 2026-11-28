@@ -8,7 +8,7 @@ const ts = require('typescript')
 function load(path, dependencies = {}) {
   const module = { exports: {} }
   const { outputText } = ts.transpileModule(fs.readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, esModuleInterop: true } })
-  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/staff-access' ? load('lib/staff-access.ts', {}) : name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const policy = load('lib/knowledge-policy.ts'), portalPolicy = load('lib/portal-catalog-policy.ts')
@@ -125,6 +125,25 @@ test('managed draft creation is private; publishing exposes reviewed values only
   assert.equal(await f.service.getKnowledgeArticle(document.id), null)
   assert.equal((await f.service.searchKnowledge({ q: 'engine' })).articles.length, 0)
   assert.equal(f.events().length, 2); f.db.close()
+})
+
+test('buying and finance receive only specifically published audience knowledge, never old department articles or drafts', async () => {
+  const f = fixture([])
+  const allowed = await publish(f, articleValues({ title: 'Recorded supplier and cost guidance', audience: ['buying_team', 'finance_team'] }))
+  const salesOnly = await publish(f)
+  const privateDraft = await draft(f, articleValues({ title: 'Private operational draft', audience: ['buying_team', 'finance_team'] }))
+  for (const role of ['buying_team', 'finance_team']) {
+    const actor = { ...sales, id: role, email: `${role}@example.test`, role }
+    f.db.prepare('INSERT INTO staff_members VALUES(?,?,?,?,?,?)').run(actor.id, actor.name, actor.email, role, 'active', 'limited')
+    f.db.prepare('INSERT INTO staff_credentials VALUES(?,?)').run(actor.id, 0)
+    f.setSession(null, actor)
+    assert.equal((await f.service.getKnowledgeArticle(allowed.id)).title, 'Recorded supplier and cost guidance')
+    assert.equal(await f.service.getKnowledgeArticle(salesOnly.id), null)
+    assert.equal(await f.service.getKnowledgeArticle(privateDraft.id), null)
+    assert.deepEqual((await f.service.searchKnowledge({})).articles.map(row => row.id), [allowed.id])
+    await assert.rejects(f.service.getKnowledgeDocument(allowed.id), error => error.status === 403)
+  }
+  f.db.close()
 })
 
 test('editing a published article preserves the public revision until publication and unpublish revokes retrieval', async () => {

@@ -8,6 +8,7 @@ function load(file, dependencies) {
   const module = { exports: {} }
   const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
   new Function('require', 'module', 'exports', outputText)(name => {
+    if (name === '@/lib/staff-access') return load('lib/staff-access.ts', { zod: require('zod') })
     if (name === '@/lib/request-origin') return load('lib/request-origin.ts', {})
     if (name in dependencies) return dependencies[name]
     throw new Error(`Unexpected dependency: ${name}`)
@@ -26,6 +27,7 @@ const api = load('lib/staff-assistant.ts', {
   '@/lib/staff-auth': { getStaffSession: async () => null },
   '@/lib/ai/model-config': { getAdminAssistantModel: () => 'test/model' },
   '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+    '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
   '@/lib/work-routing': { listAssignedChats: async () => { throw new Error('Unexpected chat read') }, getAssignedChat: async () => { throw new Error('Unexpected chat read') } },
   '@/lib/work-routing-policy': routingPolicy,
 })
@@ -123,6 +125,25 @@ test('developer tools cannot query customer records, invoke admin commands or ex
   assert.equal(plan.runnerAvailable, false)
   assert.equal(fixture.calls.length, 0)
   fixture.db.close()
+})
+
+test('buying and finance have their own operational guide and tool sets without source sales/support reads or mutations', async () => {
+  for (const role of ['buying_team', 'finance_team']) {
+    const staff = member(role, role), f = service(staff)
+    const agent = api.createStaffAssistant(staff, f.dependencies)
+    const guide = await f.service.getMyWorkspaceGuide()
+    assert.equal(guide.role, role); assert.equal(guide.sourceUrl, '/staff/operations')
+    assert.equal(agent.activeTools.includes('listOperationsWork'), true)
+    assert.equal(agent.activeTools.includes('getOrderCostProfit'), role === 'finance_team')
+    assert.equal(agent.activeTools.includes('getOperationsFinancialReport'), role === 'finance_team')
+    for (const tool of ['getMyWorkload', 'listMyAssignedOrders', 'listMyAssignedLeads', 'listMyAssignedChats', 'planMyDevelopmentTask']) assert.equal(agent.activeTools.includes(tool), false)
+    for (const read of [() => f.service.getMyWorkload(), () => f.service.listMyAssignedOrders({}), () => f.service.listMyAssignedLeads({}), () => f.service.findMyAssignedOrder({ orderNumber: 'AU-1' }), () => f.service.listMyAssignedChats({})]) await assert.rejects(read(), error => error.status === 403)
+    assert.equal(f.calls.length, 0)
+    assert.match(guide.limitations, /cannot make purchases/)
+    f.setSession({ ...staff, role: 'sales_agent' })
+    await assert.rejects(f.service.getMyWorkspaceGuide(), error => error.status === 401)
+    f.db.close()
+  }
 })
 
 test('session revocation, actor switching and role changes deny reads before any query', async () => {

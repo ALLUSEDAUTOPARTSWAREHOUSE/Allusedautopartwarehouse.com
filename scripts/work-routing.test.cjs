@@ -77,7 +77,7 @@ function fixture() {
     }, release() { unlock?.() } }
   } }
   const service = routing.createWorkRoutingService({ database, staff: async () => staff, admin: async () => admin, now: () => new Date(clock) })
-  const dependencies = { '@/lib/work-routing': { ...routing, ...service }, '@/lib/work-routing-http': http, '@/lib/work-routing-schedule': { scheduleWorkRouting: value => scheduled.push(value) }, 'next/cache': { revalidatePath: value => revalidated.push(value) } }
+  const dependencies = { '@/lib/work-routing': { ...routing, ...service }, '@/lib/work-routing-http': http, '@/lib/work-routing-schedule': { scheduleWorkRouting: value => scheduled.push(value) }, '@/lib/order-operations-schedule': { scheduleOrderOperationsRouting: () => {} }, 'next/cache': { revalidatePath: value => revalidated.push(value) } }
   const tabs = new Map()
   function setStaff(id, overrides = {}) {
     const row = db.prepare('SELECT * FROM staff_members WHERE id=?').get(id)
@@ -114,6 +114,17 @@ test('routing defaults off and presence starts away, without automatic claims', 
   assert.equal(result.enabled, false); assert.equal(result.assigned, 0)
   assert.equal(f.count('followup_assignments'), 1); assert.equal(f.count('chat_assignments'), 0)
   assert.ok(f.calls.some(call => /pg_advisory_xact_lock/.test(call.sql))); f.db.close()
+})
+
+test('buying and finance can declare current availability without receiving sales or chat work', async () => {
+  const f = fixture()
+  f.db.exec("INSERT INTO staff_members VALUES('buyer','Buyer','buyer@example.test','buying_team','active','limited'),('finance','Finance','finance@example.test','finance_team','active','limited'); INSERT INTO staff_credentials VALUES('buyer',1),('finance',1)")
+  assert.equal((await f.available('buyer')).eligible, true)
+  assert.equal((await f.available('finance')).eligible, true)
+  await f.enabled()
+  const overview = await f.service.getRoutingOverview()
+  assert.deepEqual(overview.eligibleUsers, { sales: 0, support: 0, buying: 1, finance: 1 })
+  assert.equal((await f.service.runRoutingSweep()).assigned, 0)
 })
 
 test('presence reasons distinguish visible activity, hidden tabs, idle, expired, away and ineligible roles', async () => {
@@ -191,7 +202,7 @@ test('eligible users receive oldest actionable work by least active load; existi
   assert.doesNotMatch(JSON.stringify(assignedEvents), /private-email|private-page|Please check/)
   const overview = await f.service.getRoutingOverview()
   assert.deepEqual(overview.backlog, { orders: 0, quotes: 0, chats: 0 })
-  assert.deepEqual(overview.eligibleUsers, { sales: 2, support: 1 })
+  assert.deepEqual(overview.eligibleUsers, { sales: 2, support: 1, buying: 0, finance: 0 })
   f.db.close()
 })
 
@@ -202,7 +213,7 @@ test('no eligible department leaves an honest backlog while other eligible work 
   assert.ok(result.assignments.every(row => row.recordType === 'chat'))
   const report = await f.service.getRoutingOverview()
   assert.deepEqual(report.backlog, { orders: 2, quotes: 2, chats: 0 })
-  assert.deepEqual(report.eligibleUsers, { sales: 0, support: 1 })
+  assert.deepEqual(report.eligibleUsers, { sales: 0, support: 1, buying: 0, finance: 0 })
   f.db.close()
 })
 

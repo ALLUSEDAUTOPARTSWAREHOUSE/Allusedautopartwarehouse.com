@@ -1,8 +1,8 @@
 import { z } from 'zod'
-import { staffAccessLevelSchema } from '@/lib/staff-access'
+import { STAFF_ROLES, staffAccessLevelSchema } from '@/lib/staff-access'
 
 /** Client-safe command metadata and validation. No sessions, database, or secrets. */
-export const STAFF_COMMAND_ROLES = ['sales_agent', 'support_team', 'developer_team'] as const
+export const STAFF_COMMAND_ROLES = STAFF_ROLES
 export const staffCommandRoleSchema = z.enum(STAFF_COMMAND_ROLES)
 export const commandIdSchema = z.string().uuid()
 const singleLine = (max: number) => z.string().trim().min(1).max(max).refine(value => !/[\u0000-\u001f]/.test(value), 'Use a single line of text.')
@@ -74,7 +74,8 @@ export const ADMIN_DEPARTMENTS = [
   { id: 'fulfillment', title: 'Shipment updates', description: 'Recorded shipment-email automation and queue outcomes.', prompt: 'Load the fulfillment department guide and report shipment email Auto mode, recorded outbox totals and recent job status. Distinguish provider acceptance from delivery and staff reports from carrier evidence.' },
   { id: 'orders', title: 'Orders', description: 'Exact order status and recorded order history.', prompt: 'Load the orders department guide. Help me inspect an order using its exact order number.' },
   { id: 'support', title: 'Customer support', description: 'Live chat triage and factual response drafts.', prompt: 'Load the support department guide and summarize open chats needing attention. Drafts must stay unsent.' },
-  { id: 'buying', title: 'Buying', description: 'Catalog evidence and sourcing requirements.', prompt: 'Load the buying department guide and help build a sourcing checklist from verified catalog data.' },
+  { id: 'buying', title: 'Buying', description: 'Purchase orders, supplier restrictions, charges and recovery work.', prompt: 'Load the buying department guide and review permitted purchase orders, supplier restriction status and recorded balances. Read the exact order before drafting follow-up. Do not send or purchase anything.' },
+  { id: 'finance', title: 'Finance & order costs', description: 'Recorded order costs, GP, refund balances and ledger evidence.', prompt: 'Load the finance department guide and ask for the sale month or exact order. Use recorded operational costs, GP and case balances with exact decimal amounts, currency and evidence limits. Do not move money or record a settlement.' },
   { id: 'disputes', title: 'Sales disputes', description: 'Order evidence and missing-information checklists.', prompt: 'Load the disputes department guide. Help prepare a factual evidence checklist for an exact order.' },
   { id: 'reputation', title: 'Reputation', description: 'Service-recovery drafts and evidence limits.', prompt: 'Load the reputation department guide and help draft factual service-recovery content from supplied evidence.' },
   { id: 'content', title: 'Content & products', description: 'Product facts, catalog copy, and feed quality.', prompt: 'Load the content department guide and search the catalog before suggesting product content changes.' },
@@ -82,10 +83,10 @@ export const ADMIN_DEPARTMENTS = [
   { id: 'development', title: 'Development & regression', description: 'Auditable implementation and verification plans.', prompt: 'Load the development department guide and prepare an auditable development or regression plan. Clearly distinguish planned checks from executed results.' },
 ] as const
 
-export const departmentSchema = z.enum(['reports', 'products', 'knowledge', 'sales', 'crm', 'marketing', 'communications', 'fulfillment', 'support', 'buying', 'disputes', 'orders', 'reputation', 'content', 'users', 'development'])
+export const departmentSchema = z.enum(['reports', 'products', 'knowledge', 'sales', 'crm', 'marketing', 'communications', 'fulfillment', 'support', 'buying', 'finance', 'disputes', 'orders', 'reputation', 'content', 'users', 'development'])
 type Department = z.infer<typeof departmentSchema>
 const DEPARTMENT_TOOLS: Record<Department, string[]> = {
-  reports: ['getBusinessMetrics', 'getRecordedWorkReport', 'getWorkRoutingReport', 'getCrmWorkReport', 'getMarketingFinanceReport', 'getCommunicationsReport', 'getShipmentAutomationReport', 'getOperationsOverview', 'getGoogleFeedHistory', 'getPriorityWorkQueue'],
+  reports: ['getBusinessMetrics', 'getRecordedWorkReport', 'getWorkRoutingReport', 'getCrmWorkReport', 'getMarketingFinanceReport', 'getOperationsFinancialReport', 'getCommunicationsReport', 'getShipmentAutomationReport', 'getOperationsOverview', 'getGoogleFeedHistory', 'getPriorityWorkQueue'],
   products: ['searchProducts', 'getFeedStats', 'getGoogleFeedHistory', 'bulkExcludeFromGoogle', 'setProductHidden'],
   knowledge: ['searchPartsKnowledge', 'readPartsKnowledge', 'searchPortalProducts', 'readPortalProduct'],
   sales: ['getBusinessMetrics', 'getRecordedWorkReport', 'getCrmWorkReport', 'listOpenQuotes', 'getPriorityWorkQueue', 'searchStaff', 'searchPartsKnowledge', 'readPartsKnowledge'],
@@ -94,9 +95,10 @@ const DEPARTMENT_TOOLS: Record<Department, string[]> = {
   communications: ['getCommunicationsReport'],
   fulfillment: ['getShipmentAutomationReport', 'findOrderByNumber'],
   support: ['listOpenChats', 'findOrderByNumber', 'getPriorityWorkQueue', 'searchPartsKnowledge', 'readPartsKnowledge'],
-  buying: ['searchProducts', 'getFeedStats', 'searchPartsKnowledge', 'readPartsKnowledge'],
-  disputes: ['findOrderByNumber', 'listRecentOrders'],
-  orders: ['findOrderByNumber', 'listRecentOrders'],
+  buying: ['listOperationsWork', 'readOrderOperations', 'readOperationsPurchaseOrder', 'readOperationalCase', 'searchProducts', 'searchPartsKnowledge', 'readPartsKnowledge'],
+  finance: ['listOperationsWork', 'readOrderOperations', 'readOperationalCase', 'getOrderCostProfit', 'getOperationsFinancialReport'],
+  disputes: ['findOrderByNumber', 'listOperationsWork', 'readOrderOperations', 'readOperationalCase', 'getOrderCostProfit'],
+  orders: ['findOrderByNumber', 'listRecentOrders', 'listOperationsWork', 'readOrderOperations'],
   reputation: ['listOpenChats', 'findOrderByNumber'],
   content: ['searchProducts', 'getFeedStats', 'getGoogleFeedHistory', 'searchPartsKnowledge', 'readPartsKnowledge'],
   users: ['searchStaff', 'getWorkRoutingReport', 'prepareStaffCreation', 'prepareStaffRoleChange', 'prepareStaffAccessChange', 'getAdminCommandStatus', 'listAdminCommandHistory'],
@@ -112,12 +114,13 @@ const DEPARTMENT_LIMITS: Record<Department, string> = {
   communications: 'JustCall calls and Resend sent/received email or domain indexes are bounded pages from configured accounts. They are not a full history or Gmail/Outlook mailbox. Receiving may be disabled and read permissions may differ from send permissions. Index errors and unconfigured providers are unavailable, not empty. Metadata excludes customer addresses, phone numbers, subjects, notes, transcripts and recordings. Configuration, domain verification, provider acceptance, delivery and open events are separate evidence. The assistant never sends calls, SMS or email.',
   fulfillment: 'This report covers stored shipment-update email jobs and Auto mode, not a carrier-event feed. Shipment movement is entered by staff and must be described as reported. Email accepted means acknowledged by the provider, not inbox delivery. Counts cover stored outbox history while recent job references are capped. Unknown sends require review; enabling Auto mode does not release held messages. The assistant cannot enable automation, record tracking, resend emails or change order status.',
   support: 'The available tools inspect chats and order status. They do not send replies, approve warranty remedies, or verify carrier events beyond the returned record.',
-  buying: 'Supplier offers, purchase-order execution, supplier messages, and independently verified stock are not connected to this assistant. Catalog prices are not supplier quotes.',
-  disputes: 'No payment-dispute provider feed or legal decision tool is connected. Build a neutral chronology from returned records and identify missing evidence. Do not invent tracking, refunds, or liability decisions.',
+  buying: 'Internal purchase orders, supplier restriction states, recorded purchase charges/refunds and assigned recovery cases are available. Catalog prices are not supplier quotes; supplier offers, independently verified stock and supplier feeds remain unconnected. Purchase order and case evidence is bounded by the exact permitted order. No purchase execution, supplier message or money movement tool exists; use drafts and identify missing source evidence.',
+  finance: 'Internal order cost and GP totals use exact decimal USD strings, posted ledger evidence and reversals. They are recorded operational calculations, not reconciled accounting profit, bank balances or verified external settlement. Missing cost records keep GP uncertainty explicit. Refund, recovery and credit case balances distinguish expected, settled, written-off and remaining amounts. Full reports aggregate the permitted scope while ledger evidence pages are bounded. These read-only tools cannot post entries, approve or issue refunds, pay suppliers, adjust a case, or transfer money.',
+  disputes: 'Internal dispute, refund, support and recovery cases are available with recorded balances and source links. No payment-dispute provider feed or legal decision tool is connected. Build a neutral chronology from returned records and identify missing evidence. Recorded approval/settlement is not independent proof of money movement. Do not invent tracking, refunds, or liability decisions.',
   orders: 'Use exact order number and report only recorded state, checkedAt, and available update times. A pending order is not proof of a completed payment or delivery.',
   reputation: 'Review platforms and public rating metrics are not connected. Do not claim to have read reviews or fabricate testimonials, incentives, or service outcomes.',
   content: 'Draft from retrieved product facts only. Do not invent fitment, mileage, warranties, stock, or images. Existing catalog mutations require their separate approval controls.',
-  users: 'Department roles are sales_agent, support_team, and developer_team. Access is separate: limited is the default and restricts users to their assigned department workspace; all grants the full admin dashboard, including user management, through their individual staff login. All access must be explicitly requested and shown in the saved preview. These are staff accounts, separate from Better Auth customer accounts. Creation does not provision a password or send an invitation. Each business change requires the stored-command approval control. Access changes revoke existing sessions and unused invitations; an administrator cannot remove their own All access.',
+  users: 'Department roles are sales_agent, support_team, buying_team, finance_team and developer_team. Access is separate: limited is the default and restricts users to their assigned department workspace; all grants the full admin dashboard, including user management, through their individual staff login. Buying and finance roles receive assigned operational work, not companywide customer access. All access must be explicitly requested and shown in the saved preview. These are staff accounts, separate from Better Auth customer accounts. AI-command creation remains profile-only and does not send an invitation. The Users & team form defaults to a separate authenticated invitation request after saving the profile; the dashboard distinguishes Pending from Accepted password setup and Failed delivery. Each business change requires the stored-command approval control. Access changes revoke existing sessions and unused invitations; an administrator cannot remove their own All access.',
   development: 'No repository execution sandbox or deployment runner is connected to this runtime. Save a plan with required checks and mark every check not_run; never claim code, build, test, migration, or deployment was executed.',
 }
 

@@ -12,6 +12,7 @@ function evaluate(path, modules = {}, globals = {}) {
   }).outputText
   const module = { exports: {} }
   const requireStub = name => {
+    if (name === '@/lib/staff-access') return evaluate('lib/staff-access.ts', { zod: require('zod') })
     if (name === 'react/jsx-runtime') return { jsx, jsxs: jsx, Fragment: 'Fragment' }
     if (Object.hasOwn(modules, name)) return modules[name]
     throw new Error(`Unexpected import: ${name}`)
@@ -61,7 +62,7 @@ function uiHarness(handler) {
   const modules = {
     react,
     'next/navigation': { useRouter: () => router },
-    'lucide-react': Object.fromEntries(['Users', 'Headset', 'Code2', 'Plus', 'Pencil', 'Trash2', 'Mail', 'Phone', 'Loader2', 'ShieldCheck', 'LockKeyhole'].map(name => [name, name])),
+    'lucide-react': Object.fromEntries(['Users', 'Headset', 'Code2', 'ShoppingCart', 'Receipt', 'Plus', 'Pencil', 'Trash2', 'Mail', 'Phone', 'Loader2', 'ShieldCheck', 'LockKeyhole'].map(name => [name, name])),
     '@/components/admin/team-user-form': helper,
   }
   for (const path of ['button', 'input', 'textarea', 'badge', 'dialog']) modules[`@/components/ui/${path}`] = Object.fromEntries(names.map(name => [name, name]))
@@ -94,7 +95,7 @@ test('new users default to Limited and grants of All require explicit confirmati
   await ui.submit()
   assert.equal(ui.requests.length, 1, 'unconfirmed All must not reach a mutation endpoint')
   assert.match(text(ui.render()), /Confirm that this user should receive full admin/)
-  ui.confirmAll(); await ui.submit()
+  ui.confirmAll(); ui.change('loginMode', 'none'); await ui.submit()
   const posted = ui.requests.find(request => request.method === 'POST')
   assert.equal(posted.payload.accessLevel, 'all')
   assert.equal(posted.payload.role, 'developer_team')
@@ -110,7 +111,7 @@ test('password failure after profile creation retries credentials for the same I
     if (request.method === 'POST') return response({ success: true, staff: alice }, 201)
     return response({ staff: [] })
   })
-  await ui.load(); ui.openCreate(); ui.change('name', 'Alice'); ui.change('email', alice.email); ui.change('password', 'test-password-123')
+  await ui.load(); ui.openCreate(); ui.change('name', 'Alice'); ui.change('email', alice.email); ui.change('loginMode', 'password'); ui.change('password', 'test-password-123')
   await ui.submit()
   assert.equal(elements(ui.render(), 'Dialog')[0].props.open, true)
   assert.match(text(ui.render()), /profile is saved for Alice, but password setup was not confirmed/)
@@ -124,9 +125,14 @@ test('password failure after profile creation retries credentials for the same I
 })
 
 test('limited-to-all edit carries confirmation and optimistic version; an existing all-access edit does not grant implicitly', async () => {
-  const ui = uiHarness(request => request.method === 'PATCH'
-    ? response({ success: true, staff: { ...alice, accessLevel: 'all', updatedAt: '2026-11-28T13:00:00.000Z' } })
-    : response({ staff: [alice] }))
+  let saved = alice
+  const ui = uiHarness(request => {
+    if (request.method === 'PATCH') {
+      saved = { ...alice, accessLevel: 'all', updatedAt: '2026-11-28T13:00:00.000Z' }
+      return response({ success: true, staff: saved })
+    }
+    return response({ staff: [saved] })
+  })
   await ui.load(); ui.openEdit(); ui.chooseAll(); ui.confirmAll(); await ui.submit()
   const patch = ui.requests.find(request => request.method === 'PATCH')
   assert.equal(patch.payload.expectedUpdatedAt, alice.updatedAt)
@@ -175,4 +181,86 @@ test('incomplete access metadata fails closed instead of labelling an unknown us
   await ui.load()
   assert.equal(elements(ui.render(), 'article').length, 0)
   assert.match(text(ui.render()), /Access levels could not be verified/)
+})
+
+const invitation = (overrides = {}) => ({ status: 'pending', deliveryState: 'accepted', requestId: '11111111-1111-4111-8111-111111111111', createdAt: '2026-11-28T12:00:00Z', expiresAt: '2026-12-01T12:00:00Z', acceptedAt: null, message: 'Accepted by the email provider; awaiting password setup. Inbox delivery is not confirmed.', ...overrides })
+
+test('create user defaults to a secure invitation after the acknowledged profile and retains the selected department/access', async () => {
+  const user = { ...alice, role: 'buying_team' }
+  const ui = uiHarness(request => {
+    if (request.url.endsWith('/invite')) return response({ success: true, staffId: user.id, requestId: request.payload.requestId, invitation: invitation({ requestId: request.payload.requestId }) })
+    if (request.method === 'POST') return response({ success: true, staff: user }, 201)
+    return response({ staff: [] })
+  })
+  await ui.load(); ui.openCreate()
+  assert.equal(elements(ui.render(), 'select').find(node => node.props.name === 'loginMode').props.value, 'invite')
+  ui.change('name', 'Alice'); ui.change('email', alice.email); ui.change('role', 'buying_team'); await ui.submit()
+  const writes = ui.requests.filter(request => request.method)
+  assert.equal(writes.length, 2); assert.equal(writes[0].url, '/api/admin/staff'); assert.equal(writes[1].url, '/api/admin/staff/staff-alice/invite')
+  assert.equal(writes[0].payload.role, 'buying_team'); assert.equal(writes[0].payload.accessLevel, 'limited')
+  assert.equal(writes[1].payload.expectedUpdatedAt, alice.updatedAt); assert.match(writes[1].payload.requestId, /^[0-9a-f-]{36}$/)
+  assert.equal(elements(ui.render(), 'Dialog')[0].props.open, false)
+  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Pending'))
+  assert.equal(elements(ui.render(), 'Badge').some(node => text(node) === 'Accepted'), false)
+  assert.match(text(ui.render()), /Inbox delivery is not confirmed/)
+  assert.match(text(ui.render()), /Buying Team/)
+})
+
+test('uncertain invitation after create retries the same request and saved user without duplicate creation or new token intent', async () => {
+  let attempts = 0
+  const ui = uiHarness(request => {
+    if (request.url.endsWith('/invite')) {
+      if (++attempts === 1) throw TypeError('response lost after provider call')
+      return response({ success: true, staffId: alice.id, requestId: request.payload.requestId, invitation: invitation({ requestId: request.payload.requestId, deliveryState: 'unknown', message: 'Email acceptance is unknown. No automatic resend.' }) })
+    }
+    if (request.method === 'POST') return response({ success: true, staff: alice }, 201)
+    return response({ staff: [] })
+  })
+  await ui.load(); ui.openCreate(); ui.change('name', 'Alice'); ui.change('email', alice.email); await ui.submit()
+  assert.equal(elements(ui.render(), 'Dialog')[0].props.open, true)
+  assert.match(text(ui.render()), /profile is saved for Alice, but invitation setup was not confirmed/)
+  await ui.submit()
+  const attemptsData = ui.requests.filter(request => request.url.endsWith('/invite'))
+  assert.equal(attemptsData.length, 2); assert.deepEqual(attemptsData[0].payload, attemptsData[1].payload)
+  assert.equal(ui.requests.filter(request => request.url === '/api/admin/staff' && request.method === 'POST').length, 1)
+  assert.match(text(ui.render()), /acceptance is unknown/)
+})
+
+test('directory displays pending, accepted setup and failed provider states and refresh does not send email', async () => {
+  const ui = uiHarness(request => request.url.endsWith('/invite')
+    ? response({ success: true, staffId: alice.id, invitation: invitation({ status: 'accepted', acceptedAt: '2026-11-28T13:00:00Z', message: 'The user completed password setup.' }) })
+    : response({ staff: [{ ...alice, role: 'finance_team', invitation: invitation() }, { ...alice, id: 'failed', name: 'Failed User', invitation: invitation({ status: 'failed', deliveryState: 'rejected', message: 'Provider rejected email.' }) }] }))
+  await ui.load()
+  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Pending'))
+  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Failed'))
+  await ui.action('Refresh invitation for Alice')
+  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Accepted'))
+  assert.match(text(ui.render()), /Setup completed/)
+  assert.equal(ui.requests.some(request => request.method === 'POST'), false)
+  assert.match(text(ui.render()), /Finance Team/)
+})
+
+test('profile security edits refresh revoked invitation status and clear a stale global action error', async () => {
+  let saved = false
+  const ui = uiHarness(request => {
+    if (request.method === 'PATCH' && request.payload.status) return response({ error: 'Previous status action rejected' }, 409)
+    if (request.method === 'PATCH') {
+      saved = true
+      // Profile mutation responses may omit invitation metadata. The directory
+      // refresh must replace the old summary after the server revokes its link.
+      return response({ success: true, staff: { ...alice, role: 'finance_team', updatedAt: '2026-11-28T14:00:00.000Z' } })
+    }
+    return response({ staff: [{ ...alice, role: saved ? 'finance_team' : 'sales_agent', invitation: saved
+      ? invitation({ status: 'revoked', message: 'This setup link was revoked after the role changed.' })
+      : invitation() }] })
+  })
+  await ui.load(); await ui.action('Deactivate Alice')
+  assert.match(text(ui.render()), /Previous status action rejected/)
+  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Pending'))
+  ui.openEdit(); ui.change('role', 'finance_team'); await ui.submit()
+  assert.equal(ui.requests.filter(request => request.url === '/api/admin/staff' && !request.method).length, 2)
+  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Revoked'))
+  assert.equal(elements(ui.render(), 'Badge').some(node => text(node) === 'Pending'), false)
+  assert.doesNotMatch(text(ui.render()), /Previous status action rejected/)
+  assert.equal(ui.requests.some(request => request.url.includes('/invite')), false)
 })

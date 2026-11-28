@@ -13,7 +13,7 @@ const policy = load('lib/work-routing-policy.ts')
 const data = {
   checkedAt: '2026-11-28T12:00:00Z', settings: { enabled: false, updatedAt: '2026-11-28T11:00:00.000000Z' },
   staff: [{ id: 'agent-a', name: 'Agent A', role: 'sales_agent', status: 'active', availability: 'available', eligible: true, reason: 'available', lastHeartbeatAt: '2026-11-28T11:59:59Z', lastInteractionAt: '2026-11-28T11:59:50Z', assignments: { orders: 1, quotes: 2, chats: 0 } }],
-  backlog: { orders: 3, quotes: 2, chats: 1 }, eligibleUsers: { sales: 1, support: 0 },
+  backlog: { orders: 3, quotes: 2, chats: 1 }, eligibleUsers: { sales: 1, support: 0, buying: 0, finance: 0 },
   recentAssignments: [{ id: 'event-a', recordType: 'order', recordId: 'order-exact', staffId: 'agent-a', staffName: 'Agent A', assignedAt: '2026-11-28T11:00:00Z', sourceUrl: '/admin/orders?recordId=order-exact' }],
   limits: { staff: 500, staffTotal: 1, staffTruncated: false, assignments: 50, sweep: 20 }, note: 'Existing owners are preserved.',
 }
@@ -109,7 +109,7 @@ test('a stale or uncertain setting action remains visible after the safe status 
 test('routing history never turns a foreign supplied URL into an actionable admin link', async () => {
   const ui = fixture(() => response({ ...data, recentAssignments: [{ ...data.recentAssignments[0], sourceUrl: 'https://foreign.example/steal' }] }))
   await ui.load()
-  assert.equal(nodes(ui.render(), 'Link').length, 0)
+  assert.deepEqual(nodes(ui.render(), 'Link').map(node => node.props.href), ['/admin/order-operations'])
   assert.match(text(ui.render()), /order-exact/)
 })
 

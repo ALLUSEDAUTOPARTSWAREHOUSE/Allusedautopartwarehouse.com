@@ -70,8 +70,12 @@ const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
     'Prepare a support reply from a specific recorded order or conversation. Ask me which record and identify missing facts.',
   ],
   buying: [
-    'Review catalog records for the part I need to source. Identify verified attributes and missing supplier or purchase evidence.',
-    'Prepare a sourcing checklist from a specific verified part request. Ask me for the record details.',
+    'Read current purchase orders and identify recorded balances, supplier restrictions and missing sourcing evidence.',
+    'Read an exact order and purchase order, then draft a supplier follow-up. Do not purchase, pay or send anything.',
+  ],
+  finance: [
+    'Report recorded order costs, GP, refund and recovery balances for the sale month I choose. Preserve exact decimal USD amounts.',
+    'Read an exact order ledger and explain recorded costs, adjustments and missing evidence. Do not post entries or move money.',
   ],
   disputes: [
     'Prepare a factual dispute review from the exact order and evidence I provide. Separate verified facts from missing evidence.',
@@ -102,7 +106,7 @@ const WORKSPACES = [
   ...ADMIN_DEPARTMENTS.map(department => ({ ...department, title: department.id === 'sales' ? 'Sales & leads' : department.title })),
 ]
 
-type StaffAssistantRole = 'sales_agent' | 'support_team' | 'developer_team'
+type StaffAssistantRole = import('@/lib/staff-access').StaffDepartmentRole
 const STAFF_WORKSPACES: Record<StaffAssistantRole, { id: string; title: string; description: string; prompt: string; suggestions: readonly string[] }> = {
   sales_agent: {
     id: 'sales_agent', title: 'My sales & leads',
@@ -123,6 +127,26 @@ const STAFF_WORKSPACES: Record<StaffAssistantRole, { id: string; title: string; 
       'Summarize my assigned work and its recorded status.',
       'Find an order assigned to me using its exact order number and explain the recorded facts.',
       'Prepare a customer-support response for an assigned record I choose. Flag missing evidence and keep it unsent.',
+    ],
+  },
+  buying_team: {
+    id: 'buying_team', title: 'My buying work',
+    description: 'Your assigned operational orders and purchase orders, with recorded supplier evidence.',
+    prompt: 'Use my workspace guide and assigned operations tools. Separate supplier commitments, recorded costs and payment evidence. Keep requests and next steps as drafts. ',
+    suggestions: [
+      'List my assigned buying work and identify the recorded purchase-order status and missing sourcing evidence.',
+      'Read an exact purchase order assigned to me. Ask me to select its order and purchase-order references.',
+      'Prepare a supplier follow-up draft from an assigned order. Do not send it or approve a purchase or payment.',
+    ],
+  },
+  finance_team: {
+    id: 'finance_team', title: 'My finance work',
+    description: 'Your assigned order ledger and operational cases, with exact recorded amounts and evidence limits.',
+    prompt: 'Use my workspace guide and assigned operations tools. Keep currency and units explicit; separate recorded charges, refunds, balances and internal gross profit from independent bank settlement. ',
+    suggestions: [
+      'List my assigned finance cases and the exact recorded order references needing review.',
+      'Read the permitted cost and gross-profit evidence for an order assigned to me. Ask for the exact order reference.',
+      'Build a refund or dispute chronology from my assigned case. Keep every proposed action as a draft; do not move money.',
     ],
   },
   developer_team: {
@@ -151,6 +175,12 @@ const TOOL_LABELS: Record<string, string> = {
   searchPortalProducts: 'Internal brand catalog search',
   readPortalProduct: 'Exact internal product record',
   getWorkRoutingReport: 'Work availability and assignment report',
+  listOperationsWork: 'Permitted orders, purchase orders and cases',
+  readOrderOperations: 'Exact operational order evidence',
+  readOperationsPurchaseOrder: 'Exact purchase order evidence',
+  readOperationalCase: 'Exact refund, recovery or support case',
+  getOrderCostProfit: 'Recorded order cost and GP evidence',
+  getOperationsFinancialReport: 'Scoped operational finance report',
   listMyAssignedChats: 'My assigned support chats',
   readMyAssignedChat: 'Exact assigned support chat',
   getOperationsOverview: 'Operations overview',
@@ -190,7 +220,7 @@ const FIELD_LABELS: Record<string, string> = {
 }
 const PREVIEW_KEYS = Object.keys(FIELD_LABELS)
 const ROLE_LABELS: Record<string, string> = {
-  sales_agent: 'Sales agent', support_team: 'Support team', developer_team: 'Developer team',
+  sales_agent: 'Sales agent', support_team: 'Support team', buying_team: 'Buying team', finance_team: 'Finance team', developer_team: 'Developer team',
 }
 
 type AssistantMessage = AdminAssistantMessage | StaffAssistantMessage

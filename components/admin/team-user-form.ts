@@ -1,5 +1,6 @@
+import { STAFF_ROLES, type StaffDepartmentRole, type StaffInvitationSummary } from '@/lib/staff-access'
 /** Client-safe team directory contracts. Authorization is enforced by the API. */
-export type StaffRole = 'sales_agent' | 'support_team' | 'developer_team'
+export type StaffRole = StaffDepartmentRole
 export type AccessLevel = 'limited' | 'all'
 export interface TeamUser {
   id: string
@@ -14,6 +15,7 @@ export interface TeamUser {
   notes: string | null
   createdAt: string
   updatedAt: string
+  invitation?: StaffInvitationSummary
 }
 export type TeamUserForm = Pick<TeamUser, 'name' | 'email' | 'role' | 'accessLevel'> & {
   phone: string
@@ -26,7 +28,7 @@ export const EMPTY_USER_FORM: TeamUserForm = {
 }
 export const ACCESS_LABELS: Record<AccessLevel, string> = { limited: 'Limited access', all: 'All access' }
 export const ACCESS_DESCRIPTIONS: Record<AccessLevel, string> = {
-  limited: 'Assigned sales or support work, or the developer workspace, according to the department role. No admin user management or settings.',
+  limited: 'Assigned sales, support, buying or finance work, or the developer workspace, according to the department role. No admin user management or settings.',
   all: 'Full admin dashboard, including products, reports, orders, leads, content, user management, and settings.',
 }
 
@@ -62,12 +64,13 @@ export function isTeamUser(value: unknown): value is TeamUser {
   const row = value as Record<string, unknown>
   return typeof row.id === 'string' && Boolean(row.id)
     && typeof row.name === 'string' && typeof row.email === 'string'
-    && ['sales_agent', 'support_team', 'developer_team'].includes(String(row.role))
+    && (STAFF_ROLES as readonly string[]).includes(String(row.role))
     && (row.accessLevel === 'limited' || row.accessLevel === 'all')
     && typeof row.status === 'string'
     && typeof row.updatedAt === 'string' && Number.isFinite(Date.parse(row.updatedAt))
     && typeof row.createdAt === 'string' && Number.isFinite(Date.parse(row.createdAt))
     && ['phone', 'department', 'title', 'notes'].every(key => row[key] === null || typeof row[key] === 'string')
+    && (row.invitation === undefined || isStaffInvitationSummary(row.invitation))
 }
 
 export function userForm(member: TeamUser): TeamUserForm {
@@ -112,4 +115,36 @@ export async function saveTeamPassword(id: string, password: string, expectedUpd
   }, fetcher)
   if (data.success !== true) throw new TeamRequestError('The password change could not be confirmed. Retry password setup for this user.', undefined, true)
   return data
+}
+
+export const INVITATION_LABELS: Record<StaffInvitationSummary['status'], string> = {
+  not_invited: 'Not invited', pending: 'Pending', accepted: 'Accepted', failed: 'Failed', revoked: 'Revoked', expired: 'Expired',
+}
+export function isStaffInvitationSummary(value: unknown): value is StaffInvitationSummary {
+  if (!value || typeof value !== 'object') return false
+  const item = value as Record<string, unknown>
+  return typeof item.status === 'string' && Object.hasOwn(INVITATION_LABELS, item.status) && typeof item.message === 'string'
+    && (item.deliveryState === null || ['sending', 'accepted', 'not_attempted', 'rejected', 'unknown'].includes(String(item.deliveryState)))
+    && (item.requestId === null || typeof item.requestId === 'string')
+    && ['createdAt', 'expiresAt', 'acceptedAt'].every(key => item[key] === null || (typeof item[key] === 'string' && Number.isFinite(Date.parse(item[key] as string))))
+    && (item.status !== 'accepted' || item.acceptedAt !== null)
+}
+export async function sendTeamInvitation(member: Pick<TeamUser, 'id' | 'updatedAt'>, requestId: string, fetcher: Fetcher = fetch): Promise<StaffInvitationSummary> {
+  const data = await teamRequest(`/api/admin/staff/${encodeURIComponent(member.id)}/invite`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requestId, expectedUpdatedAt: member.updatedAt }),
+  }, fetcher)
+  if (data.success !== true || data.staffId !== member.id || data.requestId !== requestId || !isStaffInvitationSummary(data.invitation)) throw new TeamRequestError('The invitation result could not be verified. Refresh this same request before sending again.', undefined, true)
+  return data.invitation
+}
+export async function readTeamInvitation(id: string, requestId?: string, fetcher: Fetcher = fetch): Promise<StaffInvitationSummary> {
+  const data = await teamRequest(`/api/admin/staff/${encodeURIComponent(id)}/invite${requestId ? `?requestId=${encodeURIComponent(requestId)}` : ''}`, {}, fetcher)
+  if (data.success !== true || data.staffId !== id || !isStaffInvitationSummary(data.invitation)) throw new TeamRequestError('The invitation status could not be verified. No new invitation was sent.', undefined, true)
+  return data.invitation
+}
+export async function revokeTeamInvitation(member: Pick<TeamUser, 'id' | 'updatedAt'>, fetcher: Fetcher = fetch): Promise<StaffInvitationSummary> {
+  const data = await teamRequest(`/api/admin/staff/${encodeURIComponent(member.id)}/invite`, {
+    method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedUpdatedAt: member.updatedAt }),
+  }, fetcher)
+  if (data.success !== true || data.staffId !== member.id || !isStaffInvitationSummary(data.invitation)) throw new TeamRequestError('Invitation revocation could not be verified. Refresh its status before retrying.', undefined, true)
+  return data.invitation
 }

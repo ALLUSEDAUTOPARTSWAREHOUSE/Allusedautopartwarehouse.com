@@ -1,5 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
+const { randomUUID } = require('node:crypto')
 const { readFileSync } = require('node:fs')
 const { DatabaseSync } = require('node:sqlite')
 const ts = require('typescript')
@@ -17,13 +18,13 @@ const newProfile = { name: 'Test Person', email: 'person@example.test', role: 's
 
 function fixture() {
   const db = new DatabaseSync(':memory:')
-  let tick = 0, session = { email: ' OWNER@EXAMPLE.TEST ', source: 'owner' }, failAudit = false, failEmail = false, lock = Promise.resolve()
+  let tick = 0, session = { email: ' OWNER@EXAMPLE.TEST ', source: 'owner' }, failAudit = false, failEmail = false, mailResult = null, clock = new Date('2026-11-28T12:05:00Z'), lock = Promise.resolve()
   const now = () => `2026-11-28T12:00:${String(Math.floor(tick / 1000)).padStart(2, '0')}.${String(++tick % 1000).padStart(3, '0')}000Z`
   db.function('test_now', now)
   db.exec(`CREATE TABLE staff_members(id TEXT PRIMARY KEY,name TEXT,email TEXT,phone TEXT,role TEXT,department TEXT,title TEXT,status TEXT,notes TEXT,access_level TEXT NOT NULL DEFAULT 'limited' CHECK(access_level IN ('limited','all')),createdAt TEXT,updatedAt TEXT);
     CREATE UNIQUE INDEX staff_members_email_key ON staff_members(lower(trim(email)));
     CREATE TABLE staff_credentials(staff_id TEXT PRIMARY KEY,password_hash TEXT,session_version INTEGER NOT NULL DEFAULT 0,updated_at TEXT);
-    CREATE TABLE staff_invites(id INTEGER PRIMARY KEY,staff_id TEXT,token_hash TEXT,expires_at TEXT,consumed_at TEXT,created_at TEXT);
+    CREATE TABLE staff_invites(id INTEGER PRIMARY KEY,staff_id TEXT,token_hash TEXT,expires_at TEXT,consumed_at TEXT,created_at TEXT,accepted_at TEXT,request_id TEXT UNIQUE,requested_by TEXT,request_hash TEXT,delivery_state TEXT,delivery_recorded_at TEXT,provider_id TEXT);
     CREATE TABLE staff_access_events(id TEXT PRIMARY KEY,actor_id TEXT,actor_email TEXT,actor_name TEXT,actor_source TEXT,staff_id TEXT,action TEXT,previous_state TEXT,next_state TEXT,changed_fields TEXT,command_id TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     INSERT INTO staff_members VALUES('staff_existing','Existing Person','existing@example.test',NULL,'sales_agent',NULL,NULL,'active',NULL,'limited','2026-11-28T10:00:00.000000Z','2026-11-28T10:00:00.000000Z');
     INSERT INTO staff_members VALUES('staff_admin','Full Access','full@example.test',NULL,'support_team',NULL,NULL,'active',NULL,'all','2026-11-28T10:00:00.000000Z','2026-11-28T10:00:00.000000Z');
@@ -32,6 +33,7 @@ function fixture() {
   const calls = [], emails = [], revalidated = []
   async function query(sql, args = [], source = 'pool') {
     calls.push({ sql, args, source })
+    if (sql.includes('pg_advisory_xact_lock')) return { rows: [] }
     if (failAudit && sql.includes('INSERT INTO public.staff_access_events')) throw Error('provider-secret audit error')
     const values = []
     const translated = sql.replace(/public\./g, '').replace(/ FOR (UPDATE|SHARE)/g, '')
@@ -58,9 +60,10 @@ function fixture() {
   } }
   const service = management.createStaffManagementService({
     database, session: async () => session, hashPassword: async password => `hashed:${password}`,
-    createInvite: async (id, client) => { await client.query('UPDATE public.staff_invites SET consumed_at=NOW() WHERE staff_id=$1 AND consumed_at IS NULL', [id]); const token = `test-token-${tick++}`; await client.query('INSERT INTO public.staff_invites(staff_id,token_hash,expires_at,created_at) VALUES($1,$2,$3,NOW())', [id, token, '2026-12-01T00:00:00Z']); return token },
+    createInvite: async (id, client, metadata) => { await client.query('UPDATE public.staff_invites SET consumed_at=NOW() WHERE staff_id=$1 AND consumed_at IS NULL', [id]); const token = `test-token-${tick++}`; await client.query('INSERT INTO public.staff_invites(staff_id,token_hash,expires_at,created_at,request_id,requested_by,request_hash,delivery_state) VALUES($1,$2,$3,NOW(),$4,$5,$6,$7)', [id, token, '2026-12-01T00:00:00Z', metadata.id, metadata.actorId, metadata.hash, 'sending']); return token },
     revokeInvite: async (token, id, client) => { await client.query('UPDATE public.staff_invites SET consumed_at=NOW() WHERE staff_id=$1 AND token_hash=$2 AND consumed_at IS NULL', [id, token]) },
-    sendInvite: async input => { emails.push(input); if (failEmail) throw Error('provider-private-error') },
+    sendInvite: async input => { emails.push(input); return mailResult || (failEmail ? { ok: false, deliveryState: 'rejected', error: 'provider-private-error' } : { ok: true, deliveryState: 'accepted', providerId: 'test-provider-id' }) },
+    now: () => clock,
     inviteOrigin: () => 'https://store.example.test/some/path',
   })
   const dependencies = { 'next/cache': { revalidatePath: path => revalidated.push(path) }, '@/lib/staff-access': policy, '@/lib/staff-management': { ...management, ...service }, '@/lib/staff-management-http': requestHelpers }
@@ -72,7 +75,7 @@ function fixture() {
       credentials: load('app/api/admin/staff/[id]/credentials/route.ts', dependencies),
       invite: load('app/api/admin/staff/[id]/invite/route.ts', dependencies),
     },
-    setSession(value) { session = value }, setFailAudit(value) { failAudit = value }, setFailEmail(value) { failEmail = value },
+    setSession(value) { session = value }, setFailAudit(value) { failAudit = value }, setFailEmail(value) { failEmail = value }, setMailResult(value) { mailResult = value }, setNow(value) { clock = new Date(value) },
     row: (id = 'staff_existing') => db.prepare('SELECT * FROM staff_members WHERE id=?').get(id),
     events: () => db.prepare('SELECT * FROM staff_access_events ORDER BY rowid').all(),
     credential: (id = 'staff_existing') => db.prepare('SELECT * FROM staff_credentials WHERE staff_id=?').get(id),
@@ -177,14 +180,100 @@ test('credential saves work for both access levels and never expose password/has
 
 test('invitations use a configured origin, hide tokens and revoke the exact token after email rejection', async () => {
   const f = fixture()
-  const result = await f.service.inviteStaffMember('staff_existing')
-  assert.equal(result.success, true); assert.match(f.emails[0].inviteUrl, /^https:\/\/store\.example\.test\/staff\/accept-invite\?/)
+  const result = await f.service.inviteStaffMember('staff_existing', { requestId: randomUUID() })
+  assert.equal(result.success, true); assert.match(f.emails[0].inviteUrl, /^https:\/\/store\.example\.test\/staff\/accept-invite#/)
   assert.doesNotMatch(JSON.stringify(result), /test-token/)
   f.setFailEmail(true)
-  await assert.rejects(f.service.inviteStaffMember('staff_existing'), error => error.code === 'INVITATION_DELIVERY_FAILED')
+  const rejected = await f.service.inviteStaffMember('staff_existing', { requestId: randomUUID() })
+  assert.equal(rejected.invitation.status, 'failed'); assert.equal(rejected.invitation.deliveryState, 'rejected')
   assert.ok(f.invites().every(invite => invite.consumed_at))
   assert.equal(f.events().at(-1).action, 'invitation_delivery_failed')
   assert.doesNotMatch(JSON.stringify(f.events()), /test-token|provider-private-error/)
+  f.db.close()
+})
+
+test('invitation provider acceptance stays pending; exact retries are idempotent and actor/payload bound', async () => {
+  const f = fixture(), requestId = randomUUID(), input = { requestId, expectedUpdatedAt: f.row().updatedAt }
+  const [first, retry] = await Promise.all([f.service.inviteStaffMember('staff_existing', input), f.service.inviteStaffMember('staff_existing', input)])
+  assert.equal(first.invitation.status, 'pending'); assert.equal(first.invitation.deliveryState, 'accepted')
+  assert.equal(retry.duplicate, true); assert.equal(f.emails.length, 1)
+  assert.equal(f.invites().filter(row => row.request_id === requestId).length, 1)
+  assert.equal((await f.service.getStaffInvitation('staff_existing', requestId)).invitation.status, 'pending')
+  await assert.rejects(f.service.inviteStaffMember('staff_existing', { requestId }), error => error.code === 'INVITATION_REQUEST_CONFLICT')
+  f.setSession({ email: 'full@example.test', source: 'staff', staffId: 'staff_admin' })
+  await assert.rejects(f.service.inviteStaffMember('staff_existing', input), error => error.code === 'INVITATION_REQUEST_CONFLICT')
+  assert.equal(f.emails.length, 1)
+  const shown = await f.service.listStaffProfiles()
+  assert.equal(shown.staff.find(row => row.id === 'staff_existing').invitation.status, 'pending')
+  assert.equal(shown.staff.find(row => row.id === 'staff_admin').invitation.status, 'not_invited')
+  assert.doesNotMatch(JSON.stringify(shown), /token_hash|test-token|request_hash|provider_id/)
+  f.db.close()
+})
+
+test('ambiguous email result retains a valid link and repeated request never automatically sends again', async () => {
+  const f = fixture(), requestId = randomUUID()
+  f.setMailResult({ ok: false, deliveryState: 'unknown', error: 'private-provider-timeout' })
+  const result = await f.service.inviteStaffMember('staff_existing', { requestId })
+  assert.equal(result.invitation.status, 'pending'); assert.equal(result.invitation.deliveryState, 'unknown')
+  assert.equal(f.invites().at(-1).consumed_at, null)
+  await f.service.inviteStaffMember('staff_existing', { requestId })
+  assert.equal(f.emails.length, 1)
+  assert.doesNotMatch(JSON.stringify(result), /test-token|private-provider/)
+  const revoked = await f.service.revokeStaffInvitations('staff_existing', { expectedUpdatedAt: f.row().updatedAt })
+  assert.equal(revoked.invitation.status, 'revoked'); assert.ok(f.invites().at(-1).consumed_at)
+  assert.equal(f.events().at(-1).action, 'invitations_revoked')
+  f.db.close()
+})
+
+test('blocked email and unavailable audit are explicit, and a failed preparation cannot send or revoke a valid link', async () => {
+  const f = fixture()
+  f.setFailAudit(true)
+  await assert.rejects(f.service.inviteStaffMember('staff_existing', { requestId: randomUUID() }), error => error.status === 503)
+  assert.equal(f.emails.length, 0); assert.equal(f.invites().length, 1); assert.equal(f.invites()[0].consumed_at, null)
+  f.setFailAudit(false); f.setMailResult({ ok: false, deliveryState: 'not_attempted', error: 'Secret configuration detail' })
+  const result = await f.service.inviteStaffMember('staff_existing', { requestId: randomUUID() })
+  assert.equal(result.invitation.status, 'failed'); assert.equal(result.invitation.deliveryState, 'not_attempted')
+  assert.ok(f.invites().at(-1).consumed_at)
+  assert.doesNotMatch(JSON.stringify(result), /Secret configuration detail|test-token/)
+  f.db.close()
+})
+
+test('completed setup is the only accepted state; revoked and expired links are not accepted', () => {
+  const row = { request_id: randomUUID(), created_at: '2026-11-28T12:00:00Z', expires_at: '2026-12-01T12:00:00Z', delivery_state: 'accepted', consumed_at: null, accepted_at: null }
+  const now = new Date('2026-11-28T12:30:00Z')
+  assert.equal(management.staffInvitationSummary(row, now).status, 'pending')
+  assert.equal(management.staffInvitationSummary({ ...row, consumed_at: now }, now).status, 'revoked')
+  assert.equal(management.staffInvitationSummary({ ...row, consumed_at: now, accepted_at: now }, now).status, 'accepted')
+  assert.equal(management.staffInvitationSummary(row, new Date('2026-12-02')).status, 'expired')
+  assert.equal(management.staffInvitationSummary({ ...row, delivery_state: 'sending' }, now).deliveryState, 'unknown')
+})
+
+test('new buying and finance profiles stay Limited and role changes revoke sessions and invitation links', async () => {
+  const f = fixture()
+  for (const role of ['buying_team', 'finance_team']) {
+    const result = await f.service.createStaffProfile({ ...newProfile, email: `${role}@example.test`, role })
+    assert.equal(result.staff.role, role); assert.equal(result.staff.accessLevel, 'limited')
+    assert.equal(f.credential(result.staff.id), undefined)
+  }
+  for (const role of ['buying_team', 'finance_team']) await f.service.updateStaffProfile('staff_existing', { role })
+  assert.equal(f.credential().session_version, 5); assert.ok(f.invites()[0].consumed_at)
+  assert.equal(f.row().access_level, 'limited')
+  f.db.close()
+})
+
+test('invitation HTTP endpoints authenticate, enforce strict origin/body and make GET read-only', async () => {
+  const f = fixture(), requestId = randomUUID()
+  f.setSession(null)
+  for (const method of ['GET', 'POST', 'DELETE']) assert.equal((await f.routes.invite[method](request(method, method === 'POST' ? { requestId } : undefined), context())).status, 401)
+  f.setSession({ email: 'owner@example.test', source: 'owner' })
+  assert.equal((await f.routes.invite.POST(request('POST', { requestId }, 'https://evil.test'), context())).status, 403)
+  assert.equal((await f.routes.invite.DELETE(request('DELETE', {}, 'https://evil.test'), context())).status, 403)
+  assert.equal((await f.routes.invite.POST(request('POST', { requestId, accessLevel: 'all' }), context())).status, 400)
+  assert.equal((await f.routes.invite.POST(request('POST', { requestId, payload: 'x'.repeat(2000) }), context())).status, 413)
+  assert.equal((await f.routes.invite.POST(request('POST', {}), context())).status, 400)
+  const get = await f.routes.invite.GET(request('GET'), context())
+  assert.equal(get.status, 200); assert.match(get.headers.get('cache-control'), /no-store/)
+  assert.equal(f.emails.length, 0); assert.equal(f.events().length, 0)
   f.db.close()
 })
 

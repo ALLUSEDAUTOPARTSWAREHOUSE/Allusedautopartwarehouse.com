@@ -1,6 +1,6 @@
 # Staff availability and automatic work assignment
 
-This dashboard can assign unowned leads, orders and support chats to eligible staff who have chosen **Available**. The feature uses individual staff accounts, existing source records and recorded assignments. Automatic routing is off after migration until an administrator enables it at `/admin/work-routing`.
+This dashboard can assign unowned leads, orders, support chats, purchase orders and operational cases to eligible staff who have chosen **Available**. The feature uses individual staff accounts, canonical source records and recorded assignments. Automatic routing is off after migration until an administrator enables it at `/admin/work-routing`.
 
 ## What makes a person available
 
@@ -19,12 +19,18 @@ Each accepted heartbeat stores the server-validated session version, expiration,
 | Lead / quote | `sales_agent` | `new`, `contacted`, `quoted` | Existing `followup_assignments`, type `quote` |
 | Order | `sales_agent` | `pending`, `reserved_pending_fitment`, `confirmed`, `paid`, `shipped` | Existing `followup_assignments`, type `order` |
 | Support chat | `support_team` | `open` | New `chat_assignments` |
+| Purchase order | `buying_team` | `draft`, `sent`, `confirmed`; source order not cancelled/refunded | `order_ops_purchase_orders.buyer_id` |
+| Supplier recovery | `buying_team` | Case is not `settled`, `resolved` or `cancelled` | `order_ops_cases.assigned_staff_id` |
+| Support case | `support_team` | Case is not `settled`, `resolved` or `cancelled` | `order_ops_cases.assigned_staff_id` |
+| Customer refund, dispute or store credit | `finance_team` | Case is not `settled`, `resolved` or `cancelled` | `order_ops_cases.assigned_staff_id` |
 
 Routing considers only unassigned source records. It never overwrites an existing owner, including one who is Away or inactive. Existing manual assignments remain valid. Administrative reassignment continues through the relevant source workspace.
 
 A sweep selects the oldest actionable source records by creation time, then record type and record ID for stable ordering. It skips departments with no eligible person, so an unavailable sales team does not prevent an available support team from receiving chats. For each record it selects the eligible person with the lowest combined active order, quote and chat workload. Ties go to the person whose latest assignment is oldest, then to the stable staff ID. Workload is updated after each successful claim in the same batch.
 
 A database advisory transaction lock serializes routing sweeps. Source-row locks recheck that each record is still actionable. Unique assignment keys and `ON CONFLICT DO NOTHING` preserve manual or previously saved owners. Each new assignment and its audit event commit together; audit failure rolls the entire batch back. The main admin view shows unassigned backlog and global eligible-user counts. Backlog is not reported as successfully assigned when there is no eligible person.
+
+Purchasing and case routing runs as a separate bounded sweep under the same enabled setting. It balances active purchase orders and cases; support workload also counts open assigned chats. It takes the same source-order advisory lock and row locks as manual operations edits, conditionally claims only still-unassigned records, increments entity and order-profile versions, and commits an `automatic_assignment` event atomically. Existing owners and terminal work remain untouched. A DNC purchase order may still receive an owner for cancellation or recovery, but assignment does not allow a blocked purchase or charge.
 
 ## Triggers and limits
 
@@ -37,10 +43,16 @@ A database advisory transaction lock serializes routing sweeps. Source-row locks
 | Enabling routing | After settings save and response | 5 per sweep |
 | Administrator's Run sweep control | Authenticated request | 20 |
 | Protected fallback cron | `/api/cron/work-routing`, daily at 13:25 UTC | 20 |
+| Saved operations mutation | After its committed receipt | 5 purchasing/case claims |
+| Purchasing/case check on eligible heartbeat or enabling routing | After the successful response | 5 purchasing/case claims |
+| Administrator's Assign purchasing & cases control | Authenticated request | 20 purchasing/case claims |
+| Purchasing/case fallback | `/api/cron/order-operations-routing`, daily at 13:30 UTC (19:00 IST) | 20 purchasing/case claims |
 
 Primary assignment uses new-record hooks and active heartbeats. The daily job is a fallback and does not provide a real-time service guarantee. All triggers still require routing to be enabled and a currently eligible staff member. Source creation does not fail because background routing is unavailable; the source record remains in the real backlog for a later eligible sweep. The source hooks use Next's `after()` and do not leave untracked promises running outside the request lifecycle.
 
 The admin staff display contains up to 500 profiles and reports the full count plus a truncation flag. Eligible-user totals are computed globally, independently of that display limit. Recent routing events are capped at 50 and cover routing assignments, not a reconstructed history of older manual assignments. The availability response includes an `assignmentVersion`; the widget refreshes its workspace when that version changes.
+
+The availability bar's counts and version cover source orders/leads/chats. Purchasing and case totals appear in the separate operations assignment panel and Order Desk. The Order Desk refreshes every 15 seconds while visible, pausing during edits and mutation review so a new assignment cannot overwrite unfinished input. Current eligible counts include Buying and Finance staff.
 
 ## Staff support chat
 
@@ -65,6 +77,9 @@ The client-safe types and validators are in `lib/work-routing-policy.ts`.
 - `GET /api/staff/chats/:id`: assigned conversation and the bounded message history.
 - `POST /api/staff/chats/:id`: `{action:'reply',requestId,body}`, `{action:'mark_read'}`, or `{action:'set_status',status:'open'|'closed'}`. Returns `{saved:true,duplicate,messageId,checkedAt}`.
 - `GET /api/cron/work-routing`: requires the exact Bearer `CRON_SECRET`; missing configuration or scheduler-like headers alone do not authorize it.
+- `GET /api/admin/order-operations-routing`: administrator-only waiting purchasing/case counts and latest 50 assignment events.
+- `POST /api/admin/order-operations-routing`: strict `{action:'sweep'}` with current administrator authorization and same-origin JSON; returns actual purchasing/case claims.
+- `GET /api/cron/order-operations-routing`: the same configured Bearer requirement, with a bounded purchasing/case sweep.
 
 Browser mutations require same-origin JSON and a bounded request body. Unknown fields and client-supplied actor IDs are rejected. Replies are limited to 2,000 characters. Responses are private and not cached. Storage failures return an explicit 503, with no fabricated empty workload or successful assignment.
 
@@ -73,5 +88,7 @@ Browser mutations require same-origin JSON and a bounded request body. Unknown f
 Apply the existing staff-access and live-chat migrations first, together with the application's lead/order source schema. Review `scripts/work-routing.sql`, select the intended database through the deployment's protected `DATABASE_URL`, then run `pnpm run migrate:work-routing`. The migration adds presence, settings, chat-assignment, reply-receipt and routing-event storage. It preserves existing source records and follow-up assignments. No runtime request executes this migration.
 
 The deployment needs `CRON_SECRET` for the fallback cron. Enabling automatic routing is a separate authenticated action after storage is ready. Staff must choose Available themselves.
+
+Apply the reviewed `migrate:order-operations` migration before enabling purchasing/case routing. The main dashboard and routing page show unavailable storage explicitly; no empty waiting counts are inferred from a failed query.
 
 Local service regressions cover default-off behavior, multi-tab presence and sequence races, idle/TTL states, reload tombstones, credential revocation, role restrictions, least-workload selection, concurrent unique claims, preserved manual owners, transactional audit rollback, global eligible counts beyond the display cap, scoped chat reads, duplicate/unknown reply recovery, request-origin validation and mandatory cron authentication. Source hooks are also checked to follow committed source writes. These tests use isolated SQLite fixtures with narrow PostgreSQL syntax translations and mocked runtime dependencies; they do not change real users, assignments, provider accounts or messages.

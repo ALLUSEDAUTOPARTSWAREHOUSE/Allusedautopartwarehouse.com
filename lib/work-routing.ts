@@ -121,7 +121,7 @@ export function createWorkRoutingService(deps: Dependencies) {
   function presenceView(row: Row, counts: Counts | undefined, routingEnabled: boolean, at: Date): StaffPresenceResponse {
     const availability = row.availability === 'available' ? 'available' : 'away'
     const lastHeartbeatAt = iso(row.last_heartbeat_at), lastInteractionAt = iso(row.last_interaction_at)
-    const reason = row.status !== 'active' ? 'inactive' : !['sales_agent', 'support_team'].includes(String(row.role)) ? 'ineligible'
+    const reason = row.status !== 'active' ? 'inactive' : !['sales_agent', 'support_team', 'buying_team', 'finance_team'].includes(String(row.role)) ? 'ineligible'
       : availability === 'away' ? 'away' : !lastHeartbeatAt || Date.parse(lastHeartbeatAt) < at.getTime() - WORK_PRESENCE_TTL_SECONDS * 1000 ? 'expired'
         : !truth(row.visible_recent) ? 'hidden' : !truth(row.active_recent) ? 'idle' : 'available'
     const assigned = counts || { orders: 0, quotes: 0, chats: 0, lastAssignedAt: null }
@@ -179,9 +179,11 @@ export function createWorkRoutingService(deps: Dependencies) {
         database.query<Row>(`SELECT e.id,e.record_type,e.record_id,e.staff_id,e.created_at,s.name AS staff_name FROM public.work_routing_events e LEFT JOIN public.staff_members s ON s.id=e.staff_id
           WHERE e.action='work_assigned' ORDER BY e.created_at DESC,e.id DESC LIMIT 50`),
         database.query<Row>(`SELECT coalesce(SUM(CASE WHEN s.role='sales_agent' THEN 1 ELSE 0 END),0)::int AS sales,
-          coalesce(SUM(CASE WHEN s.role='support_team' THEN 1 ELSE 0 END),0)::int AS support
+          coalesce(SUM(CASE WHEN s.role='support_team' THEN 1 ELSE 0 END),0)::int AS support,
+          coalesce(SUM(CASE WHEN s.role='buying_team' THEN 1 ELSE 0 END),0)::int AS buying,
+          coalesce(SUM(CASE WHEN s.role='finance_team' THEN 1 ELSE 0 END),0)::int AS finance
           FROM public.staff_members s JOIN public.staff_work_presence p ON p.staff_id=s.id JOIN public.staff_credentials credentials ON credentials.staff_id=s.id
-          WHERE s.status='active' AND s.role IN ('sales_agent','support_team') AND p.availability='available'
+          WHERE s.status='active' AND s.role IN ('sales_agent','support_team','buying_team','finance_team') AND p.availability='available'
           AND EXISTS(SELECT 1 FROM public.staff_presence_tabs t WHERE t.staff_id=s.id AND t.visible=TRUE AND t.last_seen_at>=$1 AND t.last_interaction_at>=$2
             AND t.session_version=credentials.session_version AND t.session_expires_at>$3 AND t.staff_role=s.role AND t.staff_email=s.email)`, [new Date(at.getTime() - WORK_PRESENCE_TTL_SECONDS * 1000).toISOString(), new Date(at.getTime() - WORK_IDLE_SECONDS * 1000).toISOString(), at.toISOString()]),
       ])
@@ -189,7 +191,7 @@ export function createWorkRoutingService(deps: Dependencies) {
       return {
         checkedAt: at.toISOString(), settings: state, staff,
         backlog: { orders: Number(backlog.rows[0].orders), quotes: Number(backlog.rows[0].quotes), chats: Number(backlog.rows[0].chats) },
-        eligibleUsers: { sales: Number(globalEligible.rows[0].sales), support: Number(globalEligible.rows[0].support) },
+        eligibleUsers: { sales: Number(globalEligible.rows[0].sales), support: Number(globalEligible.rows[0].support), buying: Number(globalEligible.rows[0].buying), finance: Number(globalEligible.rows[0].finance) },
         recentAssignments: recent.rows.map(row => ({ id: String(row.id), recordType: row.record_type as WorkType, recordId: String(row.record_id), staffId: String(row.staff_id), staffName: row.staff_name == null ? null : String(row.staff_name), assignedAt: iso(row.created_at)!, sourceUrl: sourceUrl(row.record_type as WorkType, String(row.record_id)) })),
         limits: { staff: 500, staffTotal: Number(totals.rows[0].count), staffTruncated: Number(totals.rows[0].count) > staff.length, assignments: 50, sweep: WORK_SWEEP_LIMIT },
         note: 'Available means an active eligible staff account explicitly chose Available and has a recent visible tab with recent interaction. This is reported browser presence, not proof of work. Quotes/orders route to sales; chats route to support. Lowest active workload is preferred. Existing owners are preserved, including unavailable owners. Unassigned backlog remains when no eligible user is present. Recent assignment history shows routing events only.',

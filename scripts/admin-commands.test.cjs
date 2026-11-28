@@ -223,7 +223,15 @@ test('reports and products department guides point at connected evidence tools',
   assert.ok(policy.getAdminDepartmentGuide('reports').tools.includes('getGoogleFeedHistory'))
   assert.match(policy.getAdminDepartmentGuide('reports').limitations,/Unavailable sections/)
   assert.ok(policy.getAdminDepartmentGuide('products').tools.includes('searchProducts'))
-  assert.match(policy.getAdminDepartmentGuide('buying').limitations,/not connected/)
+  const buying = policy.getAdminDepartmentGuide('buying'), finance = policy.getAdminDepartmentGuide('finance')
+  assert.ok(buying.tools.includes('readOperationsPurchaseOrder'))
+  assert.ok(buying.tools.includes('readOperationalCase'))
+  assert.match(buying.limitations,/Internal purchase orders.*available/)
+  assert.match(buying.limitations,/supplier feeds remain unconnected/)
+  assert.match(buying.limitations,/No purchase execution/)
+  assert.ok(finance.tools.includes('getOrderCostProfit'))
+  assert.ok(finance.tools.includes('getOperationsFinancialReport'))
+  assert.match(finance.limitations,/cannot post entries.*transfer money/)
 })
 
 test('approval route rejects unauthenticated, cross-origin, oversized, and argument-tampering requests',async()=>{

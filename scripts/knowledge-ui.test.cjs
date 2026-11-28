@@ -16,7 +16,7 @@ function text(tree) {
 function compile(path, modules, globals = {}) {
   const module = { exports: {} }
   const code = ts.transpileModule(readFileSync(path, 'utf8'), { fileName: path, compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText
-  new Function('require', 'module', 'exports', ...Object.keys(globals), code)(name => { if (!(name in modules)) throw Error(`Unexpected import ${name}`); return modules[name] }, module, module.exports, ...Object.values(globals))
+  new Function('require', 'module', 'exports', ...Object.keys(globals), code)(name => { if (name === '@/lib/staff-access') return compile('lib/staff-access.ts', { zod: require('zod') }); if (!(name in modules)) throw Error(`Unexpected import ${name}`); return modules[name] }, module, module.exports, ...Object.values(globals))
   return module.exports
 }
 const policy = compile('lib/knowledge-policy.ts', { zod: require('zod') })

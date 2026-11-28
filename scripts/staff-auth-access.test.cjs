@@ -32,7 +32,7 @@ function fixture({ accessLevel = 'limited', oldSchema = false } = {}) {
   const db = new DatabaseSync(':memory:')
   db.exec(`CREATE TABLE staff_members(id TEXT PRIMARY KEY,email TEXT,name TEXT,role TEXT,status TEXT${oldSchema ? '' : ',access_level TEXT'});
     CREATE TABLE staff_credentials(staff_id TEXT PRIMARY KEY,password_hash TEXT,session_version INTEGER,updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE staff_invites(id INTEGER PRIMARY KEY,staff_id TEXT,token_hash TEXT,expires_at TEXT,consumed_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE staff_invites(id INTEGER PRIMARY KEY,staff_id TEXT,token_hash TEXT,expires_at TEXT,consumed_at TEXT,accepted_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE staff_access_events(id TEXT PRIMARY KEY,actor_id TEXT,actor_email TEXT,actor_name TEXT,actor_source TEXT,staff_id TEXT,action TEXT,previous_state TEXT,next_state TEXT,changed_fields TEXT,command_id TEXT);`)
   db.prepare(`INSERT INTO staff_members VALUES(?,?,?,?,?${oldSchema ? '' : ',?'})`).run(staff.id, staff.email, staff.name, staff.role, 'active', ...(oldSchema ? [] : [accessLevel]))
   db.prepare('INSERT INTO staff_credentials(staff_id,password_hash,session_version) VALUES(?,?,?)').run(staff.id, staffHash, 0)
@@ -75,6 +75,7 @@ function fixture({ accessLevel = 'limited', oldSchema = false } = {}) {
   const invites = load('lib/staff-invites.ts', { 'server-only': {}, '@/lib/db': { pool }, '@/emails/staff-invite': { default: () => null }, '@/lib/mailer': { emailFromAddress: () => 'example@example.test', sendReactEmail: () => assert.fail('No invitation email may be sent in auth tests') } })
   const dependencies = { '@/lib/db': { pool }, '@/lib/staff-auth': staffAuth, '@/lib/admin-auth': adminAuth, '@/lib/admin-passwords': passwords, '@/lib/staff-access': access, '@/lib/session-cookie': cookieOptions, '@/lib/staff-invites': invites }
   dependencies['@/lib/staff-management'] = load('lib/staff-management.ts', { ...dependencies, 'server-only': {} })
+  dependencies['@/lib/staff-management-http'] = load('lib/staff-management-http.ts', { ...dependencies, 'server-only': {} })
   return {
     db, jar, pool, queries, releases, staffAuth, adminAuth, dependencies,
     route: path => load(path, dependencies),
@@ -83,7 +84,7 @@ function fixture({ accessLevel = 'limited', oldSchema = false } = {}) {
     setOwnerVersion: value => { ownerVersion = value },
     failCredentialSave: value => { failCredentialSave = value },
     failAuditSave: value => { failAuditSave = value },
-    invite(token = 'valid-invitation') { db.prepare('INSERT INTO staff_invites(staff_id,token_hash,expires_at) VALUES(?,?,?)').run(staff.id, createHash('sha256').update(`${token}:${secret}`).digest('hex'), '2099-01-01 00:00:00'); return token },
+    invite(token = 'valid-invitation-token-for-local-tests-123') { db.prepare('INSERT INTO staff_invites(staff_id,token_hash,expires_at) VALUES(?,?,?)').run(staff.id, createHash('sha256').update(`${token}:${secret}`).digest('hex'), '2099-01-01 00:00:00'); return token },
   }
 }
 
@@ -127,7 +128,7 @@ test('old schemas and unknown grants default to limited while current all-access
     f.db.close()
   }
   const f = fixture({ accessLevel: 'all' })
-  for (const role of ['sales_agent', 'support_team', 'developer_team']) {
+  for (const role of access.STAFF_ROLES) {
     f.db.prepare('UPDATE staff_members SET role=?').run(role)
     f.jar.set(f.staffAuth.STAFF_COOKIE, f.token({ role }))
     assert.equal((await f.adminAuth.getAdminSession()).staffRole, role)
@@ -136,7 +137,30 @@ test('old schemas and unknown grants default to limited while current all-access
   assert.equal(f.staffAuth.staffHome('sales_agent'), '/staff/sales')
   assert.equal(f.staffAuth.staffHome('support_team', 'limited'), '/staff/support')
   assert.equal(f.staffAuth.staffHome('developer_team', 'limited'), '/staff/developer')
+  assert.equal(f.staffAuth.staffHome('buying_team', 'limited'), '/staff/operations')
+  assert.equal(f.staffAuth.staffHome('finance_team', 'limited'), '/staff/operations')
   f.db.close()
+})
+
+test('buying and finance individual logins and invitation setup honor their live limited grant and department', async () => {
+  for (const role of ['buying_team', 'finance_team']) {
+    const f = fixture()
+    f.db.prepare('UPDATE staff_members SET role=?').run(role)
+    const login = f.route('app/api/staff/auth/login/route.ts').POST
+    const response = await login(request('/api/staff/auth/login', { email: staff.email, password: staffPassword }))
+    assert.equal(response.status, 200)
+    assert.deepEqual(await response.json(), { success: true, role, accessLevel: 'limited', redirectTo: '/staff/operations' })
+    f.jar.set(f.staffAuth.STAFF_COOKIE, f.token({ role }))
+    assert.equal((await f.staffAuth.getStaffSession()).role, role)
+    assert.equal(await f.adminAuth.getAdminSession(), null)
+    const token = f.invite()
+    const accepted = await f.route('app/api/staff/accept-invite/route.ts').POST(request('/api/staff/accept-invite', { token, staffId: staff.id, password: 'New-department-password-123' }))
+    assert.equal(accepted.status, 200)
+    assert.ok(f.db.prepare('SELECT accepted_at FROM staff_invites').get().accepted_at)
+    assert.equal(f.db.prepare('SELECT access_level FROM staff_members').get().access_level, 'limited')
+    assert.equal(await f.staffAuth.getStaffSession(), null, 'Password setup revokes the old credential version')
+    f.db.close()
+  }
 })
 
 test('inactive, reassigned, version-revoked, deleted and invalidly signed staff sessions fail closed', async () => {
@@ -236,7 +260,7 @@ test('invite activation consumes once with credential save in the same locked tr
   const success = responses.find(response => response.status === 200)
   assert.equal(success.cookies.get(f.adminAuth.ADMIN_COOKIE).maxAge, 0)
   assert.equal(success.cookies.get(f.staffAuth.STAFF_COOKIE).maxAge, 0)
-  assert.equal((await success.json()).redirectTo, '/admin/login')
+  assert.equal((await success.json()).redirectTo, '/staff/login')
   assert.equal(f.db.prepare('SELECT session_version FROM staff_credentials').get().session_version, 1)
   assert.equal(f.db.prepare('SELECT count(*) n FROM staff_invites WHERE consumed_at IS NOT NULL').get().n, 1)
   const audit = f.db.prepare('SELECT * FROM staff_access_events').get()
@@ -255,12 +279,12 @@ test('failed credential writes roll invitation consumption back, and revoked or 
   const POST = f.route('app/api/staff/accept-invite/route.ts').POST
   const body = { staffId: staff.id, token, password: 'New-staff-password-123' }
   f.failCredentialSave(true)
-  assert.equal((await POST(request('/api/staff/accept-invite', body))).status, 500)
+  assert.equal((await POST(request('/api/staff/accept-invite', body))).status, 503)
   assert.equal(f.db.prepare('SELECT consumed_at FROM staff_invites').get().consumed_at, null)
   assert.equal(f.db.prepare('SELECT password_hash FROM staff_credentials').get().password_hash, staffHash)
   f.failCredentialSave(false)
   f.failAuditSave(true)
-  assert.equal((await POST(request('/api/staff/accept-invite', body))).status, 500)
+  assert.equal((await POST(request('/api/staff/accept-invite', body))).status, 503)
   assert.equal(f.db.prepare('SELECT consumed_at FROM staff_invites').get().consumed_at, null)
   assert.equal(f.db.prepare('SELECT password_hash FROM staff_credentials').get().password_hash, staffHash)
   f.failAuditSave(false)

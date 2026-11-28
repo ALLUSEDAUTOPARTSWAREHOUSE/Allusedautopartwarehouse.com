@@ -2,6 +2,7 @@ import { CatalogCommandCenter } from '@/components/admin/catalog-command-center'
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { WorkspaceOverview } from '@/components/admin/workspace-overview'
+import { OrderRoutingSummary } from '@/components/admin/order-routing-summary'
 import { MarketingClient } from '@/components/admin/marketing-client'
 import { AssistantPanel } from '@/components/admin/assistant-panel'
 import { getAdminSession } from '@/lib/admin-auth'
@@ -20,6 +21,7 @@ const workspaces = [
     description: 'Manage automotive parts, catalog quality, availability, and product publishing.',
     icon: Boxes,
     links: [
+      { label: 'Spreadsheet order desk, buying & refunds', href: '/admin/order-operations', icon: ShoppingBag },
       { label: 'Products & brands', href: '/admin/products', icon: Package },
       { label: 'Parts knowledge, FAQs & sales guidance', href: '/admin/knowledge', icon: Globe },
       { label: 'Live inventory editor', href: '/admin/operations', icon: Boxes },
@@ -108,6 +110,9 @@ export default async function AdminWorkspacePage() {
               Manage store and inventory, Google Merchant, social accounts, payment methods, sales support, API setup, security and AI-assisted development from one secure admin portal.
             </p>
             <div className="mt-5 flex flex-wrap gap-3">
+              <Link href="/admin/order-operations" className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90">
+                Open order desk <ShoppingBag className="size-4" />
+              </Link>
               <Link href="/admin/dashboard" className="inline-flex items-center gap-2 rounded-lg bg-primary px-4 py-2.5 text-sm font-semibold text-primary-foreground hover:opacity-90">
                 Open control center <ArrowUpRight className="size-4" />
               </Link>
@@ -139,6 +144,7 @@ export default async function AdminWorkspacePage() {
       </section>
 
       <WorkspaceOverview />
+      <OrderRoutingSummary compact />
       <MarketingClient compact />
       <section aria-labelledby="workspace-assistant-heading" className="space-y-3">
         <h2 id="workspace-assistant-heading" className="text-xl font-semibold">Operations assistant</h2>

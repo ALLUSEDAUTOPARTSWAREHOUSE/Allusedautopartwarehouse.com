@@ -167,6 +167,8 @@ test('all admin models retain identical tools/approval rules and every staff mod
     '@/lib/admin-workflows': load('lib/admin-workflows.ts'), '@/lib/admin-command-policy': clientPolicy('admin-command-policy'),
     '@/lib/crm-policy': clientPolicy('crm-policy'), '@/lib/marketing-policy': clientPolicy('marketing-policy'),
     '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+    '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
+    '@/lib/staff-access': load('lib/staff-access.ts'),
   }
   const fallback = name => name.startsWith('@/') || name === 'next/cache' ? {} : require(name)
   const admin = load('lib/admin-assistant.ts', dependencies, fallback)
@@ -178,13 +180,13 @@ test('all admin models retain identical tools/approval rules and every staff mod
     assert.equal(agent.tools, baseline.tools)
     assert.deepEqual(agent.toolApproval, { bulkExcludeFromGoogle: 'user-approval', setProductHidden: 'user-approval' })
     assert.equal(agent.stopWhen, 12)
-    for (const role of ['sales_agent', 'support_team', 'developer_team']) {
+    for (const role of ['sales_agent', 'support_team', 'buying_team', 'finance_team', 'developer_team']) {
       const actor = { id: 'real-staff', email: 'staff@example.test', role, exp: Date.now() / 1000 + 3600 }
       const scoped = staffModule.createStaffAssistant(actor, { database: { query: () => assert.fail('Factory must not query records') }, session: async () => actor }, model)
       assert.equal(scoped.model, modelConfig.getAdminAssistantModel(model))
       assert.equal(scoped.tools.prepareStaffCreation, undefined)
       assert.equal(scoped.tools.decideAdminCommand, undefined)
-      assert.equal(scoped.activeTools.includes('getMyWorkload'), role !== 'developer_team')
+      assert.equal(scoped.activeTools.includes('getMyWorkload'), ['sales_agent', 'support_team'].includes(role))
       assert.equal(scoped.stopWhen, 6)
     }
   }

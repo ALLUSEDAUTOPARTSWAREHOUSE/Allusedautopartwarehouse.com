@@ -4,9 +4,12 @@ import { z } from 'zod'
 export const STAFF_ACCESS_LEVELS = ['limited', 'all'] as const
 export type StaffAccessLevel = typeof STAFF_ACCESS_LEVELS[number]
 export const staffAccessLevelSchema = z.enum(STAFF_ACCESS_LEVELS)
-export const STAFF_ROLES = ['sales_agent', 'support_team', 'developer_team'] as const
+export const STAFF_ROLES = ['sales_agent', 'support_team', 'buying_team', 'finance_team', 'developer_team'] as const
 export const staffRoleSchema = z.enum(STAFF_ROLES)
 export type StaffDepartmentRole = typeof STAFF_ROLES[number]
+export const STAFF_ROLE_LABELS: Record<StaffDepartmentRole, string> = {
+  sales_agent: 'Sales', support_team: 'Support', buying_team: 'Buying', finance_team: 'Finance', developer_team: 'Development',
+}
 export const STAFF_ACCESS_LABELS: Record<StaffAccessLevel, string> = { limited: 'Limited access', all: 'All access' }
 export function normalizeStaffAccessLevel(value: unknown): StaffAccessLevel { return value === 'all' ? 'all' : 'limited' }
 
@@ -39,7 +42,21 @@ export const staffUpdateSchema = z.object(profileFields).partial().extend({
 }).strict().refine(value => Object.keys(value).some(key => key !== 'confirmAllAccess' && key !== 'expectedUpdatedAt'), 'Provide at least one profile change.')
 export const staffDeleteSchema = z.object({ expectedUpdatedAt: staffUpdatedAtSchema.optional() }).strict()
 export const staffCredentialsSchema = z.object({ password: z.string().min(12).max(256), expectedUpdatedAt: staffUpdatedAtSchema.optional() }).strict()
-export const staffInviteSchema = z.object({ expectedUpdatedAt: staffUpdatedAtSchema.optional() }).strict()
+export const staffInviteSchema = z.object({ requestId: z.string().uuid(), expectedUpdatedAt: staffUpdatedAtSchema.optional() }).strict()
+export const staffRevokeInviteSchema = z.object({ expectedUpdatedAt: staffUpdatedAtSchema.optional() }).strict()
+export const staffAcceptInviteSchema = z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/), staffId: staffIdSchema, password: z.string().min(12).max(256) }).strict()
+
+export type StaffInvitationStatus = 'not_invited' | 'pending' | 'accepted' | 'failed' | 'revoked' | 'expired'
+export type StaffInvitationDelivery = 'sending' | 'accepted' | 'not_attempted' | 'rejected' | 'unknown'
+export interface StaffInvitationSummary {
+  status: StaffInvitationStatus
+  deliveryState: StaffInvitationDelivery | null
+  requestId: string | null
+  createdAt: string | null
+  expiresAt: string | null
+  acceptedAt: string | null
+  message: string
+}
 
 export interface StaffProfile {
   id: string
@@ -54,6 +71,7 @@ export interface StaffProfile {
   accessLevel: StaffAccessLevel
   createdAt: string
   updatedAt: string
+  invitation?: StaffInvitationSummary
 }
 
 export type StaffCreateInput = z.input<typeof staffCreateSchema>

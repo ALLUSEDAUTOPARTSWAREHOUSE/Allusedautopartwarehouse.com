@@ -29,10 +29,12 @@ export async function sendReactEmail(options: {
   from?: string
   idempotencyKey?: string
   tags?: { name: string; value: string }[]
+  /** Suppress provider/error text for emails containing credential setup links. */
+  logErrors?: boolean
 }): Promise<MailResult> {
   const apiKey = process.env.RESEND_API_KEY
   if (!apiKey) {
-    console.error("[mailer] RESEND_API_KEY missing; email not sent")
+    if (options.logErrors !== false) console.error("[mailer] RESEND_API_KEY missing; email not sent")
     return { ok: false, error: "RESEND_API_KEY is not set in Vercel", deliveryState: 'not_attempted', retryable: true }
   }
 
@@ -58,7 +60,7 @@ export async function sendReactEmail(options: {
       options.idempotencyKey ? { idempotencyKey: options.idempotencyKey } : undefined,
     )
     if (error) {
-      console.error("[mailer] Resend error:", error.message)
+      if (options.logErrors !== false) console.error("[mailer] Resend error:", error.message)
       // A timeout/server failure might occur after acceptance. Only an explicit
       // rate-limit rejection is automatically retryable by the shipment outbox.
       const rejected = typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500 && error.statusCode !== 408 && error.statusCode !== 409
@@ -68,7 +70,7 @@ export async function sendReactEmail(options: {
     return { ok: true, deliveryState: 'accepted', providerId: data.id }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
-    console.error("[mailer] Email send failed:", message)
+    if (options.logErrors !== false) console.error("[mailer] Email send failed:", message)
     return { ok: false, error: message, deliveryState: 'unknown', retryable: false }
   }
 }

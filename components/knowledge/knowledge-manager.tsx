@@ -17,7 +17,7 @@ type Mutation = {
   articleId?: string; expectedVersion?: string; values?: KnowledgeValues;
 }
 type Review = { intent: 'publish' | 'unpublish'; articleId: string; expectedVersion: string; values: KnowledgeValues }
-const empty: KnowledgeValues = { title: '', category: 'general', partType: 'general', brand: null, summary: '', content: '', audience: ['sales_agent', 'support_team', 'developer_team'], sourceLabel: '' }
+const empty: KnowledgeValues = { title: '', category: 'general', partType: 'general', brand: null, summary: '', content: '', audience: [...KNOWLEDGE_ROLES], sourceLabel: '' }
 
 async function readManagedIndex(url: string): Promise<KnowledgeAdminSearchResult> {
   const result = await portalRequest(url) as KnowledgeAdminSearchResult

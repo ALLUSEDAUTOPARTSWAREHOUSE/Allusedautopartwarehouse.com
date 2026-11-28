@@ -2,21 +2,23 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Users, Headset, Code2, Plus, Pencil, Trash2, Mail, Phone, Loader2, ShieldCheck, LockKeyhole } from 'lucide-react'
+import { Users, Headset, Code2, ShoppingCart, Receipt, Plus, Pencil, Trash2, Mail, Phone, Loader2, ShieldCheck, LockKeyhole } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { Badge } from '@/components/ui/badge'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/dialog'
 import {
-  ACCESS_DESCRIPTIONS, ACCESS_LABELS, EMPTY_USER_FORM, TeamRequestError, isTeamUser,
-  needsAllAccessConfirmation, saveTeamPassword, saveTeamProfile, teamRequest, userForm,
+  ACCESS_DESCRIPTIONS, ACCESS_LABELS, EMPTY_USER_FORM, INVITATION_LABELS, TeamRequestError, isTeamUser,
+  needsAllAccessConfirmation, readTeamInvitation, revokeTeamInvitation, saveTeamPassword, saveTeamProfile, sendTeamInvitation, teamRequest, userForm,
   type StaffRole, type TeamUser, type TeamUserForm,
 } from '@/components/admin/team-user-form'
 
 const ROLE_META: Record<StaffRole, { label: string; singular: string; icon: typeof Users; color: string }> = {
   sales_agent: { label: 'Sales Agents', singular: 'Sales Agent', icon: Users, color: 'text-blue-500' },
   support_team: { label: 'Support Team', singular: 'Support Team', icon: Headset, color: 'text-emerald-500' },
+  buying_team: { label: 'Buying Team', singular: 'Buying Team', icon: ShoppingCart, color: 'text-amber-500' },
+  finance_team: { label: 'Finance Team', singular: 'Finance Team', icon: Receipt, color: 'text-cyan-500' },
   developer_team: { label: 'Developer Team', singular: 'Developer Team', icon: Code2, color: 'text-purple-500' },
 }
 
@@ -38,14 +40,26 @@ export function TeamDirectoryClient() {
   const [confirmAllAccess, setConfirmAllAccess] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [loginPassword, setLoginPassword] = useState('')
+  const [loginMode, setLoginMode] = useState<'invite' | 'password' | 'none'>('invite')
   const [formError, setFormError] = useState<string | null>(null)
   const [mustReload, setMustReload] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null)
+  const [pendingInviteIds, setPendingInviteIds] = useState<string[]>([])
   const saveInFlight = useRef(false)
   const memberActionInFlight = useRef(false)
   const loadSequence = useRef(0)
+  const createInviteRequest = useRef<string | null>(null)
+  const invitationRequests = useRef(new Map<string, { requestId: string; updatedAt: string }>())
+  function retainInvitationRequest(id: string, request: { requestId: string; updatedAt: string }) {
+    invitationRequests.current.set(id, request)
+    setPendingInviteIds(current => current.includes(id) ? current : [...current, id])
+  }
+  function clearInvitationRequest(id: string) {
+    invitationRequests.current.delete(id)
+    setPendingInviteIds(current => current.filter(value => value !== id))
+  }
 
   const loadStaff = useCallback(async (signal?: AbortSignal) => {
     const sequence = ++loadSequence.current
@@ -77,7 +91,7 @@ export function TeamDirectoryClient() {
 
   function rememberUser(member: TeamUser) {
     setStaff(current => current?.some(row => row.id === member.id)
-      ? current.map(row => row.id === member.id ? member : row)
+      ? current.map(row => row.id === member.id ? { ...member, invitation: member.invitation || row.invitation } : row)
       : [member, ...(current ?? [])])
   }
 
@@ -87,6 +101,8 @@ export function TeamDirectoryClient() {
     setForm({ ...EMPTY_USER_FORM, role: activeTab === 'all' ? 'sales_agent' : activeTab })
     setConfirmAllAccess(false)
     setLoginPassword('')
+    setLoginMode('invite')
+    createInviteRequest.current = null
     setFormError(null)
     setMustReload(false)
     setDialogOpen(true)
@@ -98,6 +114,8 @@ export function TeamDirectoryClient() {
     setForm(userForm(member))
     setConfirmAllAccess(false)
     setLoginPassword('')
+    setLoginMode('none')
+    createInviteRequest.current = null
     setFormError(null)
     setMustReload(false)
     setDialogOpen(true)
@@ -105,7 +123,7 @@ export function TeamDirectoryClient() {
 
   function closeDialog() {
     if (saveInFlight.current) return
-    if (savedProfile) setNotice(`Profile saved for ${savedProfile.name}. The password change was not confirmed; open Edit user to retry password setup.`)
+    if (savedProfile) setNotice(`Profile saved for ${savedProfile.name}. Login setup was not confirmed. Check invitation status or edit this same user before retrying.`)
     setLoginPassword('')
     setDialogOpen(false)
   }
@@ -118,17 +136,18 @@ export function TeamDirectoryClient() {
   async function handleSave(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saveInFlight.current || mustReload) return
-    if (savedProfile && !loginPassword) {
+    if (loginMode === 'password' && !loginPassword) {
       setFormError('Enter a password to retry login setup, or keep the saved profile and close.')
       return
     }
-    if (loginPassword && (loginPassword.length < 12 || loginPassword.length > 256)) {
+    if (loginMode === 'password' && (loginPassword.length < 12 || loginPassword.length > 256)) {
       setFormError('Login password must be between 12 and 256 characters.')
       return
     }
     saveInFlight.current = true
     setIsSaving(true)
     setFormError(null)
+    setError(null)
     setNotice(null)
     let persisted = savedProfile
     const wasNew = !editing
@@ -142,8 +161,17 @@ export function TeamDirectoryClient() {
         setForm(userForm(persisted))
         rememberUser(persisted)
       }
-      if (loginPassword) await saveTeamPassword(persisted.id, loginPassword, persisted.updatedAt)
-      setNotice(loginPassword
+      if (loginMode === 'password') await saveTeamPassword(persisted.id, loginPassword, persisted.updatedAt)
+      if (loginMode === 'invite') {
+        const requestId = createInviteRequest.current || crypto.randomUUID()
+        createInviteRequest.current = requestId
+        retainInvitationRequest(persisted.id, { requestId, updatedAt: persisted.updatedAt })
+        const invitation = await sendTeamInvitation(persisted, requestId)
+        clearInvitationRequest(persisted.id)
+        rememberUser({ ...persisted, invitation })
+        if (invitation.status === 'failed') setError(`${persisted.name}: profile saved. ${invitation.message}`)
+        else setNotice(`${persisted.name}: profile saved. ${invitation.message}`)
+      } else setNotice(loginMode === 'password'
         ? `${persisted.name}: profile saved and password setup confirmed. No invitation was sent.`
         : wasNew
           ? `${persisted.name} created with ${ACCESS_LABELS[persisted.accessLevel].toLowerCase()}. Set a password or send an invitation to enable a new login. No invitation was sent.`
@@ -151,10 +179,11 @@ export function TeamDirectoryClient() {
       setSavedProfile(null)
       setLoginPassword('')
       setDialogOpen(false)
+      if (loginMode !== 'invite') void loadStaff()
     } catch (failure) {
       const detail = messageFrom(failure, 'The save could not be confirmed.')
       if (persisted) {
-        setFormError(`The profile is saved for ${persisted.name}, but password setup was not confirmed. ${detail} Retry password setup for this same user.`)
+        setFormError(`The profile is saved for ${persisted.name}, but ${loginMode === 'invite' ? 'invitation' : 'password'} setup was not confirmed. ${detail} Retry only this same saved user and request.`)
         if (failure instanceof TeamRequestError && failure.status === 409) setMustReload(true)
       } else {
         setFormError(detail)
@@ -166,18 +195,34 @@ export function TeamDirectoryClient() {
     }
   }
 
-  async function runMemberAction(member: TeamUser, action: 'invite' | 'delete' | 'status') {
+  async function runMemberAction(member: TeamUser, action: 'invite' | 'refresh_invite' | 'revoke_invite' | 'delete' | 'status') {
     if (memberActionInFlight.current) return
     if (action === 'delete' && !confirm(`Remove ${member.name} (${member.email}) from the user directory? This cannot be undone.`)) return
+    if (action === 'invite' && !invitationRequests.current.has(member.id) && member.invitation?.status !== 'not_invited'
+      && !confirm(`Send a new setup invitation to ${member.email}? Any unused earlier setup link will be revoked. Provider acceptance does not confirm inbox delivery.`)) return
+    if (action === 'revoke_invite' && !confirm(`Revoke all unused setup links for ${member.name}? This does not remove an existing password or active login.`)) return
     memberActionInFlight.current = true
     setBusyMemberId(member.id)
     setError(null)
     setNotice(null)
     try {
       if (action === 'invite') {
-        const data = await teamRequest(`/api/admin/staff/${encodeURIComponent(member.id)}/invite`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expectedUpdatedAt: member.updatedAt }) })
-        if (data.success !== true) throw new TeamRequestError('Invitation delivery was not confirmed. Check before sending again.', undefined, true)
-        setNotice(typeof data.message === 'string' ? data.message : `Invitation request accepted for ${member.email}.`)
+        const pending = invitationRequests.current.get(member.id) || { requestId: crypto.randomUUID(), updatedAt: member.updatedAt }
+        retainInvitationRequest(member.id, pending)
+        const invitation = await sendTeamInvitation({ id: member.id, updatedAt: pending.updatedAt }, pending.requestId)
+        clearInvitationRequest(member.id)
+        rememberUser({ ...member, invitation })
+        if (invitation.status === 'failed') setError(invitation.message)
+        else setNotice(invitation.message)
+      } else if (action === 'refresh_invite') {
+        const invitation = await readTeamInvitation(member.id)
+        rememberUser({ ...member, invitation })
+        setNotice(invitation.message)
+      } else if (action === 'revoke_invite') {
+        const invitation = await revokeTeamInvitation(member)
+        clearInvitationRequest(member.id)
+        rememberUser({ ...member, invitation })
+        setNotice(invitation.message)
       } else if (action === 'delete') {
         const data = await teamRequest(`/api/admin/staff/${encodeURIComponent(member.id)}`, {
           method: 'DELETE', headers: { 'Content-Type': 'application/json' },
@@ -197,6 +242,7 @@ export function TeamDirectoryClient() {
         }
         rememberUser(data.staff)
         setNotice(`${member.name} is now ${status}.`)
+        void loadStaff()
       }
     } catch (failure) {
       setError(messageFrom(failure, 'The requested change could not be confirmed.'))
@@ -236,7 +282,8 @@ export function TeamDirectoryClient() {
         </div>
         <p className="mt-3 text-xs leading-5 text-muted-foreground">
           The department role controls the team workspace and customer-work email routing. Access level controls admin permissions.
-          Creating a profile does not send an email. Set a password in the user form or use the separate Invite button.
+          New users receive a secure setup invitation by default. Choose Limited or All access before creating the user.
+          Pending means setup is incomplete; Accepted means the user has set a password. Email-provider acceptance is shown separately from delivery.
           Users sign in at <a className="text-primary underline" href="/staff/login">/staff/login</a>.
         </p>
       </section>
@@ -253,7 +300,7 @@ export function TeamDirectoryClient() {
           <p>{error}</p><Button type="button" variant="outline" className="mt-3" onClick={() => void loadStaff()}>Check current directory</Button>
         </div>
       ) : null}
-      {notice ? <p role="status" className="mb-4 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm text-emerald-700 dark:text-emerald-300">{notice}</p> : null}
+      {notice ? <p role="status" className="mb-4 rounded-lg border border-border bg-muted/30 p-4 text-sm">{notice}</p> : null}
 
       <div role="group" aria-label="Filter users by department role" className="mb-6 flex flex-wrap gap-2">
         {(['all', ...Object.keys(ROLE_META)] as (StaffRole | 'all')[]).map(role => (
@@ -295,13 +342,20 @@ export function TeamDirectoryClient() {
                 </div>
                 <div><Badge variant="outline" className={member.accessLevel === 'all' ? 'border-amber-500/50 text-amber-700 dark:text-amber-300' : ''}>{ACCESS_LABELS[member.accessLevel]}</Badge></div>
                 <p className={`flex items-center gap-2 text-sm ${meta.color}`}><Icon className="size-4 shrink-0" aria-hidden="true" />{meta.singular}{member.department ? ` · ${member.department}` : ''}</p>
-                <p className="text-xs leading-5 text-muted-foreground">{member.accessLevel === 'all' ? 'Full admin dashboard and user management.' : member.role === 'developer_team' ? 'Developer workspace only. No admin user management or settings.' : 'Assigned sales and support records. No admin user management or settings.'}</p>
+                <p className="text-xs leading-5 text-muted-foreground">{member.accessLevel === 'all' ? 'Full admin dashboard and user management.' : member.role === 'developer_team' ? 'Developer workspace only. No admin user management or settings.' : member.role === 'buying_team' || member.role === 'finance_team' ? 'Assigned operational orders, purchase orders and cases according to department permissions. No companywide customer access or admin settings.' : 'Assigned sales and support records. No admin user management or settings.'}</p>
                 <div className="space-y-1 text-sm text-muted-foreground">
                   <p className="flex items-center gap-2"><Mail className="size-3.5 shrink-0" aria-hidden="true" /><span className="break-all">{member.email}</span></p>
                   {member.phone ? <p className="flex items-center gap-2"><Phone className="size-3.5" aria-hidden="true" />{member.phone}</p> : null}
                 </div>
+                <div className="rounded-md border border-border bg-muted/20 p-3 text-xs">
+                  <p className="flex items-center gap-2 font-medium">Invitation <Badge variant={member.invitation?.status === 'failed' ? 'destructive' : 'outline'}>{member.invitation ? INVITATION_LABELS[member.invitation.status] : 'Status unavailable'}</Badge></p>
+                  <p className="mt-2 leading-5 text-muted-foreground">{member.invitation?.message || 'Refresh the directory to read the saved invitation state.'}</p>
+                  {member.invitation?.acceptedAt ? <p className="mt-1 text-muted-foreground">Setup completed: {new Date(member.invitation.acceptedAt).toLocaleString()}</p> : member.invitation?.expiresAt ? <p className="mt-1 text-muted-foreground">Link expiry: {new Date(member.invitation.expiresAt).toLocaleString()}</p> : null}
+                </div>
                 <div className="mt-auto flex flex-wrap gap-2 pt-2">
-                  <Button type="button" size="sm" variant="outline" className="flex-1 gap-1.5" aria-label={`Invite ${member.name}`} onClick={() => void runMemberAction(member, 'invite')} disabled={actionsDisabled || member.status !== 'active'}><Mail className="size-3.5" aria-hidden="true" />Invite</Button>
+                  <Button type="button" size="sm" variant="outline" className="flex-1 gap-1.5" aria-label={`Invite ${member.name}`} onClick={() => void runMemberAction(member, 'invite')} disabled={actionsDisabled || member.status !== 'active'}><Mail className="size-3.5" aria-hidden="true" />{pendingInviteIds.includes(member.id) ? 'Check invitation request' : member.invitation?.status === 'not_invited' ? 'Send invitation' : 'Resend invitation'}</Button>
+                  <Button type="button" size="sm" variant="outline" aria-label={`Refresh invitation for ${member.name}`} onClick={() => void runMemberAction(member, 'refresh_invite')} disabled={actionsDisabled}>Refresh status</Button>
+                  {member.invitation?.status === 'pending' ? <Button type="button" size="sm" variant="outline" aria-label={`Revoke invitation for ${member.name}`} onClick={() => void runMemberAction(member, 'revoke_invite')} disabled={actionsDisabled}>Revoke link</Button> : null}
                   <Button type="button" size="sm" variant="outline" className="flex-1 gap-1.5" aria-label={`Edit ${member.name}`} onClick={() => openEdit(member)} disabled={actionsDisabled}><Pencil className="size-3.5" aria-hidden="true" />Edit user</Button>
                   <Button type="button" size="sm" variant="outline" className="text-destructive hover:text-destructive" aria-label={`Remove ${member.name}`} onClick={() => void runMemberAction(member, 'delete')} disabled={actionsDisabled}><Trash2 className="size-3.5" aria-hidden="true" /></Button>
                 </div>
@@ -315,8 +369,8 @@ export function TeamDirectoryClient() {
       <Dialog open={dialogOpen} onOpenChange={open => { if (!open) closeDialog() }}>
         <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!isSaving}>
           <DialogHeader>
-            <DialogTitle>{savedProfile ? 'Complete password setup' : editing ? 'Edit user & access' : 'Create user'}</DialogTitle>
-            <DialogDescription>{savedProfile ? `The profile for ${savedProfile.name} is already saved. Retrying updates only this user's password.` : 'Choose the department role and portal access separately. No invitation is sent when you save.'}</DialogDescription>
+            <DialogTitle>{savedProfile ? 'Complete login setup' : editing ? 'Edit user & access' : 'Create user & invite'}</DialogTitle>
+            <DialogDescription>{savedProfile ? `The profile for ${savedProfile.name} is already saved. Retry only the same login setup request; no second user will be created.` : 'Choose name, email, department role and Limited or All access, then send a secure password-setup invitation.'}</DialogDescription>
           </DialogHeader>
           <form onSubmit={handleSave} aria-busy={isSaving} className="space-y-4">
             {formError ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{formError}</p> : null}
@@ -351,13 +405,13 @@ export function TeamDirectoryClient() {
               <label className="block text-sm font-medium">Internal notes <span className="font-normal text-muted-foreground">(optional)</span><Textarea name="notes" className="mt-1" maxLength={2000} rows={2} value={form.notes} onChange={event => updateForm({ notes: event.target.value })} /></label>
             </fieldset>
             <div className="rounded-lg border border-border bg-muted/30 p-3">
-              <label className="block text-sm font-medium">Portal login password {!savedProfile ? <span className="font-normal text-muted-foreground">(optional)</span> : null}<Input name="password" className="mt-1" type="password" autoComplete="new-password" minLength={12} maxLength={256} disabled={isSaving || mustReload} required={Boolean(savedProfile)} placeholder="12 to 256 characters" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} /></label>
-              <p className="mt-2 text-xs leading-5 text-muted-foreground">Set a password to enable or reset this user's login. Leave blank to keep an existing password unchanged. A new profile without a password needs an invitation or later password setup. Saving a new password revokes existing sessions.</p>
+              <label className="block text-sm font-medium">Login setup<select name="loginMode" className="mt-1 block h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={loginMode} disabled={isSaving || Boolean(savedProfile) || mustReload} onChange={event => setLoginMode(event.target.value as typeof loginMode)}><option value="invite">Email secure invitation (recommended)</option><option value="password">Set a password directly</option><option value="none">Save profile only / keep existing login</option></select></label>
+              {loginMode === 'invite' ? <p className="mt-2 text-xs leading-5 text-muted-foreground">Email the user a single-use, 72-hour setup link on the configured AUAPW portal. They choose their own password and sign in at /staff/login. Delivery status is recorded separately from completed setup. A resend revokes earlier unused links.</p> : loginMode === 'password' ? <><label className="mt-3 block text-sm font-medium">Portal login password<Input name="password" className="mt-1" type="password" autoComplete="new-password" minLength={12} maxLength={256} disabled={isSaving || mustReload} required placeholder="12 to 256 characters" value={loginPassword} onChange={event => setLoginPassword(event.target.value)} /></label><p className="mt-2 text-xs leading-5 text-muted-foreground">Saving a new password enables or resets login and revokes existing sessions and unused invitation links. No invitation email will be sent.</p></> : <p className="mt-2 text-xs leading-5 text-muted-foreground">No email or password change is requested. A new user will need an invitation or password setup before signing in.</p>}
             </div>
             <DialogFooter>
               <Button type="button" variant="outline" disabled={isSaving} onClick={closeDialog}>{savedProfile ? 'Keep saved profile and close' : 'Cancel'}</Button>
               {mustReload ? <Button type="button" onClick={() => { closeDialog(); void loadStaff() }}>Close & check directory</Button> : (
-                <Button type="submit" disabled={isSaving || (requiresConfirmation && !confirmAllAccess)}>{isSaving ? 'Saving…' : savedProfile ? 'Retry password setup' : editing ? 'Save user changes' : 'Create user'}</Button>
+                <Button type="submit" disabled={isSaving || (requiresConfirmation && !confirmAllAccess)}>{isSaving ? 'Saving…' : savedProfile ? loginMode === 'invite' ? 'Check invitation request' : 'Retry password setup' : loginMode === 'invite' ? editing ? 'Save & send invitation' : 'Create user & send invitation' : editing ? 'Save user changes' : 'Create user'}</Button>
               )}
             </DialogFooter>
           </form>

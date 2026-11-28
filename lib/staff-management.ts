@@ -1,5 +1,5 @@
 import 'server-only'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { pool } from '@/lib/db'
 import { getAdminSession, isAllowedAdminEmail } from '@/lib/admin-auth'
@@ -7,8 +7,10 @@ import { hashStaffPassword } from '@/lib/staff-auth'
 import { createStaffInvite, revokeStaffInvite, sendStaffInviteEmail } from '@/lib/staff-invites'
 import {
   normalizeStaffAccessLevel, staffCreateSchema, staffCredentialsSchema, staffDeleteSchema,
-  staffIdSchema, staffInviteSchema, staffUpdateSchema, type StaffProfile, type StaffAccessLevel,
+  staffIdSchema, staffInviteSchema, staffRevokeInviteSchema, staffRoleSchema, staffUpdateSchema, type StaffProfile, type StaffAccessLevel,
+  type StaffInvitationSummary, type StaffInvitationDelivery,
 } from '@/lib/staff-access'
+import type { MailResult } from '@/lib/mailer'
 
 export interface StaffManagementActor { email: string; source?: 'owner' | 'staff'; staffId?: string; name?: string }
 export interface StaffAccessSnapshot { role: string; accessLevel: StaffAccessLevel; status: string }
@@ -70,6 +72,29 @@ function publicStaff(row: StaffProfile): StaffProfile {
     accessLevel: normalizeStaffAccessLevel(row.accessLevel), createdAt: String(row.createdAt), updatedAt: String(row.updatedAt),
   }
 }
+interface InviteRow {
+  id: string | number; staff_id: string; request_id: string | null; requested_by: string | null; request_hash: string | null;
+  delivery_state: StaffInvitationDelivery | null; created_at: string | Date; expires_at: string | Date;
+  accepted_at: string | Date | null; consumed_at: string | Date | null;
+}
+const INVITE_FIELDS = 'id,staff_id,request_id,requested_by,request_hash,delivery_state,created_at,expires_at,accepted_at,consumed_at'
+const iso = (value: string | Date | null): string | null => value ? new Date(value).toISOString() : null
+export function staffInvitationSummary(row: InviteRow | null | undefined, now = new Date()): StaffInvitationSummary {
+  if (!row) return { status: 'not_invited', deliveryState: null, requestId: null, createdAt: null, expiresAt: null, acceptedAt: null, message: 'No setup invitation is recorded.' }
+  const expired = new Date(row.expires_at).getTime() <= now.getTime()
+  const deliveryState = row.delivery_state === 'sending' && now.getTime() - new Date(row.created_at).getTime() > 60000 ? 'unknown' : row.delivery_state
+  const failed = deliveryState === 'rejected' || deliveryState === 'not_attempted'
+  const status = row.accepted_at ? 'accepted' : failed ? 'failed' : row.consumed_at ? 'revoked' : expired ? 'expired' : 'pending'
+  const message = status === 'accepted' ? 'The user completed password setup. Sign in through the staff portal.'
+    : status === 'failed' ? deliveryState === 'not_attempted' ? 'Email was not attempted. Check the trusted public HTTPS portal URL, email credentials, sender and template before explicitly resending.' : 'The email provider rejected this invitation. Its link was revoked.'
+    : status === 'revoked' ? 'This unused setup link was revoked. A new invitation is required.'
+    : status === 'expired' ? 'This setup link has expired. A new invitation is required.'
+    : deliveryState === 'accepted' ? 'Accepted by the email provider; awaiting the user’s password setup. Inbox delivery is not confirmed.'
+    : deliveryState === 'unknown' ? 'Email acceptance is unknown. No automatic resend will occur. Refresh the status or explicitly resend to revoke this link and create a new one.'
+    : deliveryState === 'sending' ? 'The invitation is being submitted to the email provider. Await the result; do not send a second request.'
+    : 'A setup link exists, but delivery evidence is unavailable. Await password setup or explicitly resend.'
+  return { status, deliveryState, requestId: row.request_id, createdAt: iso(row.created_at), expiresAt: iso(row.expires_at), acceptedAt: iso(row.accepted_at), message }
+}
 type Dependencies = {
   database: Pick<Pool, 'query' | 'connect'>
   session: () => Promise<StaffManagementActor | null>
@@ -78,10 +103,12 @@ type Dependencies = {
   revokeInvite?: typeof revokeStaffInvite
   sendInvite?: typeof sendStaffInviteEmail
   inviteOrigin?: () => string | undefined
+  now?: () => Date
 }
 
 export function createStaffManagementService(deps: Dependencies) {
   const database = deps.database
+  const now = deps.now || (() => new Date())
   async function requireStaffAdministrator(): Promise<StaffManagementActor> {
     let session: StaffManagementActor | null
     try { session = await deps.session() } catch { throw new StaffManagementError('Administrator authorization could not be verified.', 503, 'AUTH_UNAVAILABLE') }
@@ -127,7 +154,11 @@ export function createStaffManagementService(deps: Dependencies) {
     await requireStaffAdministrator()
     try {
       const { rows } = await database.query<StaffProfile>(`SELECT ${STAFF_FIELDS} FROM public.staff_members ORDER BY "createdAt" DESC,id`)
-      return { staff: rows.map(publicStaff) }
+      const invitations = await database.query<InviteRow>(`SELECT ${INVITE_FIELDS} FROM (
+        SELECT ${INVITE_FIELDS},row_number() OVER(PARTITION BY staff_id ORDER BY created_at DESC,id DESC) AS latest
+        FROM public.staff_invites) invitations WHERE latest=1`)
+      const latest = new Map(invitations.rows.map(row => [row.staff_id, row]))
+      return { staff: rows.map(row => ({ ...publicStaff(row), invitation: staffInvitationSummary(latest.get(row.id), now()) })) }
     } catch (error) { storageError(error) }
   }
   async function createStaffProfile(raw: unknown) {
@@ -141,7 +172,7 @@ export function createStaffManagementService(deps: Dependencies) {
       ])
       const staff = publicStaff(rows[0])
       await writeStaffAccessEvent(client, actor, { staffId: staff.id, action: 'staff_created', after: snapshot(staff), changedFields: ['name', 'email', 'role', 'status', 'accessLevel'] })
-      return { success: true as const, staff, provisioning: 'profile_only', credentialsChanged: false, invitationSent: false }
+      return { success: true as const, staff: { ...staff, invitation: staffInvitationSummary(null, now()) }, provisioning: 'profile_only', credentialsChanged: false, invitationSent: false }
     })
   }
   async function updateStaffProfile(staffId: string, raw: unknown) {
@@ -197,38 +228,89 @@ export function createStaffManagementService(deps: Dependencies) {
   }
   async function inviteStaffMember(staffId: string, raw: unknown = {}) {
     const actor = await requireStaffAdministrator(), id = parse(staffIdSchema, staffId), input = parse(staffInviteSchema, raw)
-    let origin: string
+    let origin: string | null = null
     try {
       const configured = (deps.inviteOrigin || (() => process.env.AUAPW_PUBLIC_URL || process.env.BETTER_AUTH_URL))()
       if (!configured) throw new Error('Missing origin')
       const url = new URL(configured)
       if (url.protocol !== 'https:' || url.username || url.password) throw new Error('Invalid origin')
       origin = url.origin
-    } catch { throw new StaffManagementError('A valid public HTTPS invitation URL must be configured before sending an invitation.', 503, 'INVITATION_CONFIGURATION') }
+    } catch { /* Persist a failed, not-attempted invitation without sending. */ }
+    const requestHash = createHash('sha256').update(JSON.stringify({ staffId: id, expectedUpdatedAt: input.expectedUpdatedAt || null })).digest('hex')
+    const actorId = actor.source === 'staff' ? actor.staffId! : `admin:${actor.email}`
     const prepared = await transaction(async client => {
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [`staff-invitation:${input.requestId}`])
       await assertActor(client, actor)
-      const staff = await target(client, id, input.expectedUpdatedAt)
+      const staff = await target(client, id)
+      const existing = await client.query<InviteRow>(`SELECT ${INVITE_FIELDS} FROM public.staff_invites WHERE request_id=$1`, [input.requestId])
+      if (existing.rows[0]) {
+        const previous = existing.rows[0]
+        if (previous.staff_id !== id || previous.requested_by !== actorId || previous.request_hash !== requestHash) throw new StaffManagementError('This invitation request ID was already used for a different request. Refresh before starting a new invitation.', 409, 'INVITATION_REQUEST_CONFLICT')
+        return { staff, token: null, duplicate: true, invitation: staffInvitationSummary(previous, now()) }
+      }
+      assertCurrent(staff, input.expectedUpdatedAt)
       if (staff.status !== 'active') throw new StaffManagementError('Activate this staff member before sending an invitation.', 409, 'STAFF_INACTIVE')
-      const token = await (deps.createInvite || createStaffInvite)(id, client)
+      if (!staffRoleSchema.safeParse(staff.role).success) throw new StaffManagementError('Choose a supported department role before inviting this user.', 409, 'STAFF_ROLE_INVALID')
+      const recent = await client.query<{ created_at: string | Date }>('SELECT created_at FROM public.staff_invites WHERE staff_id=$1 AND created_at>$2 ORDER BY created_at DESC LIMIT 10', [id, new Date(now().getTime() - 86400000).toISOString()])
+      if (recent.rows.length >= 10 || (recent.rows[0] && now().getTime() - new Date(recent.rows[0].created_at).getTime() < 60000)) throw new StaffManagementError('Wait at least one minute between new invitations. A staff account can receive at most 10 new invitations in 24 hours. Refresh an existing request instead of resending.', 429, 'INVITATION_RATE_LIMIT')
+      const token = await (deps.createInvite || createStaffInvite)(id, client, { id: input.requestId, actorId, hash: requestHash })
       await writeStaffAccessEvent(client, actor, { staffId: id, action: 'invitation_created', after: snapshot(staff), changedFields: ['invitation'] })
-      return { staff, token }
+      return { staff, token, duplicate: false, invitation: null }
     })
+    if (prepared.duplicate) return { success: true as const, staffId: id, requestId: input.requestId, duplicate: true, invitation: prepared.invitation!, message: prepared.invitation!.message }
+    let delivery: MailResult
     try {
-      const inviteUrl = `${origin}/staff/accept-invite?token=${encodeURIComponent(prepared.token)}&staff=${encodeURIComponent(id)}`
-      await (deps.sendInvite || sendStaffInviteEmail)({ email: prepared.staff.email, name: prepared.staff.name, inviteUrl })
+      // The fragment is read once by the setup page and never reaches an HTTP
+      // request URL, server access log, or referrer.
+      if (!origin) delivery = { ok: false, deliveryState: 'not_attempted' }
+      else {
+        const inviteUrl = `${origin}/staff/accept-invite#token=${encodeURIComponent(prepared.token!)}&staff=${encodeURIComponent(id)}`
+        delivery = await (deps.sendInvite || sendStaffInviteEmail)({ email: prepared.staff.email, name: prepared.staff.name, inviteUrl, requestId: input.requestId })
+      }
+    } catch { delivery = { ok: false, deliveryState: 'unknown' } }
+    const deliveryState = delivery.ok && delivery.providerId ? 'accepted' : delivery.deliveryState === 'not_attempted' || delivery.deliveryState === 'rejected' ? delivery.deliveryState : 'unknown'
+    let invitation: StaffInvitationSummary
+    try {
+      invitation = await transaction(async client => {
+        // Serialize against password setup and profile changes; delivery evidence
+        // cannot consume a second link or overwrite a completed acceptance.
+        await client.query('SELECT id FROM public.staff_members WHERE id=$1 FOR UPDATE', [id])
+        if (deliveryState === 'not_attempted' || deliveryState === 'rejected') await (deps.revokeInvite || revokeStaffInvite)(prepared.token!, id, client)
+        const result = await client.query<InviteRow>(`UPDATE public.staff_invites SET delivery_state=$2,provider_id=$3,delivery_recorded_at=NOW()
+          WHERE request_id=$1 AND staff_id=$4 RETURNING ${INVITE_FIELDS}`, [input.requestId, deliveryState, deliveryState === 'accepted' ? delivery.providerId!.slice(0, 200) : null, id])
+        if (!result.rows[0]) throw new StaffManagementError('Invitation outcome storage is unavailable.', 503, 'INVITATION_RESULT_UNCERTAIN')
+        await writeStaffAccessEvent(client, actor, { staffId: id, action: deliveryState === 'accepted' ? 'invitation_provider_accepted' : deliveryState === 'unknown' ? 'invitation_delivery_unknown' : 'invitation_delivery_failed', after: snapshot(prepared.staff), changedFields: ['invitation'] })
+        return staffInvitationSummary(result.rows[0], now())
+      })
     } catch {
-      try {
-        await transaction(async client => {
-          await (deps.revokeInvite || revokeStaffInvite)(prepared.token, id, client)
-          await writeStaffAccessEvent(client, actor, { staffId: id, action: 'invitation_delivery_failed', after: snapshot(prepared.staff), changedFields: ['invitation'] })
-        })
-      } catch { throw new StaffManagementError('Invitation delivery failed and token revocation could not be confirmed. Refresh the profile before retrying.', 503, 'INVITATION_REVOCATION_UNCERTAIN') }
-      throw new StaffManagementError('The email service did not accept the invitation. Its link was revoked; check email configuration before retrying.', 503, 'INVITATION_DELIVERY_FAILED')
+      throw new StaffManagementError('The invitation result could not be recorded. Refresh this same request before any resend; email acceptance may have occurred.', 503, 'INVITATION_RESULT_UNCERTAIN')
     }
-    return { success: true as const, message: `The email service accepted the invitation for ${prepared.staff.email}.` }
+    return { success: true as const, staffId: id, requestId: input.requestId, duplicate: false, invitation, message: invitation.message }
   }
-  return { requireStaffAdministrator, listStaffProfiles, createStaffProfile, updateStaffProfile, deleteStaffProfile, setStaffCredentials, inviteStaffMember }
+  async function getStaffInvitation(staffId: string, requestId?: string) {
+    const actor = await requireStaffAdministrator(), id = parse(staffIdSchema, staffId)
+    if (requestId && !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) throw new StaffManagementError('Use a valid invitation request ID.')
+    return transaction(async client => {
+      await assertActor(client, actor); await target(client, id)
+      const result = await client.query<InviteRow>(`SELECT ${INVITE_FIELDS} FROM public.staff_invites WHERE staff_id=$1
+        AND ($2::text IS NULL OR request_id::text=$2) ORDER BY created_at DESC,id DESC LIMIT 1`, [id, requestId || null])
+      if (requestId && !result.rows[0]) throw new StaffManagementError('This invitation request is not recorded. No invitation send was confirmed.', 404, 'INVITATION_NOT_FOUND')
+      const invitation = staffInvitationSummary(result.rows[0], now())
+      return { success: true as const, staffId: id, invitation, message: invitation.message }
+    })
+  }
+  async function revokeStaffInvitations(staffId: string, raw: unknown = {}) {
+    const actor = await requireStaffAdministrator(), id = parse(staffIdSchema, staffId), input = parse(staffRevokeInviteSchema, raw)
+    return transaction(async client => {
+      await assertActor(client, actor); const staff = await target(client, id, input.expectedUpdatedAt)
+      const revoked = await client.query('UPDATE public.staff_invites SET consumed_at=NOW() WHERE staff_id=$1 AND consumed_at IS NULL RETURNING id', [id])
+      if (revoked.rows.length) await writeStaffAccessEvent(client, actor, { staffId: id, action: 'invitations_revoked', after: snapshot(staff), changedFields: ['invitation'] })
+      const result = await client.query<InviteRow>(`SELECT ${INVITE_FIELDS} FROM public.staff_invites WHERE staff_id=$1 ORDER BY created_at DESC,id DESC LIMIT 1`, [id])
+      return { success: true as const, staffId: id, revoked: revoked.rows.length, invitation: staffInvitationSummary(result.rows[0], now()) }
+    })
+  }
+  return { requireStaffAdministrator, listStaffProfiles, createStaffProfile, updateStaffProfile, deleteStaffProfile, setStaffCredentials, inviteStaffMember, getStaffInvitation, revokeStaffInvitations }
 }
 
 const service = createStaffManagementService({ database: pool, session: getAdminSession })
-export const { requireStaffAdministrator, listStaffProfiles, createStaffProfile, updateStaffProfile, deleteStaffProfile, setStaffCredentials, inviteStaffMember } = service
+export const { requireStaffAdministrator, listStaffProfiles, createStaffProfile, updateStaffProfile, deleteStaffProfile, setStaffCredentials, inviteStaffMember, getStaffInvitation, revokeStaffInvitations } = service

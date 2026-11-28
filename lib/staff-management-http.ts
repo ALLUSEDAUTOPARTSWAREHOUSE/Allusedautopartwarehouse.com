@@ -4,7 +4,7 @@ import { StaffManagementError } from '@/lib/staff-management'
 
 export const staffResponseHeaders = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }
 
-export async function readStaffManagementJson<T>(request: Request, schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, options: { optionalBody?: boolean; maxBytes?: number } = {}): Promise<T> {
+export async function readStaffManagementJson<T>(request: Request, schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, options: { optionalBody?: boolean; maxBytes?: number; invalidMessage?: string } = {}): Promise<T> {
   if (!isSameOriginRequest(request)) throw new StaffManagementError('Invalid origin.', 403, 'INVALID_ORIGIN')
   const maximum = options.maxBytes || 16_384
   if (Number(request.headers.get('content-length')) > maximum) throw new StaffManagementError('The request is too large.', 413, 'REQUEST_TOO_LARGE')
@@ -30,7 +30,7 @@ export async function readStaffManagementJson<T>(request: Request, schema: { saf
   let raw: unknown
   try { raw = text ? JSON.parse(text) : options.optionalBody ? {} : null } catch { throw new StaffManagementError('Invalid JSON request.', 400, 'INVALID_JSON') }
   const parsed = schema.safeParse(raw)
-  if (!parsed.success) throw new StaffManagementError('The request contains missing, unsupported, or invalid fields. Explicit confirmation is required when granting all access.', 400, 'INVALID_STAFF_REQUEST')
+  if (!parsed.success) throw new StaffManagementError(options.invalidMessage || 'The request contains missing, unsupported, or invalid fields. Explicit confirmation is required when granting all access.', 400, 'INVALID_STAFF_REQUEST')
   return parsed.data
 }
 

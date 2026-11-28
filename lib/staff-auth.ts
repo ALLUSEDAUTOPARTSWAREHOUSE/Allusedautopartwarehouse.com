@@ -3,16 +3,16 @@ import { createHmac, randomBytes, scrypt as scryptCallback, timingSafeEqual } fr
 import { promisify } from 'node:util'
 import { cookies } from 'next/headers'
 import { pool } from '@/lib/db'
-import { normalizeStaffAccessLevel, type StaffAccessLevel } from '@/lib/staff-access'
+import { normalizeStaffAccessLevel, STAFF_ROLES, type StaffAccessLevel, type StaffDepartmentRole } from '@/lib/staff-access'
 
 const scrypt = promisify(scryptCallback)
 export const STAFF_COOKIE = 'auapw_staff_session'
 const TTL_SECONDS = 60 * 60 * 8
-export type StaffRole = 'sales_agent' | 'support_team' | 'developer_team'
+export type StaffRole = StaffDepartmentRole
 export type StaffSession = { id: string; email: string; name: string; role: StaffRole; accessLevel: StaffAccessLevel; exp: number; readonly sessionVersion?: number }
 
 export function isStaffRole(value: unknown): value is StaffRole {
-  return value === 'sales_agent' || value === 'support_team' || value === 'developer_team'
+  return typeof value === 'string' && (STAFF_ROLES as readonly string[]).includes(value)
 }
 
 function secret() {
@@ -81,5 +81,6 @@ export async function getStaffSession(): Promise<StaffSession | null> {
 }
 export function staffHome(role: StaffRole, accessLevel: StaffAccessLevel = 'limited') {
   if (accessLevel === 'all') return '/admin/workspace'
+  if (role === 'buying_team' || role === 'finance_team') return '/staff/operations'
   return role === 'sales_agent' ? '/staff/sales' : role === 'support_team' ? '/staff/support' : '/staff/developer'
 }

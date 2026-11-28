@@ -32,6 +32,23 @@ CREATE TABLE IF NOT EXISTS public.staff_invites (
 );
 CREATE INDEX IF NOT EXISTS staff_invites_staff_idx ON public.staff_invites(staff_id,created_at DESC);
 
+-- Delivery acceptance and completed account setup are separate evidence.
+-- Raw invitation tokens are never stored. Existing consumed links are NOT
+-- retroactively labelled accepted, because they may have been revoked.
+ALTER TABLE public.staff_invites ADD COLUMN IF NOT EXISTS accepted_at TIMESTAMPTZ;
+ALTER TABLE public.staff_invites ADD COLUMN IF NOT EXISTS request_id UUID;
+ALTER TABLE public.staff_invites ADD COLUMN IF NOT EXISTS requested_by TEXT;
+ALTER TABLE public.staff_invites ADD COLUMN IF NOT EXISTS request_hash TEXT;
+ALTER TABLE public.staff_invites ADD COLUMN IF NOT EXISTS delivery_state TEXT;
+ALTER TABLE public.staff_invites ADD COLUMN IF NOT EXISTS delivery_recorded_at TIMESTAMPTZ;
+ALTER TABLE public.staff_invites ADD COLUMN IF NOT EXISTS provider_id TEXT;
+CREATE UNIQUE INDEX IF NOT EXISTS staff_invites_request_key ON public.staff_invites(request_id) WHERE request_id IS NOT NULL;
+DO $$ BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname='staff_invites_delivery_state_check' AND conrelid='public.staff_invites'::regclass) THEN
+    ALTER TABLE public.staff_invites ADD CONSTRAINT staff_invites_delivery_state_check CHECK(delivery_state IN ('sending','accepted','not_attempted','rejected','unknown'));
+  END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS public.staff_access_events (
   id UUID PRIMARY KEY,
   actor_id TEXT NOT NULL,

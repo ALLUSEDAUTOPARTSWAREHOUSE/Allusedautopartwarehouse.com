@@ -8,7 +8,7 @@ import { PRESENCE_REASON_LABELS, type WorkRoutingOverview, type RoutingSweepResu
 const button = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50'
 const cell = 'border-b border-border px-3 py-3 text-left align-top'
 const date = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Not recorded'
-const roles: Record<string, string> = { sales_agent: 'Sales', support_team: 'Support', developer_team: 'Development' }
+const roles: Record<string, string> = { sales_agent: 'Sales', support_team: 'Support', developer_team: 'Development', buying_team: 'Buying', finance_team: 'Finance' }
 const types: Record<string, string> = { order: 'Order', quote: 'Lead', chat: 'Chat' }
 function overview(value: unknown): value is WorkRoutingOverview {
   if (!value || typeof value !== 'object') return false
@@ -17,7 +17,7 @@ function overview(value: unknown): value is WorkRoutingOverview {
   const timestamp = (value: unknown) => value === null || (typeof value === 'string' && Number.isFinite(Date.parse(value)))
   return typeof row.checkedAt === 'string' && timestamp(row.checkedAt) && typeof row.settings?.enabled === 'boolean' && typeof row.settings.updatedAt === 'string' && timestamp(row.settings.updatedAt)
     && Array.isArray(row.staff) && Array.isArray(row.recentAssignments) && Boolean(row.backlog && row.eligibleUsers && row.limits)
-    && [row.backlog.orders, row.backlog.quotes, row.backlog.chats, row.eligibleUsers.sales, row.eligibleUsers.support, row.limits.staff, row.limits.staffTotal, row.limits.assignments, row.limits.sweep].every(count)
+    && [row.backlog.orders, row.backlog.quotes, row.backlog.chats, row.eligibleUsers.sales, row.eligibleUsers.support, row.eligibleUsers.buying, row.eligibleUsers.finance, row.limits.staff, row.limits.staffTotal, row.limits.assignments, row.limits.sweep].every(count)
     && typeof row.limits.staffTruncated === 'boolean' && typeof row.note === 'string'
     && row.staff.every(staff => staff && typeof staff.id === 'string' && typeof staff.name === 'string' && Object.hasOwn(roles, staff.role) && typeof staff.status === 'string'
       && ['available', 'away'].includes(staff.availability) && typeof staff.eligible === 'boolean' && Object.hasOwn(PRESENCE_REASON_LABELS, staff.reason)
@@ -98,6 +98,7 @@ export function WorkRoutingClient() {
     {data ? <>
       <section aria-label="Routing counts" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">{[
         ['Available sales agents', data.eligibleUsers.sales], ['Available support staff', data.eligibleUsers.support],
+        ['Available buyers', data.eligibleUsers.buying], ['Available finance staff', data.eligibleUsers.finance],
         ['Unassigned leads', data.backlog.quotes], ['Unassigned orders', data.backlog.orders], ['Unassigned open chats', data.backlog.chats],
       ].map(([label, value]) => <div key={String(label)} className="rounded-xl border border-border bg-card p-4"><p className="text-xs text-muted-foreground">{label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{value}</p></div>)}</section>
       <section className="overflow-hidden rounded-xl border border-border bg-card">
@@ -106,7 +107,7 @@ export function WorkRoutingClient() {
           <td className={cell}><span className="font-medium">{staff.name}</span><span className="mt-1 block font-mono text-[11px] text-muted-foreground">{staff.id}</span></td><td className={cell}>{roles[staff.role] || staff.role}</td><td className={cell}>{staff.status}</td><td className={cell}>{staff.availability === 'available' ? 'Available' : 'Away'}</td><td className={cell}><span className={staff.eligible ? 'text-green-700 dark:text-green-300' : 'text-muted-foreground'}>{PRESENCE_REASON_LABELS[staff.reason]}</span></td><td className={cell}>{date(staff.lastHeartbeatAt)}</td><td className={cell}>{date(staff.lastInteractionAt)}</td><td className={cell}>{staff.assignments.orders}</td><td className={cell}>{staff.assignments.quotes}</td><td className={cell}>{staff.assignments.chats}</td>
         </tr>)}</tbody></table></div>
         {!data.staff.length ? <p className="p-5 text-sm text-muted-foreground">No staff profiles were returned. Create individual users in Users & access.</p> : null}
-        <p className="p-4 text-xs text-muted-foreground">Showing {data.staff.length} of {data.limits.staffTotal} users{data.limits.staffTruncated ? ` (first ${data.limits.staff}; list is truncated)` : ''}. A visible tab with recent interaction is a browser-reported signal. It does not prove a person is working or reveal their screen contents.</p>
+        <p className="p-4 text-xs text-muted-foreground">Showing {data.staff.length} of {data.limits.staffTotal} users{data.limits.staffTruncated ? ` (first ${data.limits.staff}; list is truncated)` : ''}. Workload columns above count source orders, leads and chats. <Link href="/admin/order-operations" className="text-primary underline">Open the order desk for purchase orders and assigned cases.</Link> A visible tab with recent interaction is a browser-reported signal. It does not prove a person is working or reveal their screen contents.</p>
       </section>
       <section className="overflow-hidden rounded-xl border border-border bg-card"><h2 className="border-b border-border p-4 font-semibold">Recent automatic assignments</h2><div className="overflow-x-auto"><table className="w-full min-w-[650px] text-sm"><thead className="bg-muted/50 text-xs text-muted-foreground"><tr>{['Assigned at', 'Work type', 'Exact record', 'Assigned to'].map(label => <th key={label} className={cell}>{label}</th>)}</tr></thead><tbody>{data.recentAssignments.map(item => { const href = workLink(item.sourceUrl); return <tr key={item.id}><td className={cell}>{date(item.assignedAt)}</td><td className={cell}>{types[item.recordType]}</td><td className={cell}>{href ? <Link href={href} className="font-mono text-xs text-primary underline">{item.recordId}</Link> : <span className="font-mono text-xs">{item.recordId}</span>}</td><td className={cell}>{item.staffName || item.staffId}</td></tr> })}</tbody></table></div>{!data.recentAssignments.length ? <p className="p-5 text-sm text-muted-foreground">No automatic assignment events were returned.</p> : null}<p className="p-4 text-xs text-muted-foreground">Latest {data.limits.assignments} events at most. Each check assigns up to {data.limits.sweep} waiting items. {data.note}</p></section>
     </> : loading ? <p className="text-sm text-muted-foreground" role="status">Loading current team and waiting work…</p> : null}

@@ -6,6 +6,7 @@ import { getAdminSession } from '@/lib/admin-auth'
 import { assertStaffEmailAllowed, StaffManagementError, writeStaffAccessEvent } from '@/lib/staff-management'
 import {
   commandIdSchema, developmentPlanSchema, staffCreationSchema, staffRoleChangeSchema, staffAccessChangeSchema,
+  STAFF_COMMAND_ROLES,
   staffSearchSchema, type AdminCommandView, type CommandKind, type CommandStatus,
   type DevelopmentPlanInput, type StaffCreationInput, type StaffRoleChangeInput, type StaffAccessChangeInput,
 } from '@/lib/admin-command-policy'
@@ -97,7 +98,7 @@ export function createAdminCommandService(deps: Dependencies) {
         WHERE ($1::text IS NULL OR name ILIKE $1 OR email ILIKE $1 OR id = $3)
           AND ($2::text IS NULL OR role = $2)
         ORDER BY "createdAt" DESC, id LIMIT $4`, [filters.q ? `%${filters.q.replace(/[\\%_]/g, '\\$&')}%` : null, filters.role || null, filters.q || '', filters.limit])
-      return { checkedAt: now().toISOString(), sourceUrl: '/admin/team', limit: filters.limit, matched: result.rows.length, roles: ['sales_agent', 'support_team', 'developer_team'], accessLevels: ['limited', 'all'], staff: result.rows.map(({ version: _version, ...staff }) => staff), note: 'Department role and access level are separate. Limited access uses department restrictions; All access enables the full admin dashboard through the person’s individual staff login. Customer accounts remain separate. Credentials and invitation tokens are never returned.' }
+      return { checkedAt: now().toISOString(), sourceUrl: '/admin/team', limit: filters.limit, matched: result.rows.length, roles: [...STAFF_COMMAND_ROLES], accessLevels: ['limited', 'all'], staff: result.rows.map(({ version: _version, ...staff }) => staff), note: 'Department role and access level are separate. Limited access uses department restrictions; All access enables the full admin dashboard through the person’s individual staff login. Customer accounts remain separate. Credentials and invitation tokens are never returned.' }
     } catch (error) { storageError(error) }
   }
 

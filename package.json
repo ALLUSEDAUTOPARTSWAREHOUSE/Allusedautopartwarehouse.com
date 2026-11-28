@@ -21,6 +21,7 @@
     "migrate:product-editor": "node scripts/migrate-product-editor.mjs",
     "migrate:work-routing": "node scripts/migrate-work-routing.mjs",
     "migrate:knowledge": "node scripts/migrate-knowledge.mjs",
+    "migrate:order-operations": "node scripts/migrate-order-operations.mjs",
     "start": "next start",
     "test": "node --test scripts/*.test.cjs",
     "test:production": "node scripts/smoke-production.mjs",

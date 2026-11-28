@@ -57,7 +57,7 @@ export function AvailabilityBar({ workUrl }: { workUrl: string }) {
         </p>
         {error ? <p className="mt-1 max-w-xl text-xs text-destructive" role="alert">{error}</p> : state ? <p className="mt-1 text-xs text-muted-foreground">
           {state.routingEnabled ? 'Automatic assignment is enabled.' : 'Automatic assignment is currently paused.'}
-          {' '}Assigned: {state.assignments.orders} orders · {state.assignments.quotes} leads · {state.assignments.chats} chats.
+          {' '}Source work: {state.assignments.orders} orders · {state.assignments.quotes} leads · {state.assignments.chats} chats. Purchase orders and cases appear in your order desk.
         </p> : null}
       </div>
       <div className="flex flex-wrap items-center gap-2 text-xs">

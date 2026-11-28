@@ -1,6 +1,7 @@
 import { getRoutingOverview, runAdminRoutingSweep, setRoutingSettings, WorkRoutingError } from '@/lib/work-routing'
 import { readWorkRoutingJson, workRoutingFailure, workRoutingHeaders } from '@/lib/work-routing-http'
 import { scheduleWorkRouting } from '@/lib/work-routing-schedule'
+import { scheduleOrderOperationsRouting } from '@/lib/order-operations-schedule'
 
 export const dynamic = 'force-dynamic'
 export async function GET() {
@@ -10,7 +11,7 @@ export async function GET() {
 export async function PATCH(request: Request) {
   try {
     const result = await setRoutingSettings(await readWorkRoutingJson(request))
-    if (result.settings.enabled) scheduleWorkRouting()
+    if (result.settings.enabled) { scheduleWorkRouting(); scheduleOrderOperationsRouting() }
     return Response.json(result, { headers: workRoutingHeaders })
   } catch (error) { return workRoutingFailure(error) }
 }

@@ -18,6 +18,10 @@
       "schedule": "25 13 * * *"
     },
     {
+      "path": "/api/cron/order-operations-routing",
+      "schedule": "30 13 * * *"
+    },
+    {
       "path": "/api/cron/marketing",
       "schedule": "35 13 * * *"
     }

@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { pool } from '@/lib/db'
 import { getAdminSession, type AdminSession } from '@/lib/admin-auth'
 import { getStaffSession } from '@/lib/staff-auth'
-import type { StaffAccessLevel } from '@/lib/staff-access'
+import { STAFF_ROLES, type StaffAccessLevel } from '@/lib/staff-access'
 
 export const recordActivitySchema = z.object({
   eventId: z.string().uuid(),
@@ -24,7 +24,7 @@ export interface ActivityActor { id: string; name: string; role: string; accessL
 /** This input must be the verified server session, never request JSON. */
 export function activityActorFromAdminSession(admin: Pick<AdminSession, 'email'> & Partial<AdminSession>): ActivityActor | null {
   if (admin.source === 'staff') {
-    if (!admin.staffId || !admin.name || !admin.staffRole || !['sales_agent', 'support_team', 'developer_team'].includes(admin.staffRole)) return null
+    if (!admin.staffId || !admin.name || !admin.staffRole || !STAFF_ROLES.includes(admin.staffRole)) return null
     return { id: admin.staffId, name: admin.name, role: admin.staffRole, accessLevel: 'all' }
   }
   const email = admin.email.trim().toLowerCase()

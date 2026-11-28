@@ -8,7 +8,7 @@ const { randomUUID } = require('node:crypto')
 function load(file, dependencies) {
   const module = { exports: {} }
   const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
-  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/staff-access' ? load('lib/staff-access.ts', {}) : name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const alice = { id: 'alice', name: 'Alice Sales', role: 'sales_agent' }
@@ -44,6 +44,17 @@ test('activity derives stable signed-in actors and rejects forged client identit
   assert.deepEqual(await f.getActivityActor(), { id: 'admin:owner@example.test', name: 'owner@example.test', role: 'admin' })
   await assert.rejects(f.recordActivity(alice, event({ actorId: 'bob' })))
   assert.equal(f.db.prepare('SELECT count(*) AS n FROM record_activity').get().n, 0)
+  f.db.close()
+})
+
+test('all-access buying and finance activity keeps exact staff identity while Limited departments cannot read source activity', async () => {
+  const f = fixture()
+  for (const role of ['buying_team', 'finance_team']) {
+    const actor = f.activityActorFromAdminSession({ source: 'staff', staffId: role, name: role, email: `${role}@example.test`, staffRole: role })
+    assert.deepEqual(actor, { id: role, name: role, role, accessLevel: 'all' })
+    assert.equal((await f.recordActivity(actor, event())).ok, true)
+    await assert.rejects(f.recordActivity({ ...actor, accessLevel: 'limited' }, event()), error => error.status === 403)
+  }
   f.db.close()
 })
 

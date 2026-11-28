@@ -66,6 +66,7 @@ function tools(getDashboardMetrics, overrides = {}) {
     '@/lib/admin-auth': { getAdminSession: async () => ({ email: 'admin@example.com' }) },
     '@/lib/admin-metrics': { getDashboardMetrics },
     '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+    '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
     ai: { tool: definition => definition, isStepCount: () => null, ToolLoopAgent: class { constructor(config) { Object.assign(this, config) } } },
     zod: { z: require('zod').z },
     ...overrides,

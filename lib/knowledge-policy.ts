@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { STAFF_ROLES } from '@/lib/staff-access'
 
 export const KNOWLEDGE_CATEGORIES = ['fitment', 'engines', 'transmissions', 'sourcing', 'sales_objections', 'customer_support', 'shipping_orders', 'returns_disputes', 'policies', 'workshop_guidance', 'part_history', 'general'] as const
 export type KnowledgeCategory = typeof KNOWLEDGE_CATEGORIES[number]
@@ -7,7 +8,7 @@ export const KNOWLEDGE_CATEGORY_LABELS: Record<KnowledgeCategory, string> = {
   sales_objections: 'Sales objections', customer_support: 'Customer support', shipping_orders: 'Shipping and orders',
   returns_disputes: 'Returns and disputes', policies: 'Approved policies', workshop_guidance: 'Workshop questions', part_history: 'Part history', general: 'General guidance',
 }
-export const KNOWLEDGE_ROLES = ['sales_agent', 'support_team', 'developer_team'] as const
+export const KNOWLEDGE_ROLES = STAFF_ROLES
 export type KnowledgeRole = typeof KNOWLEDGE_ROLES[number]
 export type KnowledgeValues = {
   title: string; category: KnowledgeCategory; partType: 'engine' | 'transmission' | 'general'; brand: string | null;
@@ -39,7 +40,7 @@ export const knowledgeSearchSchema = z.object({
 export const knowledgeValuesSchema = z.object({
   title: z.string().trim().min(2).max(160), category: z.enum(KNOWLEDGE_CATEGORIES), partType: z.enum(['engine', 'transmission', 'general']),
   brand: z.string().max(60).regex(/^[a-z0-9-]+$/).nullable().default(null), summary: z.string().trim().max(500),
-  content: z.string().trim().min(1).max(24000), audience: z.array(z.enum(KNOWLEDGE_ROLES)).min(1).max(3).refine(roles => new Set(roles).size === roles.length, 'Choose each department once.'),
+  content: z.string().trim().min(1).max(24000), audience: z.array(z.enum(KNOWLEDGE_ROLES)).min(1).max(KNOWLEDGE_ROLES.length).refine(roles => new Set(roles).size === roles.length, 'Choose each department once.'),
   sourceLabel: z.string().trim().min(2).max(160),
 }).strict()
 export const knowledgeMutationSchema = z.object({

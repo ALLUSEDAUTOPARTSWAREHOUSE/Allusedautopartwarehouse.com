@@ -4,7 +4,7 @@ import { isProductImageUrl } from '@/lib/product-editor-policy'
 
 export const portalButton = 'inline-flex min-h-10 items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50'
 export const portalInput = 'min-h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm disabled:opacity-60'
-export const roleLabels = { sales_agent: 'Sales', support_team: 'Support', developer_team: 'Development' }
+export const roleLabels = { sales_agent: 'Sales', support_team: 'Support', buying_team: 'Buying', finance_team: 'Finance', developer_team: 'Development' }
 export const portalDate = (value: string | null) => value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Not recorded'
 export const catalogPrice = (value: number | null) => value === null ? 'Quote required' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value)
 export const availabilityLabels = { in_stock: 'In stock', out_of_stock: 'Out of stock', backorder: 'Backorder' }

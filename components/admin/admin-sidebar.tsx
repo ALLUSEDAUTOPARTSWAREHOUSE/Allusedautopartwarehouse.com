@@ -14,6 +14,7 @@ const GROUPS = [
   ] },
   { title: 'Products', links: [{ href: '/admin/products', label: 'Brands & products', icon: Package }, { href: '/admin/knowledge', label: 'Knowledge & sales guidance', icon: FileText }, { href: '/admin/uploads', label: 'Upload monitor', icon: Package }] },
   { title: 'Sales & support', links: [
+    { href: '/admin/order-operations', label: 'Order desk, buying & refunds', icon: ShoppingCart },
     { href: '/admin/crm', label: 'Customer CRM', icon: Users },
     { href: '/admin/communications', label: 'Phone & email', icon: MessageSquare },
     { href: '/admin/sales', label: 'Sales dashboard', icon: ShoppingCart },
