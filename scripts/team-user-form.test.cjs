@@ -232,7 +232,7 @@ test('directory displays pending, accepted setup and failed provider states and 
     : response({ staff: [{ ...alice, role: 'finance_team', invitation: invitation() }, { ...alice, id: 'failed', name: 'Failed User', invitation: invitation({ status: 'failed', deliveryState: 'rejected', message: 'Provider rejected email.' }) }] }))
   await ui.load()
   assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Pending'))
-  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Failed'))
+  assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Failed to send'))
   await ui.action('Refresh invitation for Alice')
   assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Accepted'))
   assert.match(text(ui.render()), /Setup completed/)

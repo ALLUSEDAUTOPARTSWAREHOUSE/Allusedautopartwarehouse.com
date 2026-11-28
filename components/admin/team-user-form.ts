@@ -118,7 +118,7 @@ export async function saveTeamPassword(id: string, password: string, expectedUpd
 }
 
 export const INVITATION_LABELS: Record<StaffInvitationSummary['status'], string> = {
-  not_invited: 'Not invited', pending: 'Pending', accepted: 'Accepted', failed: 'Failed', revoked: 'Revoked', expired: 'Expired',
+  not_invited: 'Not invited', pending: 'Pending', accepted: 'Accepted', failed: 'Failed to send', revoked: 'Revoked', expired: 'Expired',
 }
 export function isStaffInvitationSummary(value: unknown): value is StaffInvitationSummary {
   if (!value || typeof value !== 'object') return false

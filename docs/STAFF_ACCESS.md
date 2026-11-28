@@ -31,7 +31,7 @@ The dashboard uses these distinct states:
 | Not invited | No stored invitation exists. |
 | Pending | A valid setup link exists; account setup is incomplete. Provider acceptance, sending and unknown acceptance are separate subtext. |
 | Accepted | The recipient completed password setup in the same transaction that consumed the link, changed credentials and wrote the audit event. |
-| Failed | Email was not attempted or the provider explicitly rejected it. The unused link is revoked. |
+| Failed to send | Email was not attempted or the provider explicitly rejected it. The unused link is revoked. |
 | Revoked | An unused link was explicitly revoked or invalidated by an access/profile/password change. |
 | Expired | An unused link passed its expiry time. |
 
