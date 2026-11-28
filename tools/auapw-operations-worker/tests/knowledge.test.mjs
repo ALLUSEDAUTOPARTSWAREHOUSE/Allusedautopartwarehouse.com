@@ -298,6 +298,20 @@ test('additive knowledge schema can be replayed without changing existing operat
   assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
 });
 
+test('article revision history seeks its scoped index while all-history retains chronological indexing',async t=>{
+  const f=fixture();t.after(()=>f.close());
+  const first=await published(f,value({title:'First indexed history'})),second=await published(f,value({title:'Second indexed history'}));
+  f.calls.length=0;const scoped=await getKnowledgeHistory(f.env,admin,{articleId:first.document.id});
+  assert.equal(scoped.events.length,2);assert.ok(scoped.events.every(event=>event.articleId===first.document.id));assert.ok(scoped.events.every(event=>event.articleId!==second.document.id));
+  const scopedQuery=f.calls.find(call=>call.kind==='all'&&call.query.includes('FROM ops_knowledge_events'));
+  const scopedPlan=f.sql.prepare('EXPLAIN QUERY PLAN '+scopedQuery.query).all(...scopedQuery.args).map(row=>row.detail).join('\n');
+  assert.match(scopedPlan,/SEARCH ops_knowledge_events USING INDEX ops_knowledge_article_history \(article_id=\?\)/);assert.doesNotMatch(scopedPlan,/USE TEMP B-TREE/);
+  f.calls.length=0;const global=await getKnowledgeHistory(f.env,admin);assert.equal(global.events.length,4);
+  const globalQuery=f.calls.find(call=>call.kind==='all'&&call.query.includes('FROM ops_knowledge_events'));
+  const globalPlan=f.sql.prepare('EXPLAIN QUERY PLAN '+globalQuery.query).all(...globalQuery.args).map(row=>row.detail).join('\n');
+  assert.match(globalPlan,/USING INDEX ops_knowledge_history_time/);assert.doesNotMatch(globalPlan,/USE TEMP B-TREE/);
+});
+
 test('merged knowledge routes reject anonymous and required-security-setup sessions before storage access',async t=>{
   const f=apiFixture(null);t.after(()=>f.close());
   const paths=['/api/knowledge','/api/knowledge?id='+KNOWLEDGE_STARTERS[0].id,'/api/admin/knowledge','/api/admin/knowledge?view=history'];
@@ -308,6 +322,19 @@ test('merged knowledge routes reject anonymous and required-security-setup sessi
     for(const path of paths){const result=await f.call(path);assert.equal(result.response.status,403);assert.equal(result.data.setupRequired,true);}
   }
   assert.equal(f.calls.length,0);assert.equal(f.sourceCalls(),0);
+});
+
+test('private knowledge and admin responses retain noindex headers for authenticated and anonymous crawlers',async t=>{
+  const f=apiFixture();t.after(()=>f.close());
+  for(const path of ['/admin','/api/knowledge','/api/admin/knowledge?view=history','/health','/missing-public-path']){
+    const response=await worker.fetch(new Request('https://knowledge.example.test'+path),f.env,{});
+    assert.match(response.headers.get('x-robots-tag'),/\bnoindex\b/);assert.match(response.headers.get('x-robots-tag'),/\bnofollow\b/);assert.equal(response.headers.get('cache-control'),'no-store');
+  }
+  f.setSession({user:null});const storageCalls=f.calls.length;
+  for(const path of ['/api/knowledge','/api/admin/knowledge','/api/admin/knowledge?view=history']){
+    const {response}=await f.call(path);assert.equal(response.status,401);assert.match(response.headers.get('x-robots-tag'),/\bnoindex\b/);assert.equal(response.headers.get('cache-control'),'no-store');
+  }
+  assert.equal(f.calls.length,storageCalls,'Anonymous crawlers must not read knowledge storage');
 });
 
 test('merged routes recheck the current account and expose admin drafts/history only to administrators',async t=>{

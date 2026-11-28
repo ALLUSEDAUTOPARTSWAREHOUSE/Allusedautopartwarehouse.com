@@ -176,14 +176,21 @@ hashes; `dist/deployment.json` contains the reviewed binding metadata. Generated
 `dist/`, `src/ui.js`, local environment files, and Wrangler state are ignored by
 Git. The generation source remains in version control.
 
-The focused knowledge backend suite currently has **25 passing tests**. It uses
-SQLite-backed D1 adapters, synthetic actors, and the actual merged API handlers.
+The focused knowledge backend suite uses SQLite-backed D1 adapters, synthetic
+actors, and the actual merged API handlers.
 Coverage includes current-session and security-setup denial, CSRF/origin/body
 limits, audience isolation, publication separation, exact text, pagination,
 transaction rollback, concurrent retries, lost acknowledgments, immutable
 snapshots, missing storage, and additive migration replay. No live credentials,
 source records, provider calls, or live database writes are used by these tests.
 The deployment owner runs and records the complete Worker suite before rollout.
+
+Article-specific revision history selects the existing article-history index;
+global history retains the chronological index. The regression checks both query
+plans and verifies that article-scoped history does not scan unrelated revisions.
+The final indexing audit confirmed all 18 declared operations indexes in the live
+database and required no index migration. Private portal and knowledge responses
+retain authentication checks and `noindex` headers.
 
 ### Deployment configuration verification
 

@@ -306,7 +306,7 @@ export async function getKnowledgeHistory(env,user,params={}) {
   try {
     const db=database(env);
     if (articleId&&!await one(db,'SELECT id FROM ops_knowledge_articles WHERE id=?',[articleId])) issue('Managed article not found.',404,'KNOWLEDGE_NOT_FOUND');
-    const records=await rows(db,`SELECT ${EVENT_FIELDS} FROM ops_knowledge_events WHERE (? IS NULL OR article_id=?) ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET ?`,[articleId,articleId,(page-1)*PAGE_SIZE]);
+    const records=await rows(db,`SELECT ${EVENT_FIELDS} FROM ops_knowledge_events${articleId?' WHERE article_id=?':''} ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET ?`,[...(articleId?[articleId]:[]),(page-1)*PAGE_SIZE]);
     const events=records.slice(0,PAGE_SIZE).map(row=>{
       const stored=decode(row.response_json);
       if (!object(stored)||!INTENTS.includes(row.intent)||stored.intent!==row.intent||stored.requestId!==row.id) issue('A saved knowledge history snapshot needs a storage review.',503,'KNOWLEDGE_HISTORY_INVALID');

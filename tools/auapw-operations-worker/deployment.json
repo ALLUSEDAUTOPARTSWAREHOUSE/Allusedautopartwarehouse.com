@@ -46,7 +46,7 @@
     }
   },
   "annotations": {
-    "workers/message": "AUAPW knowledge in every department assistant: published guidance, exact sources, admin tools and current-session recovery; verified configuration preserved."
+    "workers/message": "AUAPW indexing and configuration review: indexed article history, preserved private-page crawler controls, verified database indexes and runtime bindings."
   },
   "keep_bindings": [
     "secret_text",
