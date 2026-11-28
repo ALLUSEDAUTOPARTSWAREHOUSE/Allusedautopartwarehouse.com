@@ -4,6 +4,7 @@ import type { CustomerSummary } from "@/lib/admin-customers"
 import type { StaffOrder, StaffQuote } from "@/lib/staff-workspace"
 import { money, productPagePath } from "@/lib/invoice"
 import { RecordWorkPanel } from "@/components/admin/record-work-panel"
+import { ShipmentForm } from "@/components/admin/shipment-form"
 import { StatusBadge } from "@/components/admin/status-badge"
 import { Button } from "@/components/ui/button"
 
@@ -96,13 +97,8 @@ export function SalesWorkspace({
       </nav>}
 
       <form
-        action={async () => {
-          "use server"
-          const { cookies } = await import("next/headers")
-          ;(await cookies()).delete("auapw_staff_session")
-          const { redirect } = await import("next/navigation")
-          redirect("/staff/login")
-        }}
+        action="/api/admin/auth/logout"
+        method="post"
         className="mt-10"
       >
         <Button type="submit" variant="outline">
@@ -227,6 +223,7 @@ function OrderList({ orders, query }: { orders: StaffOrder[]; query?: string }) 
             <span className="text-muted-foreground">Updated {when(order.updatedAt)}</span>
           </div>
           <RecordWorkPanel recordType="order" recordId={order.id} />
+          <ShipmentForm orderId={order.id} orderNumber={order.orderNumber} />
         </li>
       ))}
     </ul>

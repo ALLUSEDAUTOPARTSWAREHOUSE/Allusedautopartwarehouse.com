@@ -3,13 +3,15 @@
 import { useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useChat } from '@ai-sdk/react'
 import Link from 'next/link'
-import { DefaultChatTransport, lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai'
+import { lastAssistantMessageIsCompleteWithApprovalResponses } from 'ai'
 import { AlertCircle, Bot, Check, Clock3, FileText, Loader2, RefreshCw, Send, ShieldCheck, X } from 'lucide-react'
 import { BUSINESS_WORKFLOWS } from '@/lib/admin-workflows'
 import { ADMIN_DEPARTMENTS, type AdminCommandView } from '@/lib/admin-command-policy'
 import { cn } from '@/lib/utils'
 import type { AdminAssistantMessage } from '@/lib/admin-assistant'
 import type { StaffAssistantMessage } from '@/lib/staff-assistant'
+import { ADMIN_AI_MODEL_PRESETS, createAssistantModelSelection, isAssistantModelChoice, type AssistantModelChoice } from '@/lib/ai/model-presets'
+import { createAssistantTransport } from '@/lib/ai/assistant-transport'
 
 const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
   all: [
@@ -25,6 +27,7 @@ const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
   ],
   reports: [
     'Report recorded revenue, orders, and quote outcomes with the time window, time zone, sources, and unavailable sections.',
+    'Report CRM workload and shipment email queue outcomes with source timestamps, sample limits, and missing data.',
     'Compare the latest 7 Google feed health snapshots using their actual snapshot dates.',
     'Show recent saved admin commands and distinguish completed changes, pending approvals, and unexecuted plans.',
   ],
@@ -32,6 +35,31 @@ const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
     'Review new quote requests waiting for follow-up. State the record limit and the age of each lead.',
     'Prepare a sales follow-up draft from a verified quote request. Ask me which lead to use.',
     'Find pending orders that have not been updated for 24 hours, and explain the evidence and sample limits.',
+  ],
+  crm: [
+    'Report current CRM contact, lead, order, open task and overdue task totals. State source scope and checked time.',
+    'Review the recent open CRM task sample with assigned owner IDs and exact source record links. Explain sample limits.',
+    'Summarize the recorded lead pipeline without inventing deal probabilities or future revenue.',
+  ],
+  marketing: [
+    'Report recorded investment, manual expenses and synced Google/Meta ad spend separately by currency. Ask for the date range first.',
+    'Check recorded provider sync freshness and explain which ad spend coverage is unavailable. Do not refresh providers or change budgets.',
+    'Draft campaign content from verified catalog facts. Keep it unsent and distinguish recorded spend from sales attribution.',
+  ],
+  communications: [
+    'Check JustCall and Resend configuration presence. Distinguish configured credentials from verified connectivity.',
+    'Read one recent JustCall call index page and summarize recorded outcomes and sample limits without customer contact details.',
+    'Read one recent sent-email index page. Explain provider events without assuming every accepted email was delivered.',
+  ],
+  fulfillment: [
+    'Report shipment email Auto mode and recorded queue totals, separating held, accepted, failed and unknown jobs.',
+    'Review the recent shipment email job sample with exact order links. Distinguish provider acceptance from inbox delivery.',
+    'Explain which shipment updates require manual review. Do not send, retry or enable automation.',
+  ],
+  knowledge: [
+    'Search the published parts knowledge for the brand, part type or support question I give. Cite the exact article and identify missing evidence.',
+    'Open a published knowledge article by its exact ID and help apply the guidance to a real record. Keep fitment, warranties and delivery promises subject to verified evidence.',
+    'Search the internal brand catalog and open an exact product record in this dashboard. Distinguish stock status from a physical warehouse reservation.',
   ],
   orders: [
     'Look up an exact order number and report its recorded status, amount, timestamps, and source link. Ask me for the order number.',
@@ -58,9 +86,9 @@ const WORKSPACE_SUGGESTIONS: Record<string, readonly string[]> = {
     'Prepare a campaign brief using verified catalog records. Ask for audience and channel when missing.',
   ],
   users: [
-    'Find staff accounts and show their recorded roles and active status. Ask which account if the match is ambiguous.',
-    'Prepare a new staff profile after asking for the person’s name, email, and permitted role. Show the exact saved preview before approval.',
-    'Prepare a role change for an existing staff account. Ask for its exact ID, the new permitted role, and the reason, then show the saved preview.',
+    'Find staff accounts and show their department roles, Limited or All access, and active status. Ask which account if the match is ambiguous.',
+    'Prepare a new staff profile after asking for the person’s name, email, and department role. Default to Limited access and show the exact saved preview before approval.',
+    'Help change a user’s Limited or All access. Ask for the exact staff ID, requested access level and reason; explain the permissions in a saved preview before approval.',
   ],
   development: [
     'Prepare a saved regression plan for the admin assistant and staff-command workflow. Mark every check as not run.',
@@ -114,6 +142,17 @@ const TOOL_LABELS: Record<string, string> = {
   getDepartmentGuide: 'Department guide',
   getBusinessMetrics: 'Recorded business metrics',
   getRecordedWorkReport: 'Recorded team activity',
+  getCrmWorkReport: 'Native CRM work report',
+  getMarketingFinanceReport: 'Recorded marketing finance',
+  getCommunicationsReport: 'Calls and email evidence',
+  getShipmentAutomationReport: 'Shipment email automation report',
+  searchPartsKnowledge: 'Published parts knowledge search',
+  readPartsKnowledge: 'Published knowledge article',
+  searchPortalProducts: 'Internal brand catalog search',
+  readPortalProduct: 'Exact internal product record',
+  getWorkRoutingReport: 'Work availability and assignment report',
+  listMyAssignedChats: 'My assigned support chats',
+  readMyAssignedChat: 'Exact assigned support chat',
   getOperationsOverview: 'Operations overview',
   getPriorityWorkQueue: 'Priority work queue',
   getGoogleFeedHistory: 'Google feed history',
@@ -129,6 +168,7 @@ const TOOL_LABELS: Record<string, string> = {
   searchStaff: 'Staff account search',
   prepareStaffCreation: 'Staff creation preview',
   prepareStaffRoleChange: 'Staff role-change preview',
+  prepareStaffAccessChange: 'User access-change preview',
   planDevelopmentTask: 'Development plan',
   getAdminCommandStatus: 'Saved command status',
   listAdminCommandHistory: 'Saved command history',
@@ -144,6 +184,7 @@ const FIELD_LABELS: Record<string, string> = {
   name: 'Name', email: 'Email', role: 'Role', department: 'Department', title: 'Job title',
   status: 'Status', provisioning: 'Provisioning', nextStep: 'Next step', staffId: 'Staff ID',
   currentRole: 'Current role', newRole: 'Proposed role', currentStatus: 'Current account status', repository: 'Repository', limitation: 'Limitations', reason: 'Reason', sessionImpact: 'Session impact',
+  accessLevel: 'Access level', currentAccessLevel: 'Current access', newAccessLevel: 'Proposed access', accessImpact: 'Access permissions',
   kind: 'Plan type', goal: 'Goal', scope: 'Scope', checks: 'Planned checks', executionStatus: 'Execution status',
   runnerAvailable: 'Execution runner available',
 }
@@ -164,7 +205,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isAdminCommand(value: unknown): value is AdminCommandData {
   return isRecord(value) && value.type === 'admin-command' && typeof value.commandId === 'string' &&
     value.commandId.length > 0 && value.commandId.length <= 150 && typeof value.status === 'string' &&
-    typeof value.kind === 'string' && ['staff.create', 'staff.role.change', 'development.plan'].includes(value.kind) &&
+    typeof value.kind === 'string' && ['staff.create', 'staff.role.change', 'staff.access.change', 'development.plan'].includes(value.kind) &&
     ['pending_approval', 'planned', 'completed', 'denied', 'expired', 'stale', 'failed'].includes(value.status) &&
     typeof value.summary === 'string' && isRecord(value.preview) && typeof value.createdAt === 'string' &&
     (value.expiresAt === null || typeof value.expiresAt === 'string') &&
@@ -177,6 +218,7 @@ function displayValue(value: unknown, key?: string): string {
   if (typeof value === 'boolean') return value ? 'Yes' : 'No'
   if (typeof value === 'string') {
     if (key && ['role', 'currentRole', 'newRole'].includes(key)) return ROLE_LABELS[value] || value
+    if (key && ['accessLevel', 'currentAccessLevel', 'newAccessLevel'].includes(key)) return value === 'all' ? 'All access — full admin dashboard and user management' : value === 'limited' ? 'Limited access — department workspace only' : value
     if (value === 'profile_only') return 'Staff profile only — credentials still require setup'
     if (value === 'not_run') return 'Not run'
     return value
@@ -212,16 +254,19 @@ function describeAction(part: ToolPart): string {
   return TOOL_LABELS[part.type.replace(/^tool-/, '')] || 'Review the proposed action'
 }
 
-export function AssistantPanel({ layout = 'compact', staffRole }: { layout?: 'compact' | 'full'; staffRole?: StaffAssistantRole }) {
+export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt }: { layout?: 'compact' | 'full'; staffRole?: StaffAssistantRole; contextPrompt?: string }) {
   const [input, setInput] = useState('')
   const [workspace, setWorkspace] = useState<string>(staffRole || 'all')
   const [submitError, setSubmitError] = useState('')
+  const [modelChoice, setModelChoice] = useState<AssistantModelChoice>('default')
+  const [modelSelection] = useState(createAssistantModelSelection)
   const inputId = useId()
   const workspaceId = useId()
+  const modelId = useId()
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const submitting = useRef(false)
   const { messages, sendMessage, addToolApprovalResponse, status, error } = useChat<AssistantMessage>({
-    transport: new DefaultChatTransport({ api: staffRole ? '/api/staff/assistant' : '/api/admin/assistant' }),
+    transport: createAssistantTransport<AssistantMessage>(staffRole ? '/api/staff/assistant' : '/api/admin/assistant', modelSelection.getModel),
     sendAutomaticallyWhen: staffRole ? undefined : lastAssistantMessageIsCompleteWithApprovalResponses,
   })
   const busy = status === 'submitted' || status === 'streaming'
@@ -264,6 +309,12 @@ export function AssistantPanel({ layout = 'compact', staffRole }: { layout?: 'co
     inputRef.current?.focus()
   }
 
+  function chooseModel(value: string) {
+    if (busy || !isAssistantModelChoice(value)) return
+    modelSelection.select(value)
+    setModelChoice(value)
+  }
+
   return (
     <section aria-label="AI assistant" className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
       <header className="flex items-start gap-3 border-b border-border px-4 py-3">
@@ -282,6 +333,15 @@ export function AssistantPanel({ layout = 'compact', staffRole }: { layout?: 'co
           </select>
         </div>
         <p className="text-xs text-muted-foreground">{currentWorkspace.description} Workspace selection does not change account permissions.</p>
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={modelId} className="text-xs font-semibold">AI model</label>
+          <select id={modelId} value={modelChoice} disabled={busy} onChange={event => chooseModel(event.target.value)} className="min-w-40 flex-1 rounded-md border border-input bg-background px-3 py-2 text-xs disabled:opacity-50">
+            <option value="default">Configured default</option>
+            {ADMIN_AI_MODEL_PRESETS.map(preset => <option key={preset.model} value={preset.model}>{preset.provider} · {preset.label}</option>)}
+          </select>
+        </div>
+        <p className="text-[11px] text-muted-foreground">Applies to the next request, including approval follow-ups. The same account permissions and approval rules apply. Models use the configured server API connection; a ChatGPT subscription does not connect an API account.</p>
+        {contextPrompt ? <button type="button" disabled={busy} onClick={() => draftSuggestion(contextPrompt.slice(0, 6000))} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50">Ask about this record</button> : null}
         <details>
           <summary className="cursor-pointer text-xs font-semibold text-foreground">Choose a command to edit</summary>
           <div className="mt-2 flex flex-col gap-2">
@@ -300,7 +360,7 @@ export function AssistantPanel({ layout = 'compact', staffRole }: { layout?: 'co
         {messages.length === 0 ? (
           <div className="space-y-3 text-xs text-muted-foreground">
             <p>Choose a workspace and ask about a real record, report, or task. The assistant reports the evidence it can read and the information still missing.</p>
-            <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3"><ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><p>{staffRole ? staffRole === 'developer_team' ? 'Development output is planning guidance. No code, tests, upgrades, or deployments are executed, and no customer records are available to this assistant.' : 'Only records assigned to your current staff account are available to this assistant. Replies remain unsent drafts; this assistant cannot change records or staff access.' : 'Staff creation and role changes require approval of an exact saved preview. Development, regression, and upgrade commands produce plans; no code runner or deployment is connected.'}</p></div>
+            <div className="flex items-start gap-2 rounded-lg border border-border bg-muted/40 p-3"><ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><p>{staffRole ? staffRole === 'developer_team' ? 'Development output is planning guidance. No code, tests, upgrades, or deployments are executed, and no customer records are available to this assistant.' : 'Only records assigned to your current staff account are available to this assistant. Replies remain unsent drafts; this assistant cannot change records or staff access.' : 'User creation, department roles, and Limited or All access changes require approval of an exact saved preview. Development, regression, and upgrade commands produce plans; no code runner or deployment is connected.'}</p></div>
             <button type="button" disabled={busy} onClick={() => draftSuggestion(suggestions[0])} className="rounded-md border border-border px-3 py-2 font-medium text-foreground hover:bg-muted disabled:opacity-50">Start with a suggested command</button>
           </div>
         ) : messages.map(message => (
@@ -464,7 +524,8 @@ function AdminCommandCard({ initialCommand }: { initialCommand: AdminCommandData
         {fields.map(key => <div key={key} className="grid grid-cols-[minmax(6rem,1fr)_minmax(0,2fr)] gap-3 p-2"><dt className="text-muted-foreground">{FIELD_LABELS[key]}</dt><dd className="whitespace-pre-wrap break-words text-foreground">{Array.isArray(command.preview[key]) ? <ul className="list-inside list-disc space-y-1">{(command.preview[key] as unknown[]).map((value,index) => <li key={index}>{displayValue(value)}</li>)}</ul> : displayValue(command.preview[key], key)}</dd></div>)}
       </dl>
       <div className="space-y-1 text-[10px] text-muted-foreground"><p className="break-all">Command ID: {command.commandId}</p>{command.createdAt ? <p>Saved: {formatTime(command.createdAt)}</p> : null}{command.expiresAt ? <p className="flex items-center gap-1"><Clock3 className="size-3" aria-hidden="true" />Approval expires: {formatTime(command.expiresAt)}</p> : null}</div>
-      {isPlan ? <p className="rounded-md bg-muted p-2 text-xs text-muted-foreground">This is a saved plan. Its checks have not run, and no code changes, upgrades, builds, or deployments have been executed.</p> : awaiting ? <p className="text-xs text-muted-foreground">Review the exact person, email, role, and impact above. Approval executes the saved values, subject to the server’s current permission and stale-data checks.</p> : null}
+      {isPlan ? <p className="rounded-md bg-muted p-2 text-xs text-muted-foreground">This is a saved plan. Its checks have not run, and no code changes, upgrades, builds, or deployments have been executed.</p> : awaiting ? <p className="text-xs text-muted-foreground">Review the exact person, email, department role, access level, and impact above. Approval executes the saved values, subject to the server’s current permission and stale-data checks.</p> : null}
+      {awaiting && (command.preview.accessLevel === 'all' || command.preview.newAccessLevel === 'all') ? <p className="rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs font-medium text-foreground">This user will have All access to the admin dashboard, including managing other users. Approve only if that is the access you intend to grant.</p> : null}
       {command.kind === 'staff.create' ? <p className="text-xs text-muted-foreground">A staff profile does not supply a password or send an invitation. Complete the existing credential setup before the person can sign in.</p> : null}
       {command.result ? <ServerCommandResult result={command.result} /> : null}
       {command.events?.length ? <details><summary className="cursor-pointer text-xs font-semibold text-foreground">Recorded command activity ({command.events.length})</summary><ol className="mt-2 space-y-2 border-l border-border pl-3 text-xs text-muted-foreground">{command.events.map((event,index) => <li key={`${event.createdAt}-${index}`}><p className="text-foreground">{event.action.replace(/_/g, ' ')} · {event.outcome.replace(/_/g, ' ')}</p><time dateTime={event.createdAt}>{formatTime(event.createdAt)}</time></li>)}</ol></details> : null}

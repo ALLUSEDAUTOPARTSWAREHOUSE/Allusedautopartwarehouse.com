@@ -3,16 +3,18 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { pool } from '@/lib/db'
 import { getAdminSession } from '@/lib/admin-auth'
+import { assertStaffEmailAllowed, StaffManagementError, writeStaffAccessEvent } from '@/lib/staff-management'
 import {
-  commandIdSchema, developmentPlanSchema, staffCreationSchema, staffRoleChangeSchema,
+  commandIdSchema, developmentPlanSchema, staffCreationSchema, staffRoleChangeSchema, staffAccessChangeSchema,
   staffSearchSchema, type AdminCommandView, type CommandKind, type CommandStatus,
-  type DevelopmentPlanInput, type StaffCreationInput, type StaffRoleChangeInput,
+  type DevelopmentPlanInput, type StaffCreationInput, type StaffRoleChangeInput, type StaffAccessChangeInput,
 } from '@/lib/admin-command-policy'
 
 const APPROVAL_TTL_MS = 15 * 60 * 1000
-const STAFF_FIELDS = 'id, name, email, role, department, title, status, extract(epoch from "updatedAt")::text AS version'
+const STAFF_FIELDS = 'id, name, email, role, access_level AS "accessLevel", department, title, status, extract(epoch from "updatedAt")::text AS version'
 type Json = Record<string, unknown>
-type StaffRow = { id: string; name: string; email: string; role: string; department: string | null; title: string | null; status: string; version: string }
+type StaffRow = { id: string; name: string; email: string; role: string; accessLevel: 'limited' | 'all'; department: string | null; title: string | null; status: string; version: string }
+type CommandActor = { email: string; staffId?: string; name?: string; source?: 'owner' | 'staff' }
 type CommandRow = {
   id: string; kind: CommandKind; status: CommandStatus; actor_email: string;
   summary: string; payload: Json; preview: Json; target_id: string | null;
@@ -21,7 +23,7 @@ type CommandRow = {
 }
 type Dependencies = {
   database: Pick<Pool, 'query' | 'connect'>
-  session: () => Promise<{ email: string } | null>
+  session: () => Promise<CommandActor | null>
   now?: () => Date
   id?: () => string
 }
@@ -30,7 +32,10 @@ export class AdminCommandError extends Error {
   constructor(message: string, readonly status = 400, readonly code = 'INVALID_COMMAND') { super(message); this.name = 'AdminCommandError' }
 }
 const iso = (value: Date | string) => value instanceof Date ? value.toISOString() : new Date(value).toISOString()
-const fingerprint = (staff: StaffRow) => createHash('sha256').update(JSON.stringify({ id: staff.id, name: staff.name, email: staff.email, role: staff.role, status: staff.status, department: staff.department, title: staff.title, version: staff.version })).digest('hex')
+const fingerprint = (staff: StaffRow) => createHash('sha256').update(JSON.stringify({ id: staff.id, name: staff.name, email: staff.email, role: staff.role, accessLevel: staff.accessLevel, status: staff.status, department: staff.department, title: staff.title, version: staff.version })).digest('hex')
+const accessImpact = (accessLevel: 'limited' | 'all') => accessLevel === 'all'
+  ? 'Full admin dashboard access, including products, orders, leads, reports, settings and user management. Sign-in still requires this user’s own staff credentials.'
+  : 'Access to the department workspace and records permitted by the assigned role. No admin dashboard, admin settings or user management.'
 function parse<T>(schema: { safeParse: (value: unknown) => { success: true; data: T } | { success: false } }, value: unknown): T {
   const checked = schema.safeParse(value)
   if (!checked.success) throw new AdminCommandError('The command contains missing, unsupported, or invalid fields.')
@@ -48,8 +53,9 @@ function publicCommand(row: CommandRow, now: Date): AdminCommandView {
 }
 function storageError(error: unknown): never {
   if (error instanceof AdminCommandError) throw error
-  if (error && typeof error === 'object' && 'code' in error && error.code === '42P01') {
-    throw new AdminCommandError('Command storage is not ready. Apply the reviewed admin-command migration before using staff commands.', 503, 'COMMAND_STORAGE_UNAVAILABLE')
+  if (error instanceof StaffManagementError) throw new AdminCommandError(error.message, error.status, error.code)
+  if (error && typeof error === 'object' && 'code' in error && ['42P01', '42703'].includes(String(error.code))) {
+    throw new AdminCommandError('Command or user-access storage is not ready. Apply the reviewed admin-command and staff-access migrations before using staff commands.', 503, 'COMMAND_STORAGE_UNAVAILABLE')
   }
   throw new AdminCommandError('The command could not be saved or processed. Refresh its status before retrying.', 503, 'COMMAND_STORAGE_ERROR')
 }
@@ -58,12 +64,13 @@ function storageError(error: unknown): never {
  * Every public operation obtains its actor from the server session, never input. */
 export function createAdminCommandService(deps: Dependencies) {
   const database = deps.database, now = deps.now || (() => new Date()), newId = deps.id || randomUUID
-  async function actor() {
-    let session: { email: string } | null
+  async function actorIdentity() {
+    let session: CommandActor | null
     try { session = await deps.session() } catch { throw new AdminCommandError('Administrator authorization could not be verified. No command was processed.', 503, 'AUTH_UNAVAILABLE') }
     if (!session || typeof session.email !== 'string' || !session.email.trim()) throw new AdminCommandError('Administrator sign-in is required.', 401, 'UNAUTHORIZED')
-    return session.email.trim().toLowerCase()
+    return { ...session, email: session.email.trim().toLowerCase() }
   }
+  async function actor() { return (await actorIdentity()).email }
   async function audit(client: PoolClient, commandId: string, email: string, action: string, outcome: string, detail: Json = {}) {
     await client.query('INSERT INTO public.admin_command_events (id, command_id, actor_email, action, outcome, detail) VALUES ($1,$2,$3,$4,$5,$6)', [newId(), commandId, email, action, outcome, JSON.stringify(detail)])
   }
@@ -90,16 +97,17 @@ export function createAdminCommandService(deps: Dependencies) {
         WHERE ($1::text IS NULL OR name ILIKE $1 OR email ILIKE $1 OR id = $3)
           AND ($2::text IS NULL OR role = $2)
         ORDER BY "createdAt" DESC, id LIMIT $4`, [filters.q ? `%${filters.q.replace(/[\\%_]/g, '\\$&')}%` : null, filters.role || null, filters.q || '', filters.limit])
-      return { checkedAt: now().toISOString(), sourceUrl: '/admin/team', limit: filters.limit, matched: result.rows.length, roles: ['sales_agent', 'support_team', 'developer_team'], staff: result.rows.map(({ version: _version, ...staff }) => staff), note: 'Staff profiles are separate from administrator credentials and Better Auth customer accounts. These results do not expose credentials or invitation tokens.' }
+      return { checkedAt: now().toISOString(), sourceUrl: '/admin/team', limit: filters.limit, matched: result.rows.length, roles: ['sales_agent', 'support_team', 'developer_team'], accessLevels: ['limited', 'all'], staff: result.rows.map(({ version: _version, ...staff }) => staff), note: 'Department role and access level are separate. Limited access uses department restrictions; All access enables the full admin dashboard through the person’s individual staff login. Customer accounts remain separate. Credentials and invitation tokens are never returned.' }
     } catch (error) { storageError(error) }
   }
 
   async function prepareStaffCreation(input: StaffCreationInput) {
     const email = await actor(), values = parse(staffCreationSchema, input)
     try {
+      assertStaffEmailAllowed(values.email)
       const duplicate = await database.query('SELECT id FROM public.staff_members WHERE lower(trim(email)) = $1 LIMIT 1', [values.email])
       if (duplicate.rows.length) throw new AdminCommandError('A staff profile already uses this email. Search the staff directory and select the exact profile.', 409, 'STAFF_ALREADY_EXISTS')
-      return await create(email, 'staff.create', `Create ${values.name} as ${values.role}.`, values, { ...values, status: 'active', provisioning: 'profile_only', nextStep: 'After creation, an administrator can send the existing staff invitation separately. No password or invitation is created by this command.' })
+      return await create(email, 'staff.create', `Create ${values.name} as ${values.role} with ${values.accessLevel === 'all' ? 'All' : 'Limited'} access.`, values, { ...values, accessImpact: accessImpact(values.accessLevel), status: 'active', provisioning: 'profile_only', nextStep: 'After creation, an administrator can set a password or send the existing staff invitation separately. No password or invitation is created by this command.' })
     } catch (error) { storageError(error) }
   }
 
@@ -111,8 +119,25 @@ export function createAdminCommandService(deps: Dependencies) {
       if (!staff) throw new AdminCommandError('Staff profile not found. Search the staff directory for its exact ID.', 404, 'STAFF_NOT_FOUND')
       if (staff.role === values.role) throw new AdminCommandError('This staff profile already has the requested role. No change is needed.', 409, 'NO_CHANGE')
       return await create(email, 'staff.role.change', `Change ${staff.name} from ${staff.role} to ${values.role}.`, values, {
-        staffId: staff.id, name: staff.name, email: staff.email, currentRole: staff.role, newRole: values.role, currentStatus: staff.status, reason: values.reason,
-        sessionImpact: 'Existing staff sessions will be invalidated. The account keeps its current active/inactive status; administrator access is not granted.',
+        staffId: staff.id, name: staff.name, email: staff.email, currentRole: staff.role, newRole: values.role, accessLevel: staff.accessLevel, currentStatus: staff.status, reason: values.reason,
+        sessionImpact: 'Existing staff sessions and unused invitations will be invalidated. The account keeps its current status and access level.',
+      }, staff)
+    } catch (error) { storageError(error) }
+  }
+
+  async function prepareStaffAccessChange(input: StaffAccessChangeInput) {
+    const identity = await actorIdentity(), values = parse(staffAccessChangeSchema, input)
+    try {
+      const found = await database.query<StaffRow>(`SELECT ${STAFF_FIELDS} FROM public.staff_members WHERE id = $1 LIMIT 1`, [values.staffId])
+      const staff = found.rows[0]
+      if (!staff) throw new AdminCommandError('Staff profile not found. Search the staff directory for its exact ID.', 404, 'STAFF_NOT_FOUND')
+      if (staff.accessLevel === values.accessLevel) throw new AdminCommandError('This user already has the requested access level.', 409, 'NO_CHANGE')
+      if (staff.id === identity.staffId && values.accessLevel !== 'all') throw new AdminCommandError('You cannot remove your own All access. Ask another administrator to make this change.', 409, 'SELF_ACCESS_CHANGE')
+      return await create(identity.email, 'staff.access.change', `Change ${staff.name} to ${values.accessLevel === 'all' ? 'All' : 'Limited'} access.`, values, {
+        staffId: staff.id, name: staff.name, email: staff.email, role: staff.role,
+        currentAccessLevel: staff.accessLevel, newAccessLevel: values.accessLevel,
+        accessImpact: accessImpact(values.accessLevel), currentStatus: staff.status, reason: values.reason,
+        sessionImpact: 'Existing staff sessions and unused invitations will be invalidated. The account keeps its department role and active/inactive status; a new sign-in is required.',
       }, staff)
     } catch (error) { storageError(error) }
   }
@@ -150,7 +175,7 @@ export function createAdminCommandService(deps: Dependencies) {
 
   /** Intentionally NOT exposed as an AI tool. Only the explicit approval route calls this. */
   async function decideAdminCommand(commandId: string, decision: 'approve' | 'deny') {
-    const email = await actor(), id = parse(commandIdSchema, commandId)
+    const identity = await actorIdentity(), email = identity.email, id = parse(commandIdSchema, commandId)
     if (decision !== 'approve' && decision !== 'deny') throw new AdminCommandError('Choose approve or deny.')
     const client = await database.connect()
     try {
@@ -171,13 +196,15 @@ export function createAdminCommandService(deps: Dependencies) {
       if (decision === 'deny') return await finish('denied', 'command_denied', { message: 'Command cancelled. No staff change was applied.' })
       if (command.kind === 'staff.create') {
         const values = parse(staffCreationSchema, command.payload)
+        assertStaffEmailAllowed(values.email)
         // Serialize command-created profiles and recheck the actual directory at approval time.
         await client.query('LOCK TABLE public.staff_members IN SHARE ROW EXCLUSIVE MODE')
         const duplicate = await client.query('SELECT id FROM public.staff_members WHERE lower(trim(email))=$1 LIMIT 1', [values.email])
         if (duplicate.rows.length) return await finish('stale', 'approval_stale', { message: 'This email now belongs to a staff profile. Refresh the directory and prepare a new command.' })
         const staffId = `staff_${newId()}`
-        const inserted = await client.query(`INSERT INTO public.staff_members (id,name,email,role,department,title,status,"createdAt","updatedAt")
-          VALUES ($1,$2,$3,$4,$5,$6,'active',NOW(),NOW()) RETURNING id,name,email,role,status`, [staffId, values.name, values.email, values.role, values.department || null, values.title || null])
+        const inserted = await client.query(`INSERT INTO public.staff_members (id,name,email,role,department,title,access_level,status,"createdAt","updatedAt")
+          VALUES ($1,$2,$3,$4,$5,$6,$7,'active',NOW(),NOW()) RETURNING id,name,email,role,access_level AS "accessLevel",status`, [staffId, values.name, values.email, values.role, values.department || null, values.title || null, values.accessLevel])
+        await writeStaffAccessEvent(client, identity, { staffId, action: 'staff_created', after: { role: values.role, accessLevel: values.accessLevel, status: 'active' }, changedFields: ['role', 'accessLevel', 'status'], commandId: id })
         return await finish('completed', 'staff_profile_created', { message: 'Staff profile created. Login credentials and invitation delivery remain separate.', staff: inserted.rows[0], provisioning: 'profile_only', invitationSent: false, sourceUrl: '/admin/team' })
       }
       if (command.kind === 'staff.role.change') {
@@ -187,13 +214,27 @@ export function createAdminCommandService(deps: Dependencies) {
         if (!staff || fingerprint(staff) !== command.target_fingerprint) return await finish('stale', 'approval_stale', { message: 'The staff record changed after this preview. No role was changed; prepare a new preview.' })
         await client.query('UPDATE public.staff_members SET role=$1,"updatedAt"=NOW() WHERE id=$2', [values.role, staff.id])
         const revoked = await client.query('UPDATE public.staff_credentials SET session_version=session_version+1,updated_at=NOW() WHERE staff_id=$1', [staff.id])
-        return await finish('completed', 'staff_role_changed', { message: 'Staff role updated. Existing staff sessions are invalidated; administrator access was not granted.', staff: { id: staff.id, name: staff.name, email: staff.email, role: values.role, status: staff.status }, previousRole: staff.role, sessionVersionIncremented: (revoked.rowCount || 0) > 0, sourceUrl: '/admin/team' })
+        await client.query('UPDATE public.staff_invites SET consumed_at=NOW() WHERE staff_id=$1 AND consumed_at IS NULL', [staff.id])
+        await writeStaffAccessEvent(client, identity, { staffId: staff.id, action: 'staff_role_changed', before: staff, after: { ...staff, role: values.role }, changedFields: ['role'], commandId: id })
+        return await finish('completed', 'staff_role_changed', { message: 'Staff role updated. Existing sessions and unused invitations are invalidated. The access level is unchanged.', staff: { id: staff.id, name: staff.name, email: staff.email, role: values.role, accessLevel: staff.accessLevel, status: staff.status }, previousRole: staff.role, sessionVersionIncremented: (revoked.rowCount || 0) > 0, sourceUrl: '/admin/team' })
+      }
+      if (command.kind === 'staff.access.change') {
+        const values = parse(staffAccessChangeSchema, command.payload)
+        const found = await client.query<StaffRow>(`SELECT ${STAFF_FIELDS} FROM public.staff_members WHERE id=$1 FOR UPDATE`, [values.staffId])
+        const staff = found.rows[0]
+        if (!staff || fingerprint(staff) !== command.target_fingerprint) return await finish('stale', 'approval_stale', { message: 'The user changed after this preview. No access was changed; prepare a new preview.' })
+        if (staff.id === identity.staffId && values.accessLevel !== 'all') throw new AdminCommandError('You cannot remove your own All access. Ask another administrator to make this change.', 409, 'SELF_ACCESS_CHANGE')
+        await client.query('UPDATE public.staff_members SET access_level=$1,"updatedAt"=NOW() WHERE id=$2', [values.accessLevel, staff.id])
+        const revoked = await client.query('UPDATE public.staff_credentials SET session_version=session_version+1,updated_at=NOW() WHERE staff_id=$1', [staff.id])
+        await client.query('UPDATE public.staff_invites SET consumed_at=NOW() WHERE staff_id=$1 AND consumed_at IS NULL', [staff.id])
+        await writeStaffAccessEvent(client, identity, { staffId: staff.id, action: 'staff_access_changed', before: staff, after: { ...staff, accessLevel: values.accessLevel }, changedFields: ['accessLevel'], commandId: id })
+        return await finish('completed', 'staff_access_changed', { message: `User access changed to ${values.accessLevel === 'all' ? 'All' : 'Limited'} access. Existing sessions and unused invitations are invalidated; a new sign-in is required.`, staff: { id: staff.id, name: staff.name, email: staff.email, role: staff.role, accessLevel: values.accessLevel, status: staff.status }, previousAccessLevel: staff.accessLevel, sessionVersionIncremented: (revoked.rowCount || 0) > 0, sourceUrl: '/admin/team' })
       }
       throw new AdminCommandError('This command has no executable staff action.', 409, 'COMMAND_NOT_EXECUTABLE')
     } catch (error) { await client.query('ROLLBACK'); storageError(error) } finally { client.release() }
   }
-  return { searchStaff, prepareStaffCreation, prepareStaffRoleChange, planDevelopmentTask, getAdminCommandStatus, listAdminCommandHistory, decideAdminCommand }
+  return { searchStaff, prepareStaffCreation, prepareStaffRoleChange, prepareStaffAccessChange, planDevelopmentTask, getAdminCommandStatus, listAdminCommandHistory, decideAdminCommand }
 }
 
 const commands = createAdminCommandService({ database: pool, session: getAdminSession })
-export const { searchStaff, prepareStaffCreation, prepareStaffRoleChange, planDevelopmentTask, getAdminCommandStatus, listAdminCommandHistory, decideAdminCommand } = commands
+export const { searchStaff, prepareStaffCreation, prepareStaffRoleChange, prepareStaffAccessChange, planDevelopmentTask, getAdminCommandStatus, listAdminCommandHistory, decideAdminCommand } = commands

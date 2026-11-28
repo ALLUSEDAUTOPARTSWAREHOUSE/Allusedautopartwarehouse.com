@@ -5,7 +5,10 @@ const ts = require('typescript')
 function resolver(rows) {
  const output = ts.transpileModule(fs.readFileSync('lib/uploaded-product-link.ts','utf8'), {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText
  const module={exports:{}}
- const deps={'server-only':{},'@/lib/db':{pool:{query:async(sql,args)=>{assert.match(sql,/COALESCE\(o.hidden, false\) = false/);assert.equal(args[0],'part-123');return {rows}}}},'@/lib/brand-catalog':{isValidBrand:b=>b==='acura'},'@/lib/catalog-reset-policy':{UPLOADED_ONLY_CATALOG:true,isReplacementUpload:r=>r.source==='upload'&&Date.parse(r.updatedAt)>Date.parse('2026-10-19T00:38:44Z')}}
+ const visibilityModule={exports:{}}
+ const visibilitySource=ts.transpileModule(fs.readFileSync('lib/catalog-reset-policy.ts','utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText
+ new Function('module','exports',visibilitySource)(visibilityModule,visibilityModule.exports)
+ const deps={'server-only':{},'@/lib/db':{pool:{query:async(sql,args)=>{assert.match(sql,/COALESCE\(o.hidden, false\) = false/);assert.equal(args[0],'part-123');return {rows}}}},'@/lib/brand-catalog':{isValidBrand:b=>b==='acura'},'@/lib/catalog-reset-policy':visibilityModule.exports}
  new Function('require','module','exports',output)(n=>deps[n],module,module.exports)
  return module.exports.resolveUploadedProductLink
 }

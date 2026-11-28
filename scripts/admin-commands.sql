@@ -1,6 +1,6 @@
 CREATE TABLE IF NOT EXISTS public.admin_commands (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('staff.create','staff.role.change','development.plan')),
+  kind TEXT NOT NULL CHECK (kind IN ('staff.create','staff.role.change','staff.access.change','development.plan')),
   status TEXT NOT NULL CHECK (status IN ('pending_approval','planned','completed','denied','expired','stale','failed')),
   actor_email TEXT NOT NULL,
   summary TEXT NOT NULL,
@@ -14,6 +14,10 @@ CREATE TABLE IF NOT EXISTS public.admin_commands (
   decided_at TIMESTAMPTZ,
   decided_by TEXT
 );
+-- Existing installations must accept the new, explicitly approved access command too.
+ALTER TABLE public.admin_commands DROP CONSTRAINT IF EXISTS admin_commands_kind_check;
+ALTER TABLE public.admin_commands ADD CONSTRAINT admin_commands_kind_check
+  CHECK (kind IN ('staff.create','staff.role.change','staff.access.change','development.plan'));
 CREATE INDEX IF NOT EXISTS admin_commands_actor_idx ON public.admin_commands (actor_email,created_at DESC);
 CREATE TABLE IF NOT EXISTS public.admin_command_events (
   id TEXT PRIMARY KEY,

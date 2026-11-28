@@ -7,15 +7,18 @@ import {
 } from '@/lib/admin-auth'
 import { getAdminSessionVersion } from '@/lib/admin-passwords'
 import { authCookieOptions } from '@/lib/session-cookie'
+import { STAFF_COOKIE } from '@/lib/staff-auth'
 
 export async function POST(request: NextRequest) {
+  if (request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ message: 'Invalid origin.' }, { status: 403 })
   try {
     const body = await request.json()
     // Accept either `email` or legacy `username`
-    const email: string = body.email ?? body.username
-    const password: string = body.password
+    const emailValue = body.email ?? body.username
+    const email = typeof emailValue === 'string' ? emailValue.trim().toLowerCase() : ''
+    const password = typeof body.password === 'string' ? body.password : ''
 
-    if (!email || !password) {
+    if (!email || !password || email.length > 200 || password.length > 1024) {
       return NextResponse.json(
         { message: 'Email and password required' },
         { status: 400 }
@@ -45,6 +48,7 @@ export async function POST(request: NextRequest) {
     )
 
     response.cookies.set(ADMIN_COOKIE, token, authCookieOptions(ADMIN_SESSION_MAX_AGE))
+    response.cookies.set(STAFF_COOKIE, '', authCookieOptions(0))
 
     return response
   } catch (error) {

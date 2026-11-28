@@ -6,6 +6,7 @@ import { AssistantPopup } from '@/components/admin/assistant-popup'
 import { ThemeToggle } from '@/components/theme-toggle'
 import { AdminSidebar } from '@/components/admin/admin-sidebar'
 import { AdminNav } from '@/components/admin/admin-nav'
+import { AvailabilityBar } from '@/components/staff/availability-bar'
 
 export const metadata = {
   title: 'Admin Portal | AUAPW',
@@ -46,6 +47,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
           ) : null}
         </div>
       </header>
+
+      {session?.source === 'staff' && session.staffRole !== 'developer_team' ? <AvailabilityBar workUrl="/admin/work-routing" /> : null}
 
       <main className="w-full px-4 py-6 sm:px-6 sm:py-8 lg:px-8">{children}</main>
       {session ? <AssistantPopup /> : null}

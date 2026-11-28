@@ -3,7 +3,9 @@ import { randomUUID } from "crypto"
 import type { PoolClient } from "pg"
 import { pool } from "@/lib/db"
 import { parseStatusHistory, type StatusHistoryEntry } from "@/lib/order-status"
-import { writeSavedAction, type ActivityActor } from "@/lib/record-activity"
+import { activityActorFromAdminSession, writeSavedAction, type ActivityActor } from "@/lib/record-activity"
+import type { AdminSession } from "@/lib/admin-auth"
+import { scheduleWorkRouting } from "@/lib/work-routing-schedule"
 
 export const QUOTE_STATUSES = ["new", "contacted", "quoted", "won", "lost"] as const
 export const ORDER_STATUSES = [
@@ -199,7 +201,9 @@ export async function createQuoteLead(input: NewQuoteInput): Promise<QuoteLead> 
       input.productUrl || null,
     ],
   )
-  return mapLead(rows[0])
+  const lead = mapLead(rows[0])
+  scheduleWorkRouting({ recordType: "quote", recordId: String(lead.id) })
+  return lead
 }
 
 export interface NewOrderInput {
@@ -295,7 +299,9 @@ export async function createOrder(input: NewOrderInput): Promise<CustomerOrder> 
       )
     }
     await client.query("COMMIT")
-    return mapOrder(rows[0])
+    const order = mapOrder(rows[0])
+    scheduleWorkRouting({ recordType: "order", recordId: order.id })
+    return order
   } catch (err) {
     await client.query("ROLLBACK")
     throw err
@@ -440,10 +446,13 @@ export class FollowupSaveError extends Error {
 }
 
 /** Callers pass the verified server session, never browser-supplied actor fields. */
-function followupAdminActor(session: { email: string }): ActivityActor {
+type FollowupAdminSession = Pick<AdminSession, 'email'> & Partial<AdminSession>
+function followupAdminActor(session: FollowupAdminSession): ActivityActor {
   const email = typeof session?.email === "string" ? session.email.trim().toLowerCase() : ""
   if (!email || email.length > 320 || /[\u0000-\u001f]/.test(email)) throw new FollowupSaveError("Administrator sign-in is required.", 401, "UNAUTHORIZED")
-  return { id: `admin:${email}`, name: email, role: "admin" }
+  const actor = activityActorFromAdminSession(session)
+  if (!actor) throw new FollowupSaveError("Administrator sign-in is required.", 401, "UNAUTHORIZED")
+  return actor
 }
 
 async function auditedFollowupSave<T>(save: (client: PoolClient) => Promise<T>): Promise<T> {
@@ -474,7 +483,7 @@ async function auditedFollowupSave<T>(save: (client: PoolClient) => Promise<T>):
 export async function updateQuoteLead(
   id: number,
   patch: { status: QuoteStatus; internalNotes?: string; quoteAmount?: number | null },
-  session: { email: string },
+  session: FollowupAdminSession,
 ) {
   const actor = followupAdminActor(session)
   if (!Number.isSafeInteger(id) || id < 1 || !QUOTE_STATUSES.includes(patch.status)) throw new FollowupSaveError("Invalid quote request or status.", 400, "INVALID_FOLLOWUP")
@@ -501,7 +510,7 @@ export async function updateQuoteLead(
 export async function updateOrder(
   id: string,
   patch: { status: OrderStatus; internalNotes?: string; customerNote?: string },
-  session: { email: string },
+  session: FollowupAdminSession,
 ) {
   const actor = followupAdminActor(session)
   if (!/^[\w-]{1,64}$/.test(id) || !ORDER_STATUSES.includes(patch.status)) throw new FollowupSaveError("Invalid order or status.", 400, "INVALID_FOLLOWUP")

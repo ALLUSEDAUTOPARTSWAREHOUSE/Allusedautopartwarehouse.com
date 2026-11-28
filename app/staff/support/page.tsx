@@ -1,10 +1,29 @@
+import { FulfillmentConsole } from '@/components/admin/fulfillment-console'
 import { AssistantPanel } from '@/components/admin/assistant-panel'
-import { redirect } from 'next/navigation'
-import { getStaffSession } from '@/lib/staff-auth'
+import { AssignedChatWorkspace } from '@/components/staff/assigned-chat-workspace'
+import { notFound, redirect } from 'next/navigation'
+import { getStaffSession, staffHome } from '@/lib/staff-auth'
+import { staffChatIdSchema } from '@/lib/work-routing-policy'
+
 export const dynamic = 'force-dynamic'
-export default async function SupportWorkspace() {
+export const metadata = { title: 'Support workspace | AUAPW', robots: { index: false, follow: false } }
+
+export default async function SupportWorkspace({ searchParams }: { searchParams?: Promise<{ chatId?: string | string[] }> }) {
   const staff = await getStaffSession()
   if (!staff) redirect('/staff/login')
-  if (staff.role !== 'support_team') redirect(staff.role === 'sales_agent' ? '/staff/sales' : '/staff/developer')
-  return <main className="mx-auto max-w-6xl px-5 py-10"><p className="text-sm text-muted-foreground">AUAPW · Support workspace</p><h1 className="mt-2 text-3xl font-bold">Welcome, {staff.name}</h1><p className="mt-2 text-muted-foreground">Support Team · {staff.email}</p><section className="mt-8 grid gap-4 sm:grid-cols-2"><article className="rounded-2xl border border-border bg-card p-6"><h2 className="font-semibold">Customer enquiries</h2><p className="mt-2 text-sm text-muted-foreground">Support enquiry and ticket handling workspace.</p></article><article className="rounded-2xl border border-border bg-card p-6"><h2 className="font-semibold">Follow-ups</h2><p className="mt-2 text-sm text-muted-foreground">Customer communication and issue follow-up workflow.</p></article></section><section className="mt-8" aria-label="Team AI assistant"><AssistantPanel staffRole="support_team" layout="full" /></section><p className="mt-6 text-sm text-muted-foreground">Your staff session is separate from administrator and customer sessions.</p><form action={async()=>{'use server'; const {cookies}=await import('next/headers'); (await cookies()).delete('auapw_staff_session'); const {redirect}=await import('next/navigation'); redirect('/staff/login')}} className="mt-8"><button className="rounded-lg border border-border px-4 py-2 text-sm">Sign out</button></form></main>
+  if (staff.accessLevel === 'all' || staff.role !== 'support_team') redirect(staffHome(staff.role, staff.accessLevel))
+  const query = await searchParams
+  const selectedChatId = query?.chatId === undefined ? null : staffChatIdSchema.safeParse(query.chatId)
+  if (selectedChatId && !selectedChatId.success) notFound()
+
+  return <main className="mx-auto max-w-6xl px-5 py-10">
+    <p className="text-sm text-muted-foreground">AUAPW · Support workspace</p>
+    <h1 className="mt-2 text-3xl font-bold">Welcome, {staff.name}</h1>
+    <p className="mt-2 text-muted-foreground">Support Team · {staff.email}</p>
+    <div className="mt-8"><AssignedChatWorkspace staffId={staff.id} selectedChatId={selectedChatId?.data ?? null} /></div>
+    <section className="mt-8" aria-label="Assigned shipment tracking"><FulfillmentConsole /></section>
+    <section className="mt-8" aria-label="Team AI assistant"><AssistantPanel staffRole="support_team" layout="full" /></section>
+    <p className="mt-6 text-sm text-muted-foreground">Your workspace shows your assigned customer work. Individual account access is checked for every request.</p>
+    <form action="/api/admin/auth/logout" method="post" className="mt-8"><button className="rounded-lg border border-border px-4 py-2 text-sm">Sign out</button></form>
+  </main>
 }

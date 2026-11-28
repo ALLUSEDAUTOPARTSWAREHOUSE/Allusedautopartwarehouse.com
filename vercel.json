@@ -8,6 +8,18 @@
     {
       "path": "/api/cron/daily",
       "schedule": "5 13 * * *"
+    },
+    {
+      "path": "/api/cron/fulfillment",
+      "schedule": "20 13 * * *"
+    },
+    {
+      "path": "/api/cron/work-routing",
+      "schedule": "25 13 * * *"
+    },
+    {
+      "path": "/api/cron/marketing",
+      "schedule": "35 13 * * *"
     }
   ]
 }

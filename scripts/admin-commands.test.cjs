@@ -8,17 +8,25 @@ function load(path, dependencies = {}) {
   new Function('require', 'module', 'exports', output)(name => name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
-const policy = load('lib/admin-command-policy.ts')
-const commands = load('lib/admin-commands.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': { getAdminSession: async () => null }, '@/lib/admin-command-policy': policy })
+const staffAccess = load('lib/staff-access.ts')
+const policy = load('lib/admin-command-policy.ts', { '@/lib/staff-access': staffAccess })
+class StaffManagementError extends Error { constructor(message,status,code) { super(message);this.status=status;this.code=code } }
+const commands = load('lib/admin-commands.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': { getAdminSession: async () => null }, '@/lib/admin-command-policy': policy,
+  '@/lib/staff-management': { StaffManagementError, assertStaffEmailAllowed: email => { if(email==='owner@example.com')throw new StaffManagementError('Owner email reserved.',409,'OWNER_EMAIL_RESERVED') }, writeStaffAccessEvent: async (client, actor, event) => client.query('INSERT INTO public.staff_access_events (actor, event) VALUES ($1,$2)', [actor, event]) },
+})
 
 function database() {
-  let state = { commands: new Map(), staff: new Map(), credentials: new Map(), events: [] }
-  let lock = Promise.resolve(), failAudit = false, staffWrites = 0
+  let state = { commands: new Map(), staff: new Map(), credentials: new Map(), invitations: new Map(), events: [], accessEvents: [] }
+  let lock = Promise.resolve(), failAudit = false, failAccessAudit = false, staffWrites = 0
   const copy = value => structuredClone(value)
   const rows = value => ({ rows: copy(value), rowCount: value.length })
   async function query(sql, args = []) {
     sql = sql.replace(/\s+/g, ' ').trim()
     if (sql.startsWith('LOCK TABLE')) return rows([])
+    if (sql.startsWith('INSERT INTO public.staff_access_events')) {
+      if (failAccessAudit) throw new Error('simulated access audit failure')
+      state.accessEvents.push({ actor: copy(args[0]), event: copy(args[1]) }); return rows([])
+    }
     if (sql.startsWith('INSERT INTO public.admin_commands')) {
       const [id, kind, status, actor_email, summary, payload, preview, target_id, target_fingerprint, created_at, expires_at] = args
       const record = { id, kind, status, actor_email, summary, payload: JSON.parse(payload), preview: JSON.parse(preview), target_id, target_fingerprint, created_at, expires_at, decided_at: null, result: null }
@@ -39,11 +47,12 @@ function database() {
     }
     if (sql.includes('FROM public.admin_command_events')) return rows(state.events.filter(e => e.command_id === args[0] && e.actor_email === args[1]))
     if (sql.startsWith('INSERT INTO public.staff_members')) {
-      const [id,name,email,role,department,title] = args, row = { id,name,email,role,department,title,status:'active',version:'1' }
+      const [id,name,email,role,department,title,accessLevel] = args, row = { id,name,email,role,department,title,accessLevel,status:'active',version:'1' }
       state.staff.set(id,row); staffWrites++; return rows([row])
     }
-    if (sql.startsWith('UPDATE public.staff_members')) { const row=state.staff.get(args[1]); row.role=args[0]; row.version=String(Number(row.version)+1); staffWrites++; return rows([row]) }
+    if (sql.startsWith('UPDATE public.staff_members')) { const row=state.staff.get(args[1]); row[sql.includes('SET access_level=') ? 'accessLevel' : 'role']=args[0]; row.version=String(Number(row.version)+1); staffWrites++; return rows([row]) }
     if (sql.startsWith('UPDATE public.staff_credentials')) { if (!state.credentials.has(args[0])) return rows([]); state.credentials.set(args[0],state.credentials.get(args[0])+1); return rows([{staff_id:args[0]}]) }
+    if (sql.startsWith('UPDATE public.staff_invites')) { if (!state.invitations.has(args[0])) return rows([]); state.invitations.set(args[0],true); return rows([{staff_id:args[0]}]) }
     if (sql.includes('FROM public.staff_members')) {
       if (sql.includes('lower(trim(email))')) return rows([...state.staff.values()].filter(s => s.email.trim().toLowerCase() === args[0]).slice(0,1))
       if (sql.includes('WHERE id')) { const s = state.staff.get(args[0]); return rows(s ? [s] : []) }
@@ -52,7 +61,7 @@ function database() {
     throw new Error(`Unhandled fixture query: ${sql}`)
   }
   return {
-    get state() { return state }, get staffWrites() { return staffWrites }, set failAudit(value) { failAudit=value }, query,
+    get state() { return state }, get staffWrites() { return staffWrites }, set failAudit(value) { failAudit=value }, set failAccessAudit(value) { failAccessAudit=value }, query,
     async connect() {
       let releaseLock, snapshot
       return { async query(sql,args) {
@@ -65,18 +74,21 @@ function database() {
   }
 }
 function fixture() {
-  const db=database(); let email='admin@example.com', clock=new Date('2026-11-28T12:00:00Z')
-  const service=commands.createAdminCommandService({ database:db, session:async()=>email?{email}:null, now:()=>clock })
-  return {db,service,setEmail(value){email=value},advance(minutes){clock=new Date(clock.getTime()+minutes*60000)}}
+  const db=database(); let identity={email:'admin@example.com'}, clock=new Date('2026-11-28T12:00:00Z')
+  const service=commands.createAdminCommandService({ database:db, session:async()=>identity, now:()=>clock })
+  return {db,service,setEmail(value){identity=value?{email:value}:null},setIdentity(value){identity=value},advance(minutes){clock=new Date(clock.getTime()+minutes*60000)}}
 }
-const staff = { id:'staff_existing',name:'Alex Example',email:'alex@example.com',role:'sales_agent',department:'Sales',title:'Agent',status:'active',version:'100.000001' }
+const staff = { id:'staff_existing',name:'Alex Example',email:'alex@example.com',role:'sales_agent',accessLevel:'limited',department:'Sales',title:'Agent',status:'active',version:'100.000001' }
 const creation = { name:'Taylor Example',email:'taylor@example.com',role:'support_team' }
 
-test('staff commands reject privilege escalation, credentials, and unapproved extra fields',()=>{
+test('staff commands reject unsupported roles/access, credentials, and unapproved extra fields',()=>{
   assert.equal(policy.staffCreationSchema.safeParse({...creation,role:'admin'}).success,false)
   assert.equal(policy.staffCreationSchema.safeParse({...creation,password:'never accept'}).success,false)
   assert.equal(policy.commandDecisionSchema.safeParse({decision:'approve',role:'developer_team'}).success,false)
   assert.equal(policy.staffRoleChangeSchema.safeParse({staffId:'staff_existing',role:'administrator'}).success,false)
+  assert.equal(policy.staffCreationSchema.safeParse({...creation,accessLevel:'superuser'}).success,false)
+  assert.equal(policy.staffAccessChangeSchema.safeParse({staffId:'staff_existing',accessLevel:'all',reason:'Approved team manager.',password:'never accept'}).success,false)
+  assert.equal(policy.staffCreationSchema.parse(creation).accessLevel,'limited')
 })
 
 test('no staff write occurs during preparation; approved profile is created once without identity provisioning',async()=>{
@@ -85,6 +97,7 @@ test('no staff write occurs during preparation; approved profile is created once
   const [a,b]=await Promise.all([f.service.decideAdminCommand(command.commandId,'approve'),f.service.decideAdminCommand(command.commandId,'approve')])
   assert.equal(a.status,'completed');assert.equal(b.status,'completed');assert.equal(f.db.staffWrites,1)
   assert.equal(a.result.invitationSent,false);assert.equal(f.db.state.credentials.size,0)
+  assert.equal(a.result.staff.accessLevel,'limited')
   assert.equal(a.result.sourceUrl,'/admin/team')
   assert.equal((await f.service.searchStaff({})).sourceUrl,'/admin/team')
   assert.match(readFileSync('app/admin/team/page.tsx','utf8'),/export default/)
@@ -137,6 +150,57 @@ test('approved role change updates the existing profile and invalidates existing
   assert.equal(result.result.sourceUrl,'/admin/team')
 })
 
+test('All access creation requires approval of a preview that names full dashboard permissions',async()=>{
+  const f=fixture(), command=await f.service.prepareStaffCreation({...creation,accessLevel:'all'})
+  assert.equal(command.preview.accessLevel,'all')
+  assert.match(command.preview.accessImpact,/user management/)
+  assert.equal(f.db.state.staff.size,0)
+  const result=await f.service.decideAdminCommand(command.commandId,'approve')
+  assert.equal(result.result.staff.accessLevel,'all')
+  assert.equal(f.db.state.accessEvents[0].event.after.accessLevel,'all')
+  assert.equal(result.result.invitationSent,false)
+})
+
+test('AI creation cannot shadow the owner identity in the shared login',async()=>{
+  const f=fixture()
+  await assert.rejects(f.service.prepareStaffCreation({...creation,email:'owner@example.com',accessLevel:'all'}),error=>error.status===409&&error.code==='OWNER_EMAIL_RESERVED')
+  assert.equal(f.db.state.commands.size,0);assert.equal(f.db.staffWrites,0)
+})
+
+test('approved access change preserves role, revokes sessions/invitations and records the exact actor',async()=>{
+  const f=fixture();f.db.state.staff.set(staff.id,{...staff});f.db.state.credentials.set(staff.id,8);f.db.state.invitations.set(staff.id,false)
+  f.setIdentity({email:'manager@example.com',staffId:'staff_manager',source:'staff'})
+  const command=await f.service.prepareStaffAccessChange({staffId:staff.id,accessLevel:'all',reason:'Manage the store and its users.'})
+  assert.equal(command.preview.currentAccessLevel,'limited');assert.equal(command.preview.newAccessLevel,'all')
+  assert.equal(f.db.state.staff.get(staff.id).accessLevel,'limited')
+  const [first,second]=await Promise.all([f.service.decideAdminCommand(command.commandId,'approve'),f.service.decideAdminCommand(command.commandId,'approve')])
+  assert.equal(first.status,'completed');assert.equal(second.status,'completed');assert.equal(f.db.staffWrites,1)
+  assert.equal(f.db.state.staff.get(staff.id).role,staff.role)
+  assert.equal(f.db.state.staff.get(staff.id).accessLevel,'all')
+  assert.equal(f.db.state.credentials.get(staff.id),9);assert.equal(f.db.state.invitations.get(staff.id),true)
+  assert.equal(f.db.state.accessEvents.length,1);assert.equal(f.db.state.accessEvents[0].actor.staffId,'staff_manager')
+  assert.equal(f.db.state.accessEvents[0].event.commandId,command.commandId)
+})
+
+test('access changes reject stale permissions and self-downgrades',async()=>{
+  const f=fixture();f.db.state.staff.set(staff.id,{...staff})
+  const command=await f.service.prepareStaffAccessChange({staffId:staff.id,accessLevel:'all',reason:'Change responsibility.'})
+  f.db.state.staff.get(staff.id).accessLevel='all'
+  assert.equal((await f.service.decideAdminCommand(command.commandId,'approve')).status,'stale')
+  f.setIdentity({email:staff.email,staffId:staff.id,source:'staff'})
+  await assert.rejects(f.service.prepareStaffAccessChange({staffId:staff.id,accessLevel:'limited',reason:'Remove my own access.'}),error=>error.code==='SELF_ACCESS_CHANGE')
+  assert.equal(f.db.staffWrites,0)
+})
+
+test('access audit failure rolls back permission, session and invitation changes together',async()=>{
+  const f=fixture();f.db.state.staff.set(staff.id,{...staff});f.db.state.credentials.set(staff.id,3);f.db.state.invitations.set(staff.id,false)
+  const command=await f.service.prepareStaffAccessChange({staffId:staff.id,accessLevel:'all',reason:'Manage the full dashboard.'})
+  f.db.failAccessAudit=true
+  await assert.rejects(f.service.decideAdminCommand(command.commandId,'approve'),error=>error.status===503)
+  assert.equal(f.db.state.staff.get(staff.id).accessLevel,'limited');assert.equal(f.db.state.credentials.get(staff.id),3)
+  assert.equal(f.db.state.invitations.get(staff.id),false);assert.equal(f.db.state.commands.get(command.commandId).status,'pending_approval')
+})
+
 test('staff mutation and completion status roll back if audit persistence fails',async()=>{
   const f=fixture(), command=await f.service.prepareStaffCreation(creation)
   f.db.failAudit=true
@@ -184,6 +248,7 @@ test('the model can prepare commands but cannot call the execution service',()=>
   const assistant=readFileSync('lib/admin-assistant.ts','utf8')
   assert.match(assistant,/prepareStaffCreation: tool\(/)
   assert.match(assistant,/prepareStaffRoleChange: tool\(/)
+  assert.match(assistant,/prepareStaffAccessChange: tool\(/)
   assert.doesNotMatch(assistant,/decideAdminCommand/)
   assert.doesNotMatch(readFileSync('lib/admin-commands.ts','utf8'),/CREATE TABLE/)
   assert.match(readFileSync('components/admin/assistant-panel.tsx','utf8'),/result.sourceUrl === '\/admin\/team'.*href="\/admin\/team"/)

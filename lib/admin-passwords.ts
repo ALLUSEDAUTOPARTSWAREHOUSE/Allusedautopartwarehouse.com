@@ -31,8 +31,8 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, encoded: string): Promise<boolean> {
-  const [scheme, saltHex, keyHex] = encoded.split(":")
-  if (scheme !== "scrypt" || !saltHex || !keyHex) return false
+  const [scheme, saltHex, keyHex, extra] = encoded.split(":")
+  if (scheme !== "scrypt" || !/^[a-f0-9]{32}$/i.test(saltHex ?? '') || !/^[a-f0-9]{128}$/i.test(keyHex ?? '') || extra !== undefined) return false
   try {
     const expected = Buffer.from(keyHex, "hex")
     const actual = await scrypt(password, Buffer.from(saltHex, "hex"), expected.length)

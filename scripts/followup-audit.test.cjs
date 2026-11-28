@@ -65,7 +65,7 @@ function fixture() {
   }
   const auth = { getAdminSession: async () => session }
   const activity = load('lib/record-activity.ts', { 'server-only': {}, '@/lib/db': { pool }, '@/lib/admin-auth': auth, '@/lib/staff-auth': { getStaffSession: async () => null } })
-  const followup = load('lib/followup.ts', { 'server-only': {}, '@/lib/db': { pool }, '@/lib/order-status': load('lib/order-status.ts'), '@/lib/record-activity': activity })
+  const followup = load('lib/followup.ts', { 'server-only': {}, '@/lib/db': { pool }, '@/lib/order-status': load('lib/order-status.ts'), '@/lib/record-activity': activity, '@/lib/work-routing-schedule': { scheduleWorkRouting() {} } })
   const actions = load('app/admin/followup-actions.ts', {
     'next/cache': { revalidatePath: path => revalidated.push(path) }, '@/lib/admin-auth': auth, '@/lib/followup': followup,
     '@/lib/followup-notify': {
@@ -89,6 +89,22 @@ function fixture() {
 }
 function form(values) { const data = new FormData(); for (const [key, value] of Object.entries(values)) data.set(key, value); return data }
 const patchRequest = (body, origin = 'https://example.test') => new Request('https://example.test/api/admin/operations', { method: 'PATCH', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+
+test('all-access staff source saves preserve individual ID, current name and department role', async () => {
+  const f = fixture()
+  f.setSession({ email: 'person@example.test', source: 'staff', staffId: 'person_1', name: 'Support Person', staffRole: 'support_team' })
+  await f.followup.updateOrder('order_1', { status: 'confirmed' }, f.session)
+  await f.followup.updateQuoteLead(1, { status: 'contacted' }, f.session)
+  assert.equal(f.events().length, 2)
+  for (const event of f.events()) {
+    assert.equal(event.actor_id, 'person_1')
+    assert.equal(event.actor_name, 'Support Person')
+    assert.equal(event.actor_role, 'support_team')
+  }
+  await assert.rejects(f.followup.updateOrder('order_1', { status: 'paid' }, { email: 'person@example.test', source: 'staff' }), error => error.status === 401)
+  assert.equal(f.events().length, 2)
+  f.db.close()
+})
 
 test('order status, customer history and audit commit together with stable server identity and no note leakage', async () => {
   const f = fixture()

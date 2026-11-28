@@ -57,6 +57,27 @@ test('record access follows current assignment and developer roles cannot log cu
   f.db.close()
 })
 
+test('all-access staff keep individual identity and department in audit events while limited staff remain scoped', async () => {
+  const f = fixture()
+  f.setAdmin({ source: 'staff', staffId: 'developer_1', name: 'Dana Developer', email: 'dana@example.test', staffRole: 'developer_team' })
+  const actor = await f.getActivityActor()
+  assert.deepEqual(actor, { id: 'developer_1', name: 'Dana Developer', role: 'developer_team', accessLevel: 'all' })
+  assert.equal((await f.recordActivity(actor, event({ recordId: 'o3' }))).ok, true)
+  const report = await f.getRecordActivityReport()
+  assert.equal(report.scope, 'All recorded dashboard activity')
+  assert.equal(report.byAgent[0].actor_id, 'developer_1')
+  assert.equal(report.byAgent[0].actor_name, 'Dana Developer')
+  assert.equal(report.byAgent[0].actor_role, 'developer_team')
+  f.setAdmin(null)
+  f.setStaff({ id: 'developer_1', name: 'Dana Developer', role: 'developer_team', accessLevel: 'limited' })
+  await assert.rejects(f.recordActivity(await f.getActivityActor(), event({ recordId: 'o3' })), error => error.status === 403)
+  await assert.rejects(f.getRecordActivityReport(), error => error.status === 403)
+  f.setStaff(alice)
+  assert.equal((await f.getRecordActivityReport()).events.length, 0)
+  await assert.rejects(f.recordActivity(alice, event({ accessLevel: 'all' })))
+  f.db.close()
+})
+
 test('identical retries insert once and return the original server timestamp and observed source status', async () => {
   const f = fixture(), input = event()
   const [first, second] = await Promise.all([f.recordActivity(alice, input), f.recordActivity(alice, input)])

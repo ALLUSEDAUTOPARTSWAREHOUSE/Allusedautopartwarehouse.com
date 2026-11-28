@@ -1,5 +1,6 @@
 import 'server-only'
 import { createHash, randomBytes } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import { createElement } from 'react'
 import StaffInviteEmail from '@/emails/staff-invite'
 import { pool } from '@/lib/db'
@@ -25,25 +26,32 @@ export async function ensureStaffInvitesTable() {
   await pool.query('CREATE INDEX IF NOT EXISTS staff_invites_staff_idx ON staff_invites (staff_id, created_at DESC)')
 }
 
-export async function createStaffInvite(staffId: string) {
-  await ensureStaffInvitesTable()
-  await pool.query('UPDATE staff_invites SET consumed_at = NOW() WHERE staff_id = $1 AND consumed_at IS NULL', [staffId])
+export async function createStaffInvite(staffId: string, client?: Pick<PoolClient, 'query'>) {
+  if (!client) await ensureStaffInvitesTable()
+  const database = client || pool
+  await database.query('UPDATE staff_invites SET consumed_at = NOW() WHERE staff_id = $1 AND consumed_at IS NULL', [staffId])
   const token = randomBytes(32).toString('base64url')
-  await pool.query(
+  await database.query(
     `INSERT INTO staff_invites (staff_id, token_hash, expires_at) VALUES ($1, $2, NOW() + ($3 || ' hours')::interval)`,
     [staffId, tokenDigest(token), String(INVITE_TTL_HOURS)])
   return token
 }
 
-export async function consumeStaffInvite(token: string, staffId: string) {
-  await ensureStaffInvitesTable()
-  const result = await pool.query(
+export async function consumeStaffInvite(token: string, staffId: string, client?: Pick<PoolClient, 'query'>) {
+  if (!client) await ensureStaffInvitesTable()
+  const database = client || pool
+  const result = await database.query(
     `UPDATE staff_invites SET consumed_at = NOW()
      WHERE staff_id = $1 AND token_hash = $2
        AND consumed_at IS NULL AND expires_at > NOW()
      RETURNING id`,
     [staffId, tokenDigest(token)])
   return result.rows.length === 1
+}
+
+export async function revokeStaffInvite(token: string, staffId: string, client?: Pick<PoolClient, 'query'>) {
+  if (!client) await ensureStaffInvitesTable()
+  await (client || pool).query('UPDATE staff_invites SET consumed_at=NOW() WHERE staff_id=$1 AND token_hash=$2 AND consumed_at IS NULL', [staffId, tokenDigest(token)])
 }
 
 export async function sendStaffInviteEmail(params: { email: string; name: string; inviteUrl: string }) {

@@ -1,0 +1,21 @@
+# Native CRM workspace
+
+The CRM uses the existing administration session and PostgreSQL database. It reads the original `public.leads` and `public.orders` records in place. It does not copy orders or leads into a second system or connect to an external CRM account.
+
+The contact index groups exact normalized emails. When a source record has no email, it uses phone digits; a record with neither remains separate under its source ID. This deliberately avoids fuzzy identity merges. A phone-only record and a record carrying an email can remain separate even when they describe the same person. Correct the source identity only after review. CRM contact keys reflect those current identifiers, so source identity corrections can change a derived key; historical task/note keys are not silently reassigned.
+
+## Available operations
+
+`GET /api/admin/crm` provides paginated contacts, leads, orders and tasks, with literal search, filtered list totals, current global summary counts and recorded lead pipeline stages. `GET /api/admin/crm/contacts/[key]` provides contact history, tasks and notes, capped at 100 items per section with explicit truncation flags. Exact source URLs open the corresponding order or quote ID in the existing dashboard.
+
+Authenticated administrators can create manual contacts that are not already represented by matching source email/phone data, assign a CRM owner, add notes, create follow-up tasks and update task status, ownership, title and due time. Manual contact creation requires a name and valid email or phone. Task owners must be active sales/support staff from the real directory. CRM ownership does not automatically change source-record assignments, and limited staff access remains governed by the existing assigned-record workspace.
+
+Task updates accept `expectedUpdatedAt` for stale-edit detection. A task source reference must belong to its selected contact. Task, note, manual contact and owner changes are committed with a `crm_events` audit row in the same transaction. The actor comes from the server session. Audit details contain record references and state/owner changes, not note bodies or freeform customer text. An unavailable audit table rolls back the mutation. An uncertain commit response requires refreshing the contact and task lists before retrying.
+
+The CRM does not send email, SMS or calls, approve refunds, change order status, or rewrite lead records. Lead/order pipeline changes use the existing audited follow-up surfaces. USD amounts use the same major units as the source commerce records; recorded paid/shipped/delivered totals are not reconciled accounting revenue. An overdue task means its saved due time has passed, not that a contractual service level was breached.
+
+## Setup and verification
+
+Review `scripts/crm.sql` and run `pnpm run migrate:crm` against the intended database after its existing commerce and staff schemas are ready. The migration creates only manual-contact, task, note, contact-owner and CRM-audit tables. It does not migrate or alter the original orders/leads. Missing required storage yields a useful 503 response instead of invented empty data.
+
+Apply the staff-access migration before granting all-access staff admission to this workspace. Runtime CRM handlers do not run migrations. All API responses are private and uncached; mutation requests require the current administrator session, same origin, bounded JSON and strict schemas. No live database operation or customer message is part of the local test workflow.

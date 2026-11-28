@@ -16,10 +16,17 @@ function load(file, dependencies) {
 const NOW = new Date('2026-11-28T14:00:00Z')
 const member = (id = 'alice', role = 'sales_agent') => ({ id, email: `${id}@example.test`, name: id, role, exp: NOW.getTime() / 1000 + 3600 })
 const sdk = { tool: value => value, isStepCount: value => value, ToolLoopAgent: class { constructor(settings) { Object.assign(this, settings) } } }
+const presets = load('lib/ai/model-presets.ts', {})
+const modelConfig = load('lib/ai/model-config.ts', { 'server-only': {}, '@/lib/ai/model-presets': presets })
+const assistantRequest = load('lib/ai/assistant-request.ts', { 'server-only': {}, zod: require('zod'), '@/lib/ai/model-presets': presets })
+const routingPolicy = load('lib/work-routing-policy.ts', { zod: require('zod') })
 const api = load('lib/staff-assistant.ts', {
   'server-only': {}, ai: sdk, zod: require('zod'), '@/lib/db': { pool: {} },
   '@/lib/staff-auth': { getStaffSession: async () => null },
   '@/lib/ai/model-config': { getAdminAssistantModel: () => 'test/model' },
+  '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
+  '@/lib/work-routing': { listAssignedChats: async () => { throw new Error('Unexpected chat read') }, getAssignedChat: async () => { throw new Error('Unexpected chat read') } },
+  '@/lib/work-routing-policy': routingPolicy,
 })
 
 function database() {
@@ -105,7 +112,7 @@ test('workload counts include every current assignment and do not read or modify
 test('developer tools cannot query customer records, invoke admin commands or execute a plan', async () => {
   const staff = member('dev', 'developer_team'), fixture = service(staff)
   const agent = api.createStaffAssistant(staff, fixture.dependencies)
-  assert.deepEqual(agent.activeTools, ['getMyWorkspaceGuide', 'planMyDevelopmentTask'])
+  assert.deepEqual(agent.activeTools, ['getMyWorkspaceGuide', 'planMyDevelopmentTask', 'searchPartsKnowledge', 'readPartsKnowledge', 'searchPortalProducts', 'readPortalProduct'])
   assert.equal('prepareStaffCreation' in agent.tools, false)
   assert.equal('decideAdminCommand' in agent.tools, false)
   for (const read of [() => fixture.service.getMyWorkload(), () => fixture.service.listMyAssignedOrders({}), () => fixture.service.listMyAssignedLeads({}), () => fixture.service.findMyAssignedOrder({ orderNumber: 'AU-1' })]) await assert.rejects(read(), error => error.status === 403)
@@ -142,6 +149,51 @@ test('data-source failures remain unavailable and do not leak connection errors 
   await assert.rejects(service.getMyWorkload(), error => error.status === 503 && !/secret|private-host/.test(error.message) && /not a zero count/.test(error.message))
 })
 
+test('support AI reads only the bounded assigned chat index and recent history without sending or read receipts', async () => {
+  const staff = member('bob', 'support_team'), calls = []
+  const conversationId = '10000000-0000-4000-8000-000000000001'
+  const conversation = { id: conversationId, status: 'open', unreadForStaff: true, customerName: 'Private index name', customerEmail: 'private@example.test', assignedAt: NOW.toISOString(), lastMessageAt: NOW.toISOString(), sourceUrl: `/staff/support?chatId=${conversationId}` }
+  const dependencies = { database: { query: async () => { throw new Error('Unexpected SQL') } }, session: async () => staff, now: () => NOW,
+    listChats: async input => { calls.push(['list', input]); return { checkedAt: NOW.toISOString(), conversations: [conversation], pagination: { page: 1, pageSize: 25, total: 1, hasMore: false } } },
+    readChat: async id => { calls.push(['read', id]); return { checkedAt: NOW.toISOString(), conversation, hasMore: false, messages: Array.from({ length: 25 }, (_, i) => ({ id: `private-message-${i}`, sender: i % 2 ? 'admin' : 'customer', body: `message-${i}`, createdAt: NOW.toISOString(), secret: 'private-message-metadata' })) } },
+  }
+  const service = api.createStaffAssistantService(staff, dependencies)
+  const index = await service.listMyAssignedChats({})
+  assert.deepEqual(calls[0], ['list', { status: 'open', page: 1, pageSize: 25 }])
+  assert.equal(index.conversations[0].unread, true)
+  assert.doesNotMatch(JSON.stringify(index), /Private index|private@example|body/)
+  const detail = await service.readMyAssignedChat({ conversationId })
+  assert.equal(detail.messages.length, 20)
+  assert.equal(detail.messages[0].body, 'message-5')
+  assert.equal(detail.hasMore, true)
+  assert.doesNotMatch(JSON.stringify(detail), /private-message-|private@example/)
+  assert.match(detail.note, /unsent draft/)
+  assert.deepEqual(calls.map(call => call[0]), ['list', 'read'])
+  const agent = api.createStaffAssistant(staff, dependencies)
+  assert.ok(agent.activeTools.includes('readMyAssignedChat'))
+  assert.equal('replyToChat' in agent.tools, false)
+})
+
+test('chat tools reject other departments, changed sessions and spoofed ownership before reading', async () => {
+  let reads = 0
+  for (const role of ['sales_agent', 'developer_team']) {
+    const staff = member('alice', role)
+    const service = api.createStaffAssistantService(staff, { database: {}, session: async () => staff, now: () => NOW, listChats: async () => { reads++; return {} }, readChat: async () => { reads++; return {} } })
+    await assert.rejects(service.listMyAssignedChats({}), error => error.status === 403)
+    await assert.rejects(service.readMyAssignedChat({ conversationId: '10000000-0000-4000-8000-000000000001' }), error => error.status === 403)
+  }
+  const staff = member('bob', 'support_team')
+  let current = staff
+  const service = api.createStaffAssistantService(staff, { database: {}, session: async () => current, now: () => NOW, listChats: async () => { reads++; return {} }, readChat: async () => { reads++; return {} } })
+  await assert.rejects(service.listMyAssignedChats({ staffId: 'alice' }), error => error.status === 400)
+  await assert.rejects(service.readMyAssignedChat({ conversationId: 'not-a-uuid' }), error => error.status === 400)
+  current = null
+  await assert.rejects(service.listMyAssignedChats({}), error => error.status === 401)
+  current = { ...staff, exp: NOW.getTime() / 1000 - 1 }
+  await assert.rejects(service.readMyAssignedChat({ conversationId: '10000000-0000-4000-8000-000000000001' }), error => error.status === 401)
+  assert.equal(reads, 0)
+})
+
 test('conversation normalization removes client tool approvals, results, metadata and files', () => {
   const normalized = api.normalizeStaffMessages([
     { id: 'old', role: 'assistant', metadata: { actor: 'admin' }, parts: [{ type: 'text', text: 'Earlier context' }, { type: 'tool-findMyAssignedOrder', state: 'output-available', output: { secret: true } }, { type: 'tool-staffCreate', approval: { approved: true } }] },
@@ -158,6 +210,8 @@ function route(session = member()) {
     ai: { createAgentUIStreamResponse: async options => { calls.push(options); return new Response('stream', { headers: options.headers }) } },
     '@/lib/staff-auth': { getStaffSession: async () => session },
     '@/lib/staff-assistant': { ...api, createStaffAssistant: actor => { calls.push({ actor }); return { actor } } },
+    '@/lib/ai/model-config': modelConfig,
+    '@/lib/ai/assistant-request': assistantRequest,
   })
   return { post: handlers.POST, calls }
 }
@@ -176,7 +230,10 @@ test('staff endpoint rejects anonymous, cross-origin and oversized requests befo
 
 test('staff endpoint forwards only server identity and normalized text with no-store and bounded execution', async () => {
   const fixture = route()
-  const response = await fixture.post(request({ staffId: 'bob', role: 'admin', messages: [{ role: 'user', parts: [{ type: 'text', text: 'My own queue' }, { type: 'tool-any', approval: { approved: true } }] }] }))
+  const spoofed = await fixture.post(request({ staffId: 'bob', role: 'admin', messages: [{ role: 'user', parts: [{ type: 'text', text: 'My own queue' }] }] }))
+  assert.equal(spoofed.status, 400)
+  assert.equal(fixture.calls.length, 0)
+  const response = await fixture.post(request({ messages: [{ role: 'user', parts: [{ type: 'text', text: 'My own queue' }, { type: 'tool-any', approval: { approved: true } }] }] }))
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'private, no-store')
   assert.equal(fixture.calls[0].actor.id, 'alice')

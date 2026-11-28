@@ -28,3 +28,9 @@ test('catalog loader returns no bundled records and replacement overlays only', 
  assert.equal(module.exports.loadBrandCatalog('mazda').count,1)
  assert.equal(module.exports.loadBrandCatalog('unknown'),null)
 })
+test('explicit publication applies to one reviewed record and explicit unpublish wins over replacement-upload eligibility', () => {
+ assert.equal(policy.isStorefrontProduct({source:'manual',updatedAt:'2026-11-28T00:00:00Z',publicationState:'published'}),true)
+ assert.equal(policy.isStorefrontProduct({source:'upload',updatedAt:'2026-11-28T00:00:00Z',publicationState:'unpublished'}),false)
+ assert.equal(policy.isStorefrontProduct({source:'upload',updatedAt:'2026-10-18T00:00:00Z',publicationState:'legacy'}),false)
+ assert.equal(policy.isStorefrontProduct({source:'manual',updatedAt:'2026-11-28T00:00:00Z',publicationState:'legacy'}),false)
+})

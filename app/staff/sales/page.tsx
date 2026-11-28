@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation"
 import { getAssignedWorkspace } from "@/lib/staff-workspace"
-import { getStaffSession } from "@/lib/staff-auth"
+import { getStaffSession, staffHome } from "@/lib/staff-auth"
 import { AssistantPanel } from "@/components/admin/assistant-panel"
 import { SalesWorkspace } from "@/components/staff/sales-workspace"
 
@@ -14,7 +14,7 @@ export default async function SalesWorkspacePage({
 }) {
   const staff = await getStaffSession()
   if (!staff) redirect("/staff/login")
-  if (staff.role !== "sales_agent") redirect(staff.role === "support_team" ? "/staff/support" : "/staff/developer")
+  if (staff.accessLevel === 'all' || staff.role !== "sales_agent") redirect(staffHome(staff.role, staff.accessLevel))
 
   const params = await searchParams
   const tab = params.tab === "customers" || params.tab === "quotes" ? params.tab : "orders"

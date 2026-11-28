@@ -4,28 +4,43 @@ Prepared on 28 November 2026 for the separate branch `feature/auapw-dashboard-ai
 
 ## What is implemented
 
-The assistant remains inside the existing AUAPW dashboard. The existing administrator assistant, `/admin/ai-workflows`, and staff portals share a reusable interface, with role-specific server endpoints and tools. The model still comes from `lib/ai/model-config.ts`; this change does not silently switch the configured provider.
+The assistant remains inside the existing AUAPW dashboard. The existing administrator assistant, `/admin/ai-workflows`, product editors, knowledge pages and staff portals share a reusable interface, with role-specific server endpoints and tools. The selector offers the deployment default, OpenAI GPT-4o mini, Claude Sonnet 4.5 and Claude Haiku 4.5 through the existing AI Gateway integration. Browser requests can select only these exact presets; changing a model never expands account permissions or tools. The default still comes from `lib/ai/model-config.ts`. See [ASSISTANT_MODELS.md](./ASSISTANT_MODELS.md).
 
 | Area | Working behavior in this change |
 | --- | --- |
-| Products | Catalog evidence, product and feed checks, copy suggestions, existing explicit catalog approval controls. |
+| Products | Storefront-style product editing, private drafts, exact inventory/publication links, price/gallery/stock changes, explicit publish/unpublish, and versioned publishing audit. |
 | Reports | Dated business/operations evidence and the new recorded-work report, with source and availability limits. |
 | Sales and leads | Lead/order recommendations, assigned staff work, exact record links, and recorded workflow outcomes. |
 | Orders | Recorded order lookup and audited status saves; source status remains distinct from staff-reported outcomes. |
-| Support | An assistant embedded in the support portal, restricted to the signed-in person's currently assigned order/lead data. |
+| Support | An assistant embedded in the support portal, restricted to the signed-in person's currently assigned order/lead data and, for support staff, exact assigned chat history. Human chat replies use an explicit send control. |
 | Buying, disputes and reputation | Separate guidance and draft preparation based on available facts. Supplier purchasing feeds, payment-dispute providers and public-review feeds are not connected by this PR. |
 | Content | Product/content drafting grounded in available catalog evidence; no automatic publication is claimed. |
-| Users | Saved staff-profile creation and role-change previews, explicit approval, session-version invalidation and command history. |
+| Parts knowledge | 27 starter guidance articles plus a managed FAQ/knowledge editor, private drafts, explicit publication, department audiences, brand/category search and read-only AI retrieval. |
+| Internal brand catalog | Published brand counts, searchable products and exact storefront-style product detail within the staff portal. Existing administrator brand pages open internal product editors. |
+| Users | Individual staff logins, Limited/All access, audited profile/password/invitation operations, saved AI role/access previews, live authorization and session/invite revocation. |
+| CRM | Native contact, lead, order and follow-up task indexes, exact source links, assigned CRM owners, contact notes and transactional change history. Original commerce records stay in place. |
+| Phone and email | JustCall call metadata and Resend sent/received/domain indexes with configuration status, explicit connection checks and pagination. |
+| Marketing | Recorded investment/expense ledger, separate multi-currency provider spend, Google/Meta account checks, automatic read-only spend sync, and reviewed existing-budget changes. |
+| Fulfillment | Assigned tracking updates, immutable shipment history, customer-visible timelines, default-off automatic email and a durable notification outbox with safe handling of uncertain results. |
+| Availability and assignment | Available/Away controls, session-bound visible-tab heartbeats, current workloads, audited automatic lead/order/chat assignment and assigned support-chat work. |
 | Development | Saved administrative development/regression/upgrade plans and staff planning guidance. Checks remain `not_run`; this dashboard runtime has no repository execution or deployment runner. |
 
-Administrative roles are separate from the three staff roles. The assistant cannot grant administrator access. Creating a staff directory profile does not create a password or send an invitation; use the existing staff invitation/credential flow afterwards. See [ADMIN_COMMAND_WORKFLOWS.md](./ADMIN_COMMAND_WORKFLOWS.md) for the complete command contract.
+Department and access level are separate. The three staff roles keep their assigned workspaces under Limited access. An explicitly reviewed All-access grant opens the full dashboard through that user's individual staff login; owner password operations remain owner-only. The AI can prepare an exact access preview but cannot approve it. Creating a staff directory profile does not create a password or send an invitation; use the separate credential/invitation action afterwards. See [STAFF_ACCESS.md](./STAFF_ACCESS.md) and [ADMIN_COMMAND_WORKFLOWS.md](./ADMIN_COMMAND_WORKFLOWS.md).
 
 ### Example dashboard commands
 
 - “Create a sales agent profile for [name] with email [email]. Show the exact preview for review.”
 - “Find the staff member with email [email], then prepare a role change to support team.”
+- “Prepare All access for staff ID [id], showing the exact permissions before I approve.”
+- “Show overdue CRM follow-ups and recorded lead stages, with source links and sample limits.”
+- “Report recorded investment, manual expenses and synchronized ad spend for [date range]. Keep currencies and overlapping cost sources separate.”
+- “Check the phone/email configuration and show the returned provider connection status.”
+- “Report shipment Auto mode, accepted notifications and updates needing review. Do not infer inbox delivery.”
 - “Show recorded opens, confirmed outcomes and unable-to-proceed outcomes by account, with timestamps and source links.”
 - “Review my assigned leads and suggest the next follow-up from the recorded facts.”
+- “Search the approved engine/transmission guidance for this question, then open the exact article and cite the internal source.”
+- “Show the Ford products recorded in our catalog. Identify missing fitment evidence before recommending a unit.”
+- “Report which sales and support users are available for automatic assignment and the current unassigned backlog.”
 - “Prepare a regression plan for the order-status workflow and show which checks have not run.”
 
 Examples require the operator to provide actual intended identities. They do not pre-create demonstration staff or customer records.
@@ -48,8 +63,15 @@ Use an isolated preview database first. The scripts use the `DATABASE_URL` alrea
 
 ```bash
 corepack pnpm install --frozen-lockfile
+corepack pnpm run migrate:staff-access
 corepack pnpm run migrate:admin-commands
 corepack pnpm run migrate:record-activity
+corepack pnpm run migrate:crm
+corepack pnpm run migrate:marketing-finance
+corepack pnpm run migrate:fulfillment
+corepack pnpm run migrate:product-editor
+corepack pnpm run migrate:work-routing
+corepack pnpm run migrate:knowledge
 corepack pnpm test
 corepack pnpm run lint
 corepack pnpm run typecheck
@@ -57,11 +79,17 @@ corepack pnpm run build
 corepack pnpm run test:production
 ```
 
-Review both SQL files before applying them to the intended environment. The activity migration creates activity storage, explicitly ensures the existing assignment table shape, and indexes staff assignment lookup, numeric lead-key joins and activity timelines. Orders reuse their existing text primary-key index. Index creation scans existing assignment/lead tables and should be scheduled appropriately for their size. The runner uses a transaction; these are ordinary indexes, not `CONCURRENTLY` builds.
+Review every SQL file before applying it to the intended environment. Existing commerce and staff schemas must already be ready. The staff-access migration adds Limited access by default and stops on duplicate normalized staff emails rather than deleting or merging identities. The activity migration creates activity storage, explicitly ensures the existing assignment table shape, and indexes staff assignment lookup, numeric lead-key joins and activity timelines. Orders reuse their existing text primary-key index. Index creation scans existing tables and should be scheduled appropriately for their size. The runners use transactions; these are ordinary indexes, not `CONCURRENTLY` builds.
 
-Existing commerce tables must already contain the documented status, notes, quote amount, customer status note, status history and update-time columns. The new audited save path does not perform a broad runtime invoice-token backfill. Apply the activity migration before enabling the new status-save code: unavailable audit storage deliberately prevents an unrecorded save. Neither migration was run against a live database during development.
+Existing commerce tables must already contain the documented status, notes, quote amount, customer status note, status history and update-time columns. The new audited save path does not perform a broad runtime invoice-token backfill. Apply the activity migration before enabling the new status-save code: unavailable audit storage deliberately prevents an unrecorded save. CRM, marketing and fulfillment have separate additive tables and audit storage. No migration was run against a live database during development.
 
 Configure the existing administrator/staff authentication, preview database, public URL and AI Gateway credentials in the intended environment. Do not give a preview deployment production write credentials merely to make a smoke test pass. The environment metadata response available during this review was truncated; it did not establish presence, absence or validity of the required AI Gateway production credential.
+
+See [COMMUNICATIONS.md](./COMMUNICATIONS.md), [NATIVE_CRM.md](./NATIVE_CRM.md), [MARKETING_FINANCE.md](./MARKETING_FINANCE.md), [FULFILLMENT.md](./FULFILLMENT.md), [PRODUCT_EDITOR.md](./PRODUCT_EDITOR.md), [WORK_ROUTING.md](./WORK_ROUTING.md) and [KNOWLEDGE_LIBRARY.md](./KNOWLEDGE_LIBRARY.md) for exact settings, request contracts and release checks. The new `.env.example` entries are placeholders, not credentials. Marketing automatic sync, automatic work assignment and shipment Auto mode default off. Fallback schedules run daily at 13:20 UTC for fulfillment, 13:25 UTC for routing and 13:35 UTC for marketing. A saved tracking event schedules an immediate attempt for its own queued email; eligible presence heartbeats and new-work events trigger bounded routing sweeps. Deployment, valid credentials and explicitly enabled settings are required before those jobs can operate.
+
+Available staff must explicitly choose Available, keep a dashboard tab visible, send a heartbeat within 90 seconds and have interacted within five minutes. The client sends timing and visibility signals, not keystroke contents or screenshots. The router assigns unassigned leads/orders to eligible sales users and chats to eligible support users by current workload, preserves existing owners and records each assignment. Presence is an availability signal, not proof of productivity or a physical screen being on.
+
+The knowledge library contains operational guidance, not an exhaustive licensed interchange database. Current catalog records supply saved prices and stock fields; an article cannot establish compatibility, unit mileage, a diagnosis, supplier availability, warranty eligibility or a delivery date. Sales/support drafts must reflect verified records. Managed company policies can be added through the editor and are visible to selected departments only after publication.
 
 ## Website and hosting findings
 
@@ -73,10 +101,10 @@ The earlier recovered Cloudflare staging bundle is a separate TanStack/Workers/D
 
 ## Verification and release boundary
 
-The untouched starting commit reproduced 8 failing tests out of 96. Outdated fixture imports/source assertions were repaired while preserving behavior assertions; new tests exercise staff assignment isolation, command ownership/expiry/staleness, record retries, exact links, transaction rollback, status auditing and production build sequencing. The full updated suite passes 171 tests. Repository lint passes with 0 errors and 32 existing advisory warnings.
+The untouched starting commit reproduced 8 failing tests out of 96. Outdated fixture imports/source assertions were repaired while preserving behavior assertions. The completed suite passes **418 tests with 0 failures**. Coverage includes live staff access/revocation, command ownership and approval, source status auditing, CRM, provider response validation, exact marketing amounts and concurrent budget handling, fulfillment outbox states, product draft/publication propagation and checkout freshness, multi-tab availability and concurrent assignment, assigned chat replies, private knowledge drafts, department retrieval, model selection and browser UI behavior. Repository lint passes with **0 errors and 31 advisory warnings**.
 
 The complete Eve + Next.js production build, generated route types and direct TypeScript check pass locally. The smoke test found that the previous web-only build omitted the Eve server output required by `next start`. `scripts/build-production.mjs` now builds Eve before Next.js outside Vercel; on Vercel, the existing `withEve` service graph retains its separate Eve build. A failed runtime build stops the pipeline. Generated runtime output is excluded from source control and lint.
 
-After that fix, both production servers started and all 16 HTTP smoke probes passed: login/health availability, admin/staff redirects, and HTTP 401 from protected administrative, activity, AI and Eve routes without credentials. The smoke process terminates both servers and records the results. It sends no cookies, authorization headers or model messages. Build-time warnings identify the lack of real authentication configuration in the local verification environment; no production secrets were copied into it. These checks do not establish that a live database migration, authenticated customer login, email delivery or model call succeeded.
+Both production servers started and all **43 HTTP smoke probes passed**: login/health availability, admin/staff redirects, and HTTP 401 from protected administrative, activity, AI, CRM, communications, marketing, fulfillment, routing, knowledge, internal catalog and Eve routes without credentials. The smoke process terminated both servers and recorded the results. It sent no cookies, authorization headers or model messages. Build-time warnings identify the lack of real authentication configuration in the local verification environment; no production secrets were copied into it. Database behavior tests use local SQLite fixtures with explicit PostgreSQL syntax/transaction adapters; they do not establish that the PostgreSQL migrations were applied successfully to a real environment. These checks also do not establish an authenticated production login, provider authentication, email delivery or live model response.
 
-The GitHub build verification workflow now runs regression tests, lint, generated route type checks, the complete production build and the production startup/authentication smoke test. All seven root-project workflows use Node 24, matching Eve's declared Node >=24 requirement, the Vercel project runtime, and the local Node 24.22.3 verification. This also supports the SQLite-backed access-control fixtures. Release still requires the reviewed migrations, correct environment configuration, an unblocked hosting account, and an authenticated preview smoke test with an authorized test identity. This change does not claim automatic purchases, refunds, customer messaging, content publication or self-deployment by AI.
+The GitHub build verification workflow runs regression tests, lint, generated route type checks, the complete production build and the production startup/authentication smoke test. All seven root-project workflows use Node 24, matching Eve's declared Node >=24 requirement, the Vercel project runtime, and the local Node 24.22.3 verification. This also supports the SQLite-backed access-control fixtures. Release still requires the reviewed migrations, correct environment configuration, an unblocked hosting account, and an authenticated preview smoke test with an authorized test identity. The implemented shipment email workflow sends only after configuration and explicit Auto mode enablement. No live customer messages, provider budget writes, financial transfers, purchases or refunds were executed by this development work. AI has no self-deployment or unrestricted execution capability.
