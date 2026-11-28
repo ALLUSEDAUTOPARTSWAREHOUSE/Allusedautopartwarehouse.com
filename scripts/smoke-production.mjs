@@ -2,6 +2,8 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { closeSync, mkdirSync, openSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
+import { request as httpRequest } from 'node:http'
+import { randomBytes } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
@@ -16,14 +18,48 @@ mkdirSync(output, { recursive: true })
 const log = openSync(resolve(output, 'runtime-smoke-server.log'), 'w')
 const origin = `http://127.0.0.1:${port}`
 const hasDatabase = Boolean(process.env.DATABASE_URL?.trim())
+const serverEnvironment = { ...process.env, NODE_ENV: 'production' }
+const injectedTestFixtures = []
+if (!(process.env.BETTER_AUTH_SECRET ?? process.env.ADMIN_SESSION_SECRET)?.trim()) {
+  serverEnvironment.BETTER_AUTH_SECRET = randomBytes(32).toString('hex')
+  injectedTestFixtures.push({ variable: 'BETTER_AUTH_SECRET', purpose: 'Fresh random session secret for local page initialization; value never printed or persisted.' })
+}
+const configuredAuthUrl = process.env.AUAPW_PUBLIC_URL ?? process.env.BETTER_AUTH_URL ?? process.env.VERCEL_PROJECT_PRODUCTION_URL ?? process.env.VERCEL_URL ?? process.env.URL ?? process.env.DEPLOY_PRIME_URL
+if (!configuredAuthUrl?.trim()) {
+  serverEnvironment.AUAPW_PUBLIC_URL = origin
+  serverEnvironment.BETTER_AUTH_URL = origin
+  injectedTestFixtures.push({ variable: 'AUAPW_PUBLIC_URL', purpose: 'Loopback origin for this local server only.', value: origin })
+  injectedTestFixtures.push({ variable: 'BETTER_AUTH_URL', purpose: 'Loopback origin for this local server only.', value: origin })
+}
 const server = spawn(process.execPath, [resolve(root, 'node_modules/next/dist/bin/next'), 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
-  cwd: root, env: { ...process.env, NODE_ENV: 'production' }, stdio: ['ignore', log, log], detached: process.platform !== 'win32',
+  cwd: root, env: serverEnvironment, stdio: ['ignore', log, log], detached: process.platform !== 'win32',
 })
 const stopped = once(server, 'exit')
-const report = { checkedAt: new Date().toISOString(), origin, mode: 'production', modelRequests: false, requestCredentials: 'none', serverEnvironment: 'Inherited current environment with NODE_ENV=production; probes send no cookies or Authorization header.', results: [], passed: false, serverStopped: false }
+const report = { checkedAt: new Date().toISOString(), origin, mode: 'production', modelRequests: false, requestCredentials: 'none', serverEnvironment: 'Inherited environment with NODE_ENV=production plus the explicitly listed child-process-only fixtures when local auth configuration is missing. Probes send no cookies or Authorization header.', injectedTestFixtures, liveSignInOrAccountsVerified: false, results: [], passed: false, serverStopped: false }
+async function requestProbe(url, options, host) {
+  if (!host) return fetch(url, options)
+  // Node's fetch drops a caller-supplied Host header. Use the native local HTTP
+  // client for the hostname routing probe so it tests the requested hostname.
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, { method: options.method, headers: options.headers, signal: options.signal }, response => {
+      const chunks = []
+      response.on('data', chunk => chunks.push(chunk))
+      response.on('error', reject)
+      response.on('end', () => {
+        const headers = new Headers()
+        for (const [name, value] of Object.entries(response.headers)) {
+          for (const entry of Array.isArray(value) ? value : value === undefined ? [] : [value]) headers.append(name, entry)
+        }
+        resolve(new Response(Buffer.concat(chunks), { status: response.statusCode, headers }))
+      })
+    })
+    request.on('error', reject)
+    request.end(options.body)
+  })
+}
 async function probe({ path, method = 'GET', expected, location, host, noindex = /^\/(?:admin|staff)(?:\/|$)/.test(path), canonical, includes = [], excludes = [] }) {
   try {
-    const response = await fetch(origin + path, { method, redirect: 'manual', headers: { origin, ...(host ? { host } : {}), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) }, ...(method === 'POST' ? { body: '{}' } : {}), signal: AbortSignal.timeout(10000) })
+    const response = await requestProbe(origin + path, { method, redirect: 'manual', headers: { origin, ...(host ? { host } : {}), ...(method === 'POST' ? { 'content-type': 'application/json' } : {}) }, ...(method === 'POST' ? { body: '{}' } : {}), signal: AbortSignal.timeout(10000) }, host)
     const actualLocation = response.headers.get('location')
     const robots = response.headers.get('x-robots-tag') || ''
     const body = await response.text()
@@ -60,7 +96,10 @@ try {
     { path: '/sign-in', expected: 200, noindex: true },
     { path: '/sign-up', expected: 200, noindex: true },
     { path: '/invoice/anonymous-smoke', expected: 404, noindex: true },
-    { path: '/', host: 'admin.allusedautopartswarehouse.com', expected: 307, location: '/admin', noindex: true },
+    // Next's config redirects do not retain custom response headers. Verify the
+    // destination and verify hostname-wide noindex on an actual HTML response.
+    { path: '/', host: 'admin.allusedautopartswarehouse.com', expected: 307, location: '/admin' },
+    { path: '/about', host: 'admin.allusedautopartswarehouse.com', expected: 200, noindex: true },
     { path: '/admin/login', expected: 200 },
     { path: '/staff/login', expected: 307, location: '/admin/login' },
     { path: '/admin/dashboard', expected: 307, location: '/admin/login' },
@@ -132,7 +171,7 @@ try {
   if (report.results.find(result => result.path === '/eve/v1/info')?.passed) {
     report.results.push(await probe({ path: '/eve/v1/session', method: 'POST', expected: 401 }))
   }
-  report.passed = report.results.length === 78 && report.results.every(result => result.passed)
+  report.passed = report.results.length === 79 && report.results.every(result => result.passed)
 } catch (error) {
   report.error = error.message
 } finally {
