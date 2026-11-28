@@ -23,6 +23,11 @@
       "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
     },
     {
+      "type": "d1",
+      "name": "IDENTITY",
+      "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+    },
+    {
       "environment": "production",
       "name": "STAGING",
       "service": "auapw-staging",
@@ -46,7 +51,7 @@
     }
   },
   "annotations": {
-    "workers/message": "AUAPW Cloudflare release: explicit native build commands, validated upload package, preserved portal workflows and existing runtime bindings."
+    "workers/message": "AUAPW manual team users: administrator-only create form, atomic create-only identity provisioning, required password change, duplicate protection and safe receipt recovery."
   },
   "keep_bindings": [
     "secret_text",

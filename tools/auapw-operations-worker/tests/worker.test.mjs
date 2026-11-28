@@ -16,6 +16,7 @@ const { default: worker, scheduledRun } = await import('data:text/javascript;bas
 
 const ORIGIN = 'https://portal.example';
 const TOKEN = 'a'.repeat(64);
+const USER_REQUEST_ID = '8cb1c072-c9cb-49e5-9a42-45542cd91e76';
 const USERS = {
   sales: { id: 'sales-1', name: 'Fixture Sales', email: 'sales@example.invalid', role: 'sales' },
   staff: { id: 'staff-1', name: 'Fixture Staff', email: 'staff@example.invalid', role: 'staff' },
@@ -108,6 +109,45 @@ test('anonymous requests cannot read any protected API or business table',async 
   }
   assert.equal(f.env.READ.queries.length,0);
   assert.equal(f.ops.prepare('SELECT count(*) n FROM events').get().n,0);
+});
+
+test('manual user creation and receipt routes require current administrator access before identity storage',async t=>{
+ const input={requestId:USER_REQUEST_ID,name:'Fixture Teammate',email:'new.fixture@example.invalid',role:'sales',password:'BlueCedar#42Sky!R'};
+ for(const actor of [null,USERS.sales,USERS.staff,USERS.manager,{...USERS.admin,is_active:0}]){
+  const f=fixture(actor);t.after(()=>f.close());let identityCalls=0;
+  f.env.IDENTITY={prepare(){identityCalls++;throw Error('Identity must not be queried');},batch(){identityCalls++;throw Error('Identity must not be mutated');}};
+  const expected=!actor||actor.is_active===0?401:403;
+  assert.equal((await f.call('/api/admin/users',{method:'POST',body:input})).response.status,expected);
+  assert.equal((await f.call('/api/admin/users/requests/'+USER_REQUEST_ID)).response.status,expected);
+  assert.equal(identityCalls,0);
+ }
+ for(const flag of ['mustChangePassword','mustEnrolTotp']){
+  const f=fixture(USERS.admin,{[flag]:true});t.after(()=>f.close());let calls=0;
+  f.env.IDENTITY={prepare(){calls++;throw Error('Identity denied');},batch(){calls++;}};
+  assert.equal((await f.call('/api/admin/users',{method:'POST',body:input})).response.status,403);
+  assert.equal((await f.call('/api/admin/users/requests/'+USER_REQUEST_ID)).response.status,403);
+  assert.equal(calls,0);
+ }
+});
+
+test('manual user creation enforces origin, CSRF, JSON and bounded requests before credential work',async t=>{
+ const f=fixture(USERS.admin);t.after(()=>f.close());let identityCalls=0;
+ f.env.IDENTITY={prepare(){identityCalls++;throw Error('Identity must not be queried');},batch(){identityCalls++;}};
+ const input={requestId:USER_REQUEST_ID,name:'Fixture Teammate',email:'new.fixture@example.invalid',role:'sales',password:'BlueCedar#42Sky!R'};
+ for(const options of [{origin:'https://other.example'},{origin:null},{csrf:false}])assert.equal((await f.call('/api/admin/users',{method:'POST',body:input,...options})).response.status,403);
+ assert.equal((await f.call('/api/admin/users',{method:'POST',body:input,headers:{'content-type':'text/plain'}})).response.status,415);
+ assert.equal((await f.call('/api/admin/users',{method:'POST',body:{...input,password:'x'.repeat(9000)}})).response.status,413);
+ assert.equal((await f.call('/api/admin/users',{method:'POST',body:{...input,actor:{id:'forged-admin'}}})).response.status,400);
+ assert.equal(identityCalls,0);
+});
+
+test('manual user capability and API explain missing identity storage without pretending creation succeeded',async t=>{
+ const f=fixture(USERS.admin);t.after(()=>f.close());
+ const meta=await f.call('/api/meta');assert.equal(meta.response.status,200);assert.equal(meta.data.userManagement.canCreate,false);assert.equal(meta.data.userManagement.storageReady,false);assert.equal(meta.data.capabilities.manualUserCreation,true);
+ const failed=await f.call('/api/admin/users',{method:'POST',body:{requestId:USER_REQUEST_ID,name:'Fixture Teammate',email:'new.fixture@example.invalid',role:'sales',password:'BlueCedar#42Sky!R'}});
+ assert.equal(failed.response.status,503);assert.equal(failed.data.code,'USER_STORAGE_UNAVAILABLE');assert.match(failed.data.error,/storage is not connected/);
+ assert.equal(f.source.prepare('SELECT count(*) n FROM users WHERE email=?').get('new.fixture@example.invalid').n,0);
+ assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='user_created'").get().n,0);
 });
 
 test('inactive accounts and inherited object-property role names cannot enter protected APIs',async t=>{

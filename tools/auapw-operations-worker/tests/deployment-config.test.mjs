@@ -20,6 +20,19 @@ test('same binding name cannot redirect operations writes to the source database
   assert.throws(() => validateDeploymentConfiguration(metadata, config, runtime), /OPS.database_id/);
 });
 
+test('identity provisioning cannot target another database or allow updates to existing accounts', () => {
+  for (const mutate of [
+    (metadata, config, runtime) => { metadata.bindings.find(binding => binding.name === 'IDENTITY').database_id = runtime.operationsDatabase.id; },
+    (metadata, config, runtime) => { config.d1_databases.find(binding => binding.binding === 'IDENTITY').database_id = runtime.operationsDatabase.id; },
+    (metadata, config, runtime) => { runtime.identityDatabase.existingAccountsMutable = true; },
+    (metadata, config, runtime) => { runtime.identityDatabase.insertTables.push('sessions'); },
+  ]) {
+    const values = fixture();
+    mutate(...values);
+    assert.throws(() => validateDeploymentConfiguration(...values), /IDENTITY.database_id|Existing identity accounts|Identity insert tables/);
+  }
+});
+
 test('Wrangler database and authentication service drift prevent packaging', () => {
   for (const mutate of [config => { config.d1_databases[0].database_id = 'wrong-db'; }, config => { config.services[0].service = 'wrong-sign-in'; }]) {
     const [metadata, config, runtime] = fixture();

@@ -11,13 +11,13 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
-  'reviews-providers.js', 'review-links-page.js',
+  'reviews-providers.js', 'review-links-page.js', 'team-users.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only
 // the generated modules would miss edits made after the last build.
 export const SOURCE_INPUT_NAMES = Object.freeze([
-  'src/ui.html', 'src/knowledge-ui.js', 'src/reviews-ui.js',
+  'src/ui.html', 'src/knowledge-ui.js', 'src/reviews-ui.js', 'src/users-ui.js', 'users-schema.sql',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs',
 ]);
@@ -51,7 +51,7 @@ export async function createUploadPackage(root) {
   requirePackage(Array.isArray(manifest.files), 'the module inventory is missing.');
   const names = manifest.files.map(file => file?.file);
   requirePackage(names.length === MODULE_NAMES.length && new Set(names).size === names.length
-    && MODULE_NAMES.every(name => names.includes(name)), 'the module inventory must contain each of the twelve reviewed modules exactly once.');
+    && MODULE_NAMES.every(name => names.includes(name)), `the module inventory must contain each of the ${MODULE_NAMES.length} reviewed modules exactly once.`);
 
   requirePackage(Array.isArray(manifest.sourceInputs), 'the source-input inventory is missing. Rebuild before packaging.');
   const inputNames = manifest.sourceInputs.map(file => file?.file);

@@ -39,11 +39,17 @@ export function validateDeploymentConfiguration(metadata, config, runtime) {
     { name: 'AI', type: 'ai' },
     { name: 'AI_QUEUE', type: 'queue', queue_name: runtime.queue },
     { name: 'READ', type: 'd1', database_id: runtime.sourceDatabase.id },
+    { name: 'IDENTITY', type: 'd1', database_id: runtime.identityDatabase?.id },
     { name: 'OPS', type: 'd1', database_id: runtime.operationsDatabase.id },
     { name: 'STAGING', type: 'service', service: runtime.authenticationService, environment: 'production' },
   ];
   requireConfig(runtime.sourceDatabase.id !== runtime.operationsDatabase.id, 'Source and operations databases must be separate.');
-  requireConfig(runtime.sourceDatabase.applicationWrites === false, 'Source database must remain read-only to this application.');
+  requireConfig(runtime.sourceDatabase.applicationWrites === false, 'The source READ binding must remain read-only for record queries.');
+  same(runtime.identityDatabase?.binding, 'IDENTITY', 'Identity binding');
+  same(runtime.identityDatabase?.id, runtime.sourceDatabase.id, 'Identity database must use the existing sign-in database');
+  same(runtime.identityDatabase?.createOnlyTeamUsers, true, 'Identity create-only boundary');
+  same(runtime.identityDatabase?.existingAccountsMutable, false, 'Existing identity accounts must not be updated');
+  same(runtime.identityDatabase?.insertTables, ['users', 'audit_log', 'portal_user_creation_requests'], 'Identity insert tables');
   for (const binding of expected) {
     for (const [label, bindings] of [['Upload', uploaded], ['Wrangler', configured]]) {
       const actual = bindings.get(binding.name);

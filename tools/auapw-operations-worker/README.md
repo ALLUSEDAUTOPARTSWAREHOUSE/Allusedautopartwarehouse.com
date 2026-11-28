@@ -38,7 +38,8 @@ private draft.
 | Binding | Purpose | Behavior in this portal |
 | --- | --- | --- |
 | `STAGING` | Existing staging Worker | Existing account/key sign-in, session checks, password and two-factor setup, throttling, renewal, and logout |
-| `READ` | Existing staging business database | Parameterized business-record reads; knowledge never queries or writes this binding |
+| `READ` | Existing staging business database | Application uses this binding only for parameterized business-record reads; knowledge never queries or writes it |
+| `IDENTITY` | Explicit alias of the existing authoritative staging database | Administrator-only, create-only team provisioning; inserts are limited to `users`, `audit_log`, and `portal_user_creation_requests` |
 | `OPS` | Operations database | Workflow activity, assignments, assistant jobs, settings, and the two new knowledge tables |
 | `AI` | Existing inference binding | Existing department-assistant configuration remains unchanged |
 | `AI_QUEUE` | Existing durable work queue | Existing bounded assistant-job execution and retry behavior |
@@ -48,6 +49,13 @@ two-factor setup blocks access. Mutations additionally require a same-origin
 request and the existing CSRF cookie/header pair. Browser-supplied account IDs
 or roles do not establish authority. Existing shared-key sessions retain their
 shared identity; individual attribution requires an individual staging account.
+
+`READ` and `IDENTITY` deliberately refer to the same existing staging database,
+while `OPS` remains a separate operations database. Their application paths have
+different responsibilities: record browsing remains read-only, and the identity
+path provisions new team accounts using the existing sign-in system's password
+format and security policy. It does not update or delete existing accounts,
+change their passwords or roles, or mutate source business records.
 
 Knowledge maps the existing Worker roles explicitly:
 
@@ -177,7 +185,7 @@ Next.js application; it is not the operations portal's Cloudflare build.
 `npm run package:cloudflare` at the repository root (or `npm run package` in this
 directory) rebuilds, checks syntax, and writes `dist/cloudflare-upload.json`
 and `dist/cloudflare-upload.json.gz`. The deterministic package includes the
-reviewed deployment metadata and exactly twelve JavaScript modules with byte
+reviewed deployment metadata and exactly thirteen JavaScript modules with byte
 counts and SHA-256 hashes. Packaging rejects missing or altered modules, stale
 source and generated-input fingerprints, and mismatched runtime configuration.
 The UI templates, canonical knowledge files, and build generators are included
@@ -189,9 +197,10 @@ metadata part and every `modules` entry using its `name`, `content`, and `type`.
 Upload to the reviewed existing Worker identity, preserve the supplied
 `keep_bindings`, and record the returned version and live `/health` result.
 
-The build generates the canonical reference module, embeds the native knowledge
-UI in the existing CSP-nonced page, checks the combined browser script, and copies
-twelve Worker modules into `dist/`. `dist/manifest.json` records their SHA-256
+The build generates the canonical reference module, embeds the knowledge,
+reviews, and manual-user UI in the existing CSP-nonced page, checks the combined
+browser script, and copies thirteen Worker modules into `dist/`.
+`dist/manifest.json` records their SHA-256
 hashes; `dist/deployment.json` contains the reviewed binding metadata. Generated
 `dist/`, `src/ui.js`, local environment files, and Wrangler state are ignored by
 Git. The generation source remains in version control.
@@ -216,7 +225,8 @@ retain authentication checks and `noindex` headers.
 
 The build checks both deployment files against `preserved-runtime.json` before
 generating any upload. It verifies the account, Worker, separate source and
-operations database IDs, sign-in service, assistant binding, durable queue and
+operations database IDs, the identity alias to the authoritative staging
+database, sign-in service, assistant binding, durable queue and
 consumer limits, cron schedule, compatibility flags, and log/trace configuration.
 A matching binding name alone is insufficient. A mismatched resource or optional
 variable value stops packaging.
@@ -250,7 +260,7 @@ live application.
 
 The intended rollout order is: preserve the prior bundle; verify OPS identity;
 apply the reviewed additive knowledge schema to OPS if it is absent; build and
-test; deploy the twelve-module bundle with the reviewed existing bindings; then verify public
+test; deploy the thirteen-module bundle with the reviewed existing bindings; then verify public
 health, anonymous denial, and an authorized role-specific knowledge workflow.
 Unauthenticated health alone does not verify private authoring or the deployed
 database schema. No migration or deployment is run by build, test, generation,
@@ -263,6 +273,81 @@ Each archived module matches its original manifest. The archive contains no
 database exports, runtime logs, or environment files. A code rollback can leave
 the additive knowledge tables in place, preserving saved work for a corrected
 release.
+
+## Manual team users
+
+Administrators see **Create user manually** on the dashboard and in
+**Team & users** at `/admin#/admin/users`. The form creates an individual account
+that can sign in through the existing staging authentication service and receive
+assigned work. The button is unavailable to other roles; administrators see a
+disabled control when identity storage or its required schema is not ready.
+The server independently checks the current administrator session, role,
+same-origin request, and CSRF token.
+
+The form accepts:
+
+- Full name: 2–120 characters.
+- Work email: up to 254 characters.
+- Team role: `sales`, `staff`, `manager`, or `admin`; the default is `sales`.
+- Temporary password: 12–200 characters, with confirmation in the browser and
+  the existing password-quality policy enforced by the server.
+
+Creation is strictly create-only. An email already present in the identity
+database, including a case variant, is rejected. No existing account is merged,
+re-enabled, assigned a different role, or given a new password by this feature.
+New accounts are active and require a password change at first sign-in. Any
+required authenticator enrollment follows the existing sign-in policy; the
+current `require_2fa_sales` setting controls the sales-account requirement.
+
+New users must first open
+[AUAPW account sign-in](https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/login),
+sign in with the original temporary password, and complete the required
+[account security setup](https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security).
+They can then return to the operations portal. The form and Team & users
+directory both show this first-sign-in guidance.
+
+### Identity storage and migration
+
+`IDENTITY` explicitly targets the existing `auapw-staging-db` database,
+`36f60d0a-38dd-41ea-bfe2-8f54fb99a54b`, which is also used by the staging
+authentication service. Apply the additive `users-schema.sql` to this existing
+identity database before enabling creation. **Do not apply it to OPS.**
+The migration creates only `portal_user_creation_requests` and its actor/time
+index; it does not alter existing users, passwords, roles, business records, or
+authentication settings.
+
+The creation path performs a single atomic batch of inserts into `users`,
+`audit_log`, and `portal_user_creation_requests`. The request receipt belongs
+beside the authoritative account so a saved user, audit event, and recoverable
+acknowledgment are committed together. The permitted insert tables and exact
+identity database are declared in `preserved-runtime.json` and checked during
+packaging.
+
+### Submission recovery and credentials
+
+`POST /api/admin/users` accepts an administrator's request UUID, name, email,
+role, and temporary password. `GET /api/admin/users/requests/:requestId`
+recovers that administrator's saved result without repeating a mutation.
+Receipts contain the created user and required security setup, never the
+temporary password or password hash.
+
+The browser clears the temporary password after handing the explicit submission
+to the API. It never stores passwords in browser storage, rendered HTML
+attributes, retained creation state, or recovery requests. Interrupted saves
+offer a read-only status check. If no receipt is found, an administrator may
+explicitly re-enter the password using the original request ID and unchanged
+account details; the browser does not automatically repeat POST.
+
+A recovered or duplicate receipt explicitly states that the user was already
+created and the password from the original submission is unchanged. A password
+re-entered during recovery must not be represented as having replaced it.
+Closing the form, signing out, or losing permission clears the retained UI
+state; stale responses cannot update a different administrator's form.
+
+Creating a user does not automatically send an invitation email. Share the
+original sign-in details through the approved secure channel. A specifically
+requested one-off test invitation is handled separately through Gmail; it is
+not an automated portal email or evidence that invitation delivery is configured.
 
 ## Manual leads and orders
 
