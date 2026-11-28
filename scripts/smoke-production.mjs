@@ -15,6 +15,7 @@ if (process.env.VERCEL || process.env.EVE_DEV === '1') throw new Error('Run this
 mkdirSync(output, { recursive: true })
 const log = openSync(resolve(output, 'runtime-smoke-server.log'), 'w')
 const origin = `http://127.0.0.1:${port}`
+const hasDatabase = Boolean(process.env.DATABASE_URL?.trim())
 const server = spawn(process.execPath, [resolve(root, 'node_modules/next/dist/bin/next'), 'start', '--hostname', '127.0.0.1', '--port', String(port)], {
   cwd: root, env: { ...process.env, NODE_ENV: 'production' }, stdio: ['ignore', log, log], detached: process.platform !== 'win32',
 })
@@ -52,6 +53,7 @@ try {
     { path: '/sitemap.xml', expected: 200, includes: ['https://www.allusedautopartswarehouse.com/parts-guides'], excludes: ['/admin', '/staff', '/account', '/brands/acura/'] },
     { path: '/sitemaps/not-a-brand', expected: 404 },
     { path: '/sitemaps/acura?page=0', expected: 400 },
+    { path: '/api/chat/parts', expected: hasDatabase ? 200 : 503, includes: [hasDatabase ? '"source":"published_catalog"' : '"code":"CATALOG_UNAVAILABLE"'], excludes: hasDatabase ? [] : ['"hits"', '"popular"'] },
     { path: '/about', expected: 200, canonical: 'https://www.allusedautopartswarehouse.com/about' },
     { path: '/used-engines', expected: 200, canonical: 'https://www.allusedautopartswarehouse.com/used-engines' },
     { path: '/account/login', expected: 200, noindex: true },
@@ -130,7 +132,7 @@ try {
   if (report.results.find(result => result.path === '/eve/v1/info')?.passed) {
     report.results.push(await probe({ path: '/eve/v1/session', method: 'POST', expected: 401 }))
   }
-  report.passed = report.results.length === 77 && report.results.every(result => result.passed)
+  report.passed = report.results.length === 78 && report.results.every(result => result.passed)
 } catch (error) {
   report.error = error.message
 } finally {
