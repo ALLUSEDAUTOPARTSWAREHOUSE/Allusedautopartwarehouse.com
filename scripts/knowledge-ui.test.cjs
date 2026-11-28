@@ -231,6 +231,7 @@ test('staff and admin pages authenticate before parsing exact records and embed 
     'next/link': { __esModule: true, default: 'Link' }, 'next/navigation': { redirect(url) { throw Error(`redirect:${url}`) }, notFound() { throw Error('not-found') } },
     '@/lib/staff-auth': { getStaffSession: async () => staff }, '@/lib/admin-auth': { getAdminSession: async () => admin }, '@/lib/brand-catalog': { BRAND_DIRECTORY: brands },
     '@/components/knowledge/knowledge-library': { KnowledgeLibrary: 'Library' }, '@/components/knowledge/knowledge-manager': { KnowledgeManager: 'Manager' }, '@/components/knowledge/portal-catalog': { PortalCatalog: 'Catalog', PortalProductDetail: 'Product' },
+    '@/lib/knowledge-policy': policy, '@/components/knowledge/knowledge-history': { KnowledgeHistory: 'History' }, '@/components/knowledge/knowledge-upload': { KnowledgeUploadPanel: 'Upload' },
     '@/components/admin/assistant-panel': { AssistantPanel: 'Assistant' }, 'lucide-react': { BookOpen: 'BookOpen', Car: 'Car', PencilLine: 'PencilLine' }, 'react/jsx-runtime': { jsx, jsxs: jsx },
   }
   const knowledge = compile('app/staff/knowledge/page.tsx', dependencies)

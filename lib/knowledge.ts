@@ -7,7 +7,7 @@ import { getStaffSession, type StaffSession } from '@/lib/staff-auth'
 import { BRAND_DIRECTORY } from '@/lib/brand-catalog'
 import { KNOWLEDGE_STARTERS } from '@/lib/knowledge-starters'
 import { PortalAccessError, requirePortalEmployee, verifyPortalEmployee, type PortalEmployee } from '@/lib/portal-employee'
-import { knowledgeMutationSchema, knowledgeSearchSchema, knowledgeValuesSchema, type KnowledgeAdminSearchResult, type KnowledgeArticle, type KnowledgeDocument, type KnowledgeMutationResult, type KnowledgeSearchResult, type KnowledgeStarter, type KnowledgeValues } from '@/lib/knowledge-policy'
+import { inKnowledgeCollection, knowledgeHistorySchema, knowledgeMutationSchema, knowledgeSearchSchema, knowledgeValuesSchema, type KnowledgeAdminSearchResult, type KnowledgeArticle, type KnowledgeDocument, type KnowledgeHistoryResult, type KnowledgeMutationResult, type KnowledgeRevision, type KnowledgeSearchResult, type KnowledgeStarter, type KnowledgeValues } from '@/lib/knowledge-policy'
 
 type Row = Record<string, unknown>
 type Dependencies = { database: Pick<Pool, 'query' | 'connect'>; admin: () => Promise<AdminSession | null>; staff: () => Promise<StaffSession | null>; starters?: KnowledgeStarter[]; now?: () => Date }
@@ -72,6 +72,7 @@ export function createKnowledgeService(deps: Dependencies) {
     const query = input.q.toLowerCase(), offset = (input.page - 1) * 20
     const matching = starters.filter(item => (person.administrator || item.audience.includes(person.role as (typeof item.audience)[number]))
       && (!input.brand || !item.brand || item.brand === input.brand) && (!input.category || item.category === input.category) && (!input.partType || item.partType === input.partType)
+      && inKnowledgeCollection(item, input.collection)
       && (!query || `${item.title} ${item.summary} ${item.content}`.toLowerCase().includes(query)))
     const builtin = matching.slice(offset, offset + 21).map(item => builtinArticle(item, person)), room = 21 - builtin.length
     let managed: KnowledgeArticle[] = [], storageReady = true
@@ -82,8 +83,9 @@ export function createKnowledgeService(deps: Dependencies) {
           AND ($1::text IS NULL OR a.published_values->>'title' ILIKE $1 OR a.published_values->>'summary' ILIKE $1 OR a.published_values->>'content' ILIKE $1)
           AND ($2::text IS NULL OR a.published_values->>'brand' IS NULL OR a.published_values->>'brand'=$2)
           AND ($3::text IS NULL OR a.published_values->>'category'=$3) AND ($4::text IS NULL OR a.published_values->>'partType'=$4)
+          AND ($9='all' OR ($9='faq' AND LOWER(a.published_values->>'title') LIKE 'faq:%') OR ($9='rebuttal' AND a.published_values->>'category'='sales_objections') OR ($9='history' AND a.published_values->>'category' IN ('part_history','customer_history')))
         ORDER BY a.published_at DESC,a.id LIMIT $7 OFFSET $8`,
-      [input.q ? searchPattern(input.q) : null, input.brand || null, input.category || null, input.partType || null, person.administrator, person.role, Math.max(0, room), Math.max(0, offset - matching.length)])
+      [input.q ? searchPattern(input.q) : null, input.brand || null, input.category || null, input.partType || null, person.administrator, person.role, Math.max(0, room), Math.max(0, offset - matching.length), input.collection])
       managed = rows.map(row => managedArticle(row, person))
     } catch (error) {
       if (['42P01', '42703'].includes(errorCode(error))) storageReady = false
@@ -123,7 +125,8 @@ export function createKnowledgeService(deps: Dependencies) {
         WHERE ($1::text IS NULL OR COALESCE(draft_values,published_values)->>'title' ILIKE $1 OR COALESCE(draft_values,published_values)->>'summary' ILIKE $1)
           AND ($2::text IS NULL OR COALESCE(draft_values,published_values)->>'brand' IS NULL OR COALESCE(draft_values,published_values)->>'brand'=$2)
           AND ($3::text IS NULL OR COALESCE(draft_values,published_values)->>'category'=$3) AND ($4::text IS NULL OR COALESCE(draft_values,published_values)->>'partType'=$4)
-        ORDER BY updated_at DESC,id LIMIT 21 OFFSET $5`, [input.q ? searchPattern(input.q) : null, input.brand || null, input.category || null, input.partType || null, (input.page - 1) * 20])
+          AND ($6='all' OR ($6='faq' AND LOWER(COALESCE(draft_values,published_values)->>'title') LIKE 'faq:%') OR ($6='rebuttal' AND COALESCE(draft_values,published_values)->>'category'='sales_objections') OR ($6='history' AND COALESCE(draft_values,published_values)->>'category' IN ('part_history','customer_history')))
+        ORDER BY updated_at DESC,id LIMIT 21 OFFSET $5`, [input.q ? searchPattern(input.q) : null, input.brand || null, input.category || null, input.partType || null, (input.page - 1) * 20, input.collection])
       return { articles: rows.slice(0, 20).map(row => {
         const doc = document(row), content = doc.draft || doc.values
         return { id: doc.id, version: doc.version, status: doc.status, hasDraft: Boolean(doc.draft), title: content.title, summary: content.summary, category: content.category, partType: content.partType, brand: content.brand, sourceLabel: content.sourceLabel, updatedAt: doc.updatedAt, publishedAt: doc.publishedAt }
@@ -141,13 +144,17 @@ export function createKnowledgeService(deps: Dependencies) {
     let client: PoolClient | undefined, committing = false, failed = true
     try {
       client = await database.connect(); await client.query('BEGIN')
-      await verifyPortalEmployee(client, person, true)
       await client.query('SELECT pg_advisory_xact_lock(815232, 1)')
+      if (person.source === 'owner') {
+        if (!Number.isSafeInteger(person.sessionVersion) || (person.sessionVersion ?? -1) < 0) throw new PortalAccessError('Your administrator session version could not be verified. Sign in again.', 401, 'ACCESS_CHANGED')
+        const current = (await client.query('SELECT session_version FROM public.admin_security_settings WHERE id=1 FOR SHARE')).rows[0]
+        if (!current || Number(current.session_version) !== person.sessionVersion) throw new PortalAccessError('Owner credentials changed while this request was waiting. Sign in again.', 401, 'ACCESS_CHANGED')
+      } else await verifyPortalEmployee(client, person, true)
       const previous = (await client.query('SELECT actor_id,payload_hash,response_json FROM public.knowledge_events WHERE id=$1', [input.requestId])).rows[0]
       if (previous) {
         if (previous.actor_id !== person.id || previous.payload_hash !== payloadHash) throw new KnowledgeError('This request ID belongs to a different knowledge action.', 409, 'REQUEST_CONFLICT')
         await client.query('COMMIT'); failed = false
-        return { ...(json(previous.response_json) as KnowledgeMutationResult), duplicate: true }
+        return { ...(json(previous.response_json) as KnowledgeMutationResult), requestId: input.requestId, intent: input.intent, duplicate: true }
       }
       const id = input.articleId || randomUUID()
       const current = (await client.query('SELECT id,status,draft_values,published_values,revision,created_at,updated_at,published_at FROM public.knowledge_articles WHERE id=$1 FOR UPDATE', [id])).rows[0]
@@ -166,7 +173,7 @@ export function createKnowledgeService(deps: Dependencies) {
       }
       const next = document((await client.query('SELECT id,status,draft_values,published_values,revision,created_at,updated_at,published_at FROM public.knowledge_articles WHERE id=$1', [id])).rows[0])
       const message = input.intent === 'publish' ? 'Published for the selected departments.' : input.intent === 'unpublish' ? 'Unpublished. Staff search and AI retrieval can no longer read this article.' : 'Private draft saved. Published guidance is unchanged.'
-      const result = { document: next, message }
+      const result = { document: next, message, requestId: input.requestId, intent: input.intent }
       await client.query(`INSERT INTO public.knowledge_events(id,article_id,actor_id,actor_email,actor_name,actor_role,intent,payload_hash,previous_version,next_version,response_json)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11::jsonb)`, [input.requestId, id, person.id, person.email, person.name, person.role, input.intent, payloadHash, before?.version || null, next.version, JSON.stringify(result)])
       committing = true; await client.query('COMMIT'); failed = false
@@ -177,7 +184,29 @@ export function createKnowledgeService(deps: Dependencies) {
       return failure(error)
     } finally { client?.release(failed) }
   }
-  return { searchKnowledge, getKnowledgeArticle, getKnowledgeDocument, listKnowledgeDocuments, mutateKnowledge }
+  async function getKnowledgeHistory(raw: unknown = {}): Promise<KnowledgeHistoryResult> {
+    await actor(true)
+    const parsed = knowledgeHistorySchema.safeParse(raw)
+    if (!parsed.success) throw new KnowledgeError('Choose a valid article and history page.')
+    const { articleId, page } = parsed.data
+    try {
+      if (articleId && !(await database.query('SELECT id FROM public.knowledge_articles WHERE id=$1', [articleId])).rows.length) throw new KnowledgeError('Managed article not found.', 404, 'KNOWLEDGE_NOT_FOUND')
+      const { rows } = await database.query(`SELECT id,article_id,actor_id,actor_email,actor_name,actor_role,intent,previous_version,next_version,response_json,created_at FROM public.knowledge_events
+        WHERE ($1::uuid IS NULL OR article_id=$1) ORDER BY created_at DESC,id DESC LIMIT 21 OFFSET $2`, [articleId || null, (page - 1) * 20])
+      const events: KnowledgeRevision[] = rows.slice(0, 20).map(row => {
+        const stored = json(row.response_json) as KnowledgeMutationResult | null, doc = stored?.document
+        if (!doc || doc.id !== String(row.article_id) || doc.version !== row.next_version || !/^[a-f0-9]{64}$/.test(doc.version)
+          || doc.origin !== 'managed' || !['draft', 'published', 'unpublished'].includes(doc.status)
+          || !['create_draft', 'save_draft', 'publish', 'unpublish'].includes(String(row.intent))
+          || !knowledgeValuesSchema.safeParse(doc.values).success || (doc.draft !== null && !knowledgeValuesSchema.safeParse(doc.draft).success)) {
+          throw new KnowledgeError('A saved history snapshot needs an administrator storage review.', 503, 'KNOWLEDGE_HISTORY_INVALID')
+        }
+        return { id: String(row.id), articleId: String(row.article_id), actor: { id: String(row.actor_id), name: String(row.actor_name), email: String(row.actor_email), role: String(row.actor_role) }, intent: row.intent as KnowledgeRevision['intent'], previousVersion: row.previous_version ? String(row.previous_version) : null, nextVersion: String(row.next_version), createdAt: iso(row.created_at), document: doc }
+      })
+      return { events, articleId: articleId || null, page, pageSize: 20, hasMore: rows.length > 20, checkedAt: now().toISOString() }
+    } catch (error) { return failure(error) }
+  }
+  return { searchKnowledge, getKnowledgeArticle, getKnowledgeDocument, listKnowledgeDocuments, mutateKnowledge, getKnowledgeHistory }
 }
 
-export const { searchKnowledge, getKnowledgeArticle, getKnowledgeDocument, listKnowledgeDocuments, mutateKnowledge } = createKnowledgeService({ database: pool, admin: getAdminSession, staff: getStaffSession })
+export const { searchKnowledge, getKnowledgeArticle, getKnowledgeDocument, listKnowledgeDocuments, mutateKnowledge, getKnowledgeHistory } = createKnowledgeService({ database: pool, admin: getAdminSession, staff: getStaffSession })

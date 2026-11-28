@@ -136,7 +136,8 @@ test('partial and stale evidence is labeled without replacing source timestamps 
   assert.match(html, /Partial evidence/)
   assert.match(html, /last verified snapshot remains below and may be stale/)
   assert.match(html, /Nov 28, 2026/)
-  assert.match(html, /Unavailable<\/td>/)
+  assert.match(html, /aria-label="Review quote requests on 2026-08-30"[^>]*>Unavailable<\/summary>/)
+  assert.match(html, /quote source could not be read for this report\. No zero count is inferred/)
   assert.match(analyticsMarkup(sample, { strip: true, error: new helpers.AnalyticsRequestError('Refresh interrupted.') }), /Partial source coverage/)
 })
 
@@ -148,6 +149,80 @@ test('source text is escaped and unsafe evidence paths do not become clickable',
   assert.match(html, /&lt;script&gt;/)
   assert.doesNotMatch(html, /<script>|href="\/admin\/\\/)
   assert.match(html, /Evidence link unavailable/)
+})
+
+function expandedTree(node) {
+  if (Array.isArray(node)) return node.map(expandedTree)
+  if (!node || typeof node !== 'object') return node
+  if (typeof node.type === 'function') return expandedTree(node.type(node.props))
+  return { ...node, props: { ...node.props, children: expandedTree(node.props?.children) } }
+}
+function treeNodes(tree, type) {
+  if (Array.isArray(tree)) return tree.flatMap(node => treeNodes(node, type))
+  if (!tree || typeof tree !== 'object') return []
+  return [...(tree.type === type ? [tree] : []), ...treeNodes(tree.props?.children, type)]
+}
+function treeText(tree) {
+  if (Array.isArray(tree)) return tree.map(treeText).join(' ')
+  if (tree == null || typeof tree === 'boolean') return ''
+  return typeof tree === 'object' ? treeText(tree.props?.children) : String(tree)
+}
+function evidenceTree(data) {
+  const module = load('components/admin/analytics-client.tsx', {
+    'next/link': { default: Link },
+    '@/components/admin/analytics-report-state': { useAnalyticsReport: () => ({ report: data, loading: false, error: null, refresh: async () => assert.fail('Opening evidence must not start any request') }) },
+    '@/components/admin/assistant-panel': { AssistantPanel: () => null },
+  })
+  return expandedTree(module.AnalyticsClient({ days: data.window.days }))
+}
+
+test('every daily, demand and opportunity table value opens native keyboard evidence or an actual internal source', () => {
+  const tree = evidenceTree(report()), bodies = treeNodes(tree, 'tbody')
+  assert.equal(bodies.length, 3)
+  const counts = [450, 7, 6]
+  for (let index = 0; index < bodies.length; index++) {
+    const cells = [...treeNodes(bodies[index], 'th'), ...treeNodes(bodies[index], 'td')]
+    assert.equal(cells.length, counts[index])
+    for (const cell of cells) {
+      const evidence = treeNodes(cell, 'details').find(node => node.props['data-analytics-evidence'])
+      if (evidence) {
+        const trigger = treeNodes(evidence, 'summary')[0]
+        assert.match(trigger.props['aria-label'], /^Review /); assert.match(trigger.props.className, /focus-visible/)
+        assert.match(treeText(evidence), /Read-only analytics evidence/)
+        assert.match(treeText(evidence), /cannot be edited here/)
+        assert.match(treeText(evidence), /America\/Chicago/)
+        assert.equal(trigger.props.onClick, undefined, 'Native disclosure does not run a mutation or refresh')
+      } else assert.ok(treeNodes(cell, 'a').some(link => helpers.analyticsEvidencePath(link.props.href)), treeText(cell))
+    }
+  }
+  assert.equal(treeNodes(tree, 'input').length + treeNodes(tree, 'textarea').length + treeNodes(tree, 'select').length, 0)
+  assert.equal(treeNodes(tree, 'a').some(link => link.props.target === '_blank'), false)
+})
+
+test('daily drilldowns retain exact recorded money, unavailable quote counts and honest broader source index links', () => {
+  const sample = report(); sample.revenue.data.daily = [{ day: '2026-11-27', orders: 2, paidOrders: 1, paidOrderValue: '9007199254740993123.45', quotes: null }]
+  const tree = evidenceTree(sample), body = treeNodes(tree, 'tbody')[0], proof = treeNodes(body, 'details').filter(node => node.props['data-analytics-evidence'])
+  assert.equal(proof.length, 5)
+  assert.match(treeText(proof[3]), /\$9,007,199,254,740,993,123\.45/)
+  assert.match(treeText(proof[3]), /not profit or reconciled cash/)
+  assert.match(treeText(proof[4]), /Unavailable/); assert.match(treeText(proof[4]), /No zero count is inferred/)
+  assert.ok(proof.every(node => /without a day filter/.test(treeText(node))))
+  assert.ok(treeNodes(body, 'a').every(link => ['/admin/orders', '/admin/quotes'].includes(link.props.href)))
+  assert.match(treeText(body), /2026-11-27/)
+})
+
+test('group forecasts and repeat-buyer evidence retain exact source links and never become editable predictions', () => {
+  const sample = report(); sample.demand.data.groups[0].changePercent = null
+  const tree = evidenceTree(sample), bodies = treeNodes(tree, 'tbody')
+  const forecastCell = treeNodes(bodies[1], 'td').find(cell => treeNodes(cell, 'details').some(node => String(node.props['data-analytics-evidence']).startsWith('28-day demand baseline')))
+  assert.ok(forecastCell); assert.match(treeText(forecastCell), /56.*requests/)
+  assert.match(treeText(forecastCell), /statistical baseline/); assert.match(treeText(forecastCell), /not an inventory target, guaranteed sale or model confidence score/)
+  assert.match(treeText(forecastCell), /Historical status changes are not stored/)
+  assert.ok(treeNodes(forecastCell, 'a').every(link => link.props.href === sample.demand.data.groups[0].sourceUrl))
+  assert.match(treeText(bodies[1]), /No prior baseline/); assert.match(treeText(bodies[1]), /No percentage is inferred/)
+  assert.ok(treeNodes(bodies[2], 'a').every(link => link.props.href === '/admin/quotes?recordId=78'))
+  assert.match(treeText(bodies[2]), /not a settlement or delivery date/)
+  assert.match(treeText(bodies[2]), /does not send a message, reserve stock or create an order/)
 })
 
 function hookHarness(handler) {
@@ -212,7 +287,7 @@ test('a window change aborts the older request and ignores its late response', a
 })
 
 test('Intelligence navigation is grouped once and new mobile entries do not shift existing palette indices', () => {
-  const sidebar = load('components/admin/admin-sidebar.tsx', { 'next/link': { default: Link }, 'next/navigation': { usePathname: () => '/admin/analytics' } })
+  const sidebar = load('components/admin/admin-sidebar.tsx', { '@/components/admin/portal-logo': load('components/admin/portal-logo.tsx'), 'next/link': { default: Link }, 'next/navigation': { usePathname: () => '/admin/analytics' } })
   const html = renderToStaticMarkup(sidebar.AdminSidebar({ email: 'owner@example.test' }))
   assert.equal((html.match(/>Intelligence<\/h2>/g) || []).length, 1)
   for (const href of ['/admin/analytics', '/admin/crm', '/admin/crm-sync', '/admin/content-studio', '/admin/ai-chat', '/admin/operations-center']) assert.equal((html.match(new RegExp(`href="${href}"`, 'g')) || []).length, 1)

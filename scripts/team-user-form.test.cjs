@@ -159,7 +159,7 @@ test('rejected delete and activation requests preserve the user and show server 
   assert.equal(elements(ui.render(), 'article').length, 1)
   assert.match(text(ui.render()), /User changed; refresh first/)
   assert.equal(ui.requests[1].payload.expectedUpdatedAt, alice.updatedAt)
-  await ui.action('Deactivate Alice')
+  await ui.action('Review status for Alice'); await ui.action('Deactivate Alice')
   assert.equal(elements(ui.render(), 'article').length, 1)
   assert.match(text(ui.render()), /Status update rejected/)
   assert.equal(ui.requests[2].payload.status, 'inactive')
@@ -254,7 +254,7 @@ test('profile security edits refresh revoked invitation status and clear a stale
       ? invitation({ status: 'revoked', message: 'This setup link was revoked after the role changed.' })
       : invitation() }] })
   })
-  await ui.load(); await ui.action('Deactivate Alice')
+  await ui.load(); await ui.action('Review status for Alice'); await ui.action('Deactivate Alice')
   assert.match(text(ui.render()), /Previous status action rejected/)
   assert.ok(elements(ui.render(), 'Badge').some(node => text(node) === 'Pending'))
   ui.openEdit(); ui.change('role', 'finance_team'); await ui.submit()
@@ -263,4 +263,56 @@ test('profile security edits refresh revoked invitation status and clear a stale
   assert.equal(elements(ui.render(), 'Badge').some(node => text(node) === 'Pending'), false)
   assert.doesNotMatch(text(ui.render()), /Previous status action rejected/)
   assert.equal(ui.requests.some(request => request.url.includes('/invite')), false)
+})
+
+test('every displayed user field opens its exact review or edit control without sending a mutation', async () => {
+  const ui = uiHarness(() => response({ staff: [{ ...alice, invitation: invitation() }] }))
+  await ui.load()
+  const fields = [
+    ['Edit name for Alice', 'name'], ['Edit email for Alice', 'email'], ['Edit phone for Alice', 'phone'],
+    ['Edit title for Alice', 'title'], ['Edit department role for Alice', 'role'], ['Edit department name for Alice', 'department'],
+    ['Edit internal notes for Alice', 'notes'], ['Edit access for Alice', 'access'], ['Review permissions for Alice', 'access'],
+    ['Review invitation for Alice', 'invitation'], ['Review status for Alice', 'status'],
+    ['Review user id for Alice', 'audit'], ['Review created for Alice', 'audit'], ['Review updated for Alice', 'audit'],
+  ]
+  for (const [label, focus] of fields) {
+    const control = elements(ui.render(), 'button').find(node => node.props['aria-label'] === label)
+    assert.ok(control, label); assert.equal(control.props.type, 'button'); assert.match(control.props.className, /focus-visible/)
+    await ui.action(label)
+    assert.equal(elements(ui.render(), 'Dialog')[0].props.open, true)
+    const content = elements(ui.render(), 'DialogContent')[0]
+    let selected, focused = false, prevented = false
+    content.props.ref.current = { querySelector(selector) { selected = selector; return { focus() { focused = true } } } }
+    content.props.onOpenAutoFocus({ preventDefault() { prevented = true } })
+    assert.equal(selected, `[data-user-field="${focus}"]`); assert.equal(focused, true); assert.equal(prevented, true)
+    elements(ui.render(), 'Button').find(node => text(node) === 'Cancel').props.onClick()
+  }
+  assert.equal(ui.requests.filter(request => request.method).length, 0)
+})
+
+test('cancel discards unsaved user details and opening invitation or audit fields never grants access or sends mail', async () => {
+  const ui = uiHarness(() => response({ staff: [{ ...alice, invitation: invitation() }] }))
+  await ui.load(); await ui.action('Edit email for Alice'); ui.change('email', 'unsaved@example.test'); ui.chooseAll()
+  elements(ui.render(), 'Button').find(node => text(node) === 'Cancel').props.onClick()
+  await ui.action('Edit email for Alice')
+  assert.equal(elements(ui.render(), 'Input').find(node => node.props.name === 'email').props.value, alice.email)
+  assert.equal(elements(ui.render(), 'input').find(node => node.props.value === 'limited').props.checked, true)
+  elements(ui.render(), 'Button').find(node => text(node) === 'Cancel').props.onClick()
+  await ui.action('Review invitation for Alice')
+  assert.match(text(ui.render()), /opening this section does not send an email/)
+  elements(ui.render(), 'Button').find(node => text(node) === 'Cancel').props.onClick()
+  await ui.action('Review user id for Alice')
+  assert.match(text(ui.render()), /cannot be edited as profile values/)
+  assert.equal(elements(ui.render(), 'Input').some(node => ['id', 'createdAt', 'updatedAt'].includes(node.props.name)), false)
+  assert.equal(ui.requests.filter(request => request.method).length, 0)
+})
+
+test('department tabs filter the actual user cards and preserve the new-user role default', async () => {
+  const users = [alice, { ...alice, id: 'staff-buyer', name: 'Buyer', email: 'buyer@example.test', role: 'buying_team' }]
+  const ui = uiHarness(() => response({ staff: users })); await ui.load()
+  const tab = elements(ui.render(), 'button').find(node => node.props['aria-pressed'] !== undefined && text(node).includes('Buying Team'))
+  tab.props.onClick()
+  assert.equal(elements(ui.render(), 'article').length, 1); assert.match(text(elements(ui.render(), 'article')[0]), /Buyer/)
+  ui.openCreate(); assert.equal(elements(ui.render(), 'select').find(node => node.props.name === 'role').props.value, 'buying_team')
+  assert.equal(ui.requests.filter(request => request.method).length, 0)
 })

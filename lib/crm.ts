@@ -3,22 +3,25 @@ import { createHash, randomUUID } from 'node:crypto'
 import type { Pool, PoolClient } from 'pg'
 import { pool } from '@/lib/db'
 import { getAdminSession } from '@/lib/admin-auth'
+import { getStaffSession } from '@/lib/staff-auth'
 import { crmContactCtes } from '@/lib/crm-identity'
 import type { CrmDataScope } from '@/lib/crm-sync-policy'
 import {
-  crmContactKeySchema, crmCreateRequestSchema, crmQuerySchema, crmUpdateRequestSchema, crmDataScopeSchema,
-  type CrmContact, type CrmContactDetail, type CrmLead, type CrmNote, type CrmOrder, type CrmSnapshot, type CrmTask,
+  crmContactKeySchema, crmCreateContactSchema, crmCreateRequestSchema, crmQuerySchema, crmUpdateRequestSchema, crmDataScopeSchema, crmTaskIdSchema,
+  type CrmContact, type CrmContactDetail, type CrmLead, type CrmManualContact, type CrmNote, type CrmOrder, type CrmSnapshot, type CrmTask, type CrmTaskDetail,
 } from '@/lib/crm-policy'
 
 type Row = Record<string, unknown>
-type CrmActor = { email: string; source?: 'owner' | 'staff'; staffId?: string; name?: string }
+type CrmActor = { email: string; source?: 'owner' | 'staff'; staffId?: string; name?: string; staffRole?: string; sessionVersion?: number }
 type QueryClient = Pick<PoolClient, 'query'>
 export class CrmError extends Error {
   constructor(message: string, readonly status = 400, readonly code = 'INVALID_CRM_REQUEST') { super(message); this.name = 'CrmError' }
 }
 const CONTACT_CTE = crmContactCtes('operational')
-const CONTACT_FROM = `contacts c LEFT JOIN crm_alias_owners a ON a.contact_key=c.contact_key LEFT JOIN public.staff_members owner ON owner.id=a.staff_id`
-const CONTACT_FIELDS = 'c.*,a.staff_id AS owner_id,owner.name AS owner_name'
+const CONTACT_FROM = `contacts c LEFT JOIN crm_alias_owners a ON a.contact_key=c.contact_key LEFT JOIN public.staff_members owner ON owner.id=a.staff_id LEFT JOIN public.crm_contacts m ON m.id::text=c.manual_id`
+const MANUAL_FIELDS = `m.name AS manual_name,m.email AS manual_email,m.phone AS manual_phone,m.company AS manual_company,
+  to_char(m.updated_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS manual_updated_at`
+const CONTACT_FIELDS = `c.*,a.staff_id AS owner_id,owner.name AS owner_name,${MANUAL_FIELDS}`
 const TASK_FROM = 'public.crm_tasks t LEFT JOIN public.staff_members owner ON owner.id=t.owner_staff_id'
 const TASK_FIELDS = 't.*,owner.name AS owner_name'
 const SCOPED_TASK_FROM = 'scoped_tasks t LEFT JOIN public.staff_members owner ON owner.id=t.owner_staff_id'
@@ -29,10 +32,19 @@ const actorId = (actor: CrmActor) => actor.source === 'staff' ? actor.staffId! :
 const actorName = (actor: CrmActor) => actor.name || actor.email.trim().toLowerCase()
 const sourceUrl = (type: string, id: string) => `/admin/${type === 'order' ? 'orders' : 'quotes'}?recordId=${encodeURIComponent(id)}`
 const like = (value: string) => value ? `%${value.replace(/[\\%_]/g, '\\$&')}%` : null
-const contact = (row: Row): CrmContact => ({
-  key: String(row.contact_key), name: String(row.name), email: scalar(row.email), phone: scalar(row.phone), company: scalar(row.company), manual: Boolean(row.manual),
-  ownerId: scalar(row.owner_id), ownerName: scalar(row.owner_name), ordersCount: Number(row.orders_count), leadsCount: Number(row.leads_count), paidTotal: Number(row.paid_total), lastActivity: nullableIso(row.last_activity),
-})
+const normalizeVersion = (value: string) => value.replace(/(?:\.(\d+))?Z$/, (_, fraction = '') => `.${fraction.padEnd(6, '0')}Z`)
+const identityKey = (type: 'email' | 'phone', value: string) => `${type}:${createHash('md5').update(value).digest('hex')}`
+const manualContact = (row: Row): CrmManualContact | null => row.manual_id && row.manual_updated_at ? {
+  id: String(row.manual_id), name: String(row.manual_name), email: scalar(row.manual_email), phone: scalar(row.manual_phone), company: scalar(row.manual_company), updatedAt: String(row.manual_updated_at),
+} : null
+const contact = (row: Row): CrmContact => {
+  const manual = manualContact(row), hasSource = Number(row.orders_count) > 0 || Number(row.leads_count) > 0
+  return {
+    key: String(row.contact_key), name: String(row.name), email: scalar(row.email), phone: scalar(row.phone), company: scalar(row.company), manual: Boolean(row.manual),
+    ownerId: scalar(row.owner_id), ownerName: scalar(row.owner_name), ordersCount: Number(row.orders_count), leadsCount: Number(row.leads_count), paidTotal: Number(row.paid_total), lastActivity: nullableIso(row.last_activity),
+    manualId: manual?.id || null, manualUpdatedAt: manual?.updatedAt || null, manualValues: manual, origin: row.manual ? hasSource ? 'mixed' : 'manual' : 'source',
+  }
+}
 const lead = (row: Row): CrmLead => ({ id: String(row.id), contactKey: String(row.contact_key), reference: `Quote #${row.id}`, part: String(row.part || ''), status: String(row.status), quoteAmount: row.quote_amount === null ? null : Number(row.quote_amount), createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), sourceUrl: sourceUrl('quote', String(row.id)) })
 const order = (row: Row): CrmOrder => ({ id: String(row.id), contactKey: String(row.contact_key), orderNumber: String(row.ordernumber), status: String(row.status), totalAmount: Number(row.totalamount), createdAt: iso(row.createdat), updatedAt: iso(row.updatedat), sourceUrl: sourceUrl('order', String(row.id)) })
 const task = (row: Row): CrmTask => ({
@@ -83,6 +95,19 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
     if (actor.source !== 'staff') return
     const { rows } = await client.query('SELECT email,status,access_level FROM public.staff_members WHERE id=$1 FOR SHARE', [actor.staffId])
     if (!rows[0] || rows[0].status !== 'active' || rows[0].access_level !== 'all' || String(rows[0].email).trim().toLowerCase() !== actor.email) throw new CrmError('Your dashboard access changed. Sign in again.', 401, 'AUTH_REVOKED')
+  }
+  async function assertContactEditor(client: QueryClient, actor: CrmActor) {
+    if (!Number.isSafeInteger(actor.sessionVersion) || (actor.sessionVersion ?? -1) < 0) throw new CrmError('Your administrator credential version could not be verified. Sign in again.', 401, 'AUTH_REVOKED')
+    if (actor.source !== 'staff') {
+      const current = (await client.query('SELECT session_version FROM public.admin_security_settings WHERE id=1 FOR SHARE')).rows[0]
+      if (!current || Number(current.session_version) !== actor.sessionVersion) throw new CrmError('Owner credentials changed while the request was waiting. Sign in again.', 401, 'AUTH_REVOKED')
+      return
+    }
+    const { rows } = await client.query(`SELECT s.email,s.name,s.role,s.status,coalesce(to_jsonb(s)->>'access_level','limited') AS access_level,c.session_version
+      FROM public.staff_members s JOIN public.staff_credentials c ON c.staff_id=s.id WHERE s.id=$1 FOR SHARE OF s,c`, [actor.staffId])
+    const current = rows[0]
+    if (!current || String(current.email).trim().toLowerCase() !== actor.email || current.role !== actor.staffRole || current.status !== 'active' || current.access_level !== 'all' || Number(current.session_version) !== actor.sessionVersion) throw new CrmError('Your administrator access changed. Sign in again.', 401, 'AUTH_REVOKED')
+    actor.name = String(current.name || current.email)
   }
   async function getContact(client: QueryClient, key: string, scope: CrmDataScope = 'operational') {
     const { rows } = await client.query<Row>(`${crmContactCtes(scope)} SELECT ${CONTACT_FIELDS} FROM ${CONTACT_FROM} WHERE c.contact_key=CASE WHEN EXISTS(SELECT 1 FROM contacts WHERE contact_key=$1) THEN $1 ELSE coalesce((SELECT canonical_key FROM contact_aliases WHERE original_contact_key=$1),$1) END`, [key])
@@ -147,10 +172,24 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
       return { requestedKey: key, resolution: { requestedKey: key, canonicalKey: current.key, alias: key !== current.key, reason: key === current.key ? 'source_key' : 'current_unique_alias' }, scope, contact: current, leads: leads.rows.slice(0, 100).map(lead), orders: orders.rows.slice(0, 100).map(order), tasks: tasks.rows.slice(0, 100).map(task), notes: notes.rows.slice(0, 100).map(note), checkedAt: new Date().toISOString(), limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: leads.rows.length > 100, orders: orders.rows.length > 100, tasks: tasks.rows.length > 100, notes: notes.rows.length > 100 } }
     } catch (error) { return storageError(error) }
   }
+  async function getCrmTask(rawId: string, rawScope: unknown = 'operational'): Promise<CrmTaskDetail> {
+    await requireCrmAdministrator()
+    const id = parse(crmTaskIdSchema, rawId), scope = parse(crmDataScopeSchema, rawScope)
+    try {
+      const { rows } = await database.query<Row>(`${crmContactCtes(scope)} SELECT ${TASK_FIELDS} FROM ${SCOPED_TASK_FROM} WHERE t.id=$1`, [id])
+      if (!rows[0]) throw new CrmError('CRM task not found in the selected data scope.', 404, 'CRM_TASK_NOT_FOUND')
+      return { task: task(rows[0]), checkedAt: new Date().toISOString(), scope }
+    } catch (error) { return storageError(error) }
+  }
   async function createCrmItem(raw: unknown) {
     const actor = await requireCrmAdministrator(), input = parse(crmCreateRequestSchema, raw)
     return transaction(async client => {
-      await assertActor(client, actor)
+      // Contact creation and correction share the matching lock, so two different
+      // stable keys cannot claim the same new identity concurrently.
+      if (input.action === 'create_contact') {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('auapw-crm-sync',0))")
+        await assertContactEditor(client, actor)
+      } else await assertActor(client, actor)
       if (input.action === 'create_contact') {
         const email = input.contact.email || null, phone = input.contact.phone || null, digits = phone?.replace(/\D/g, '') || null
         const key = `${email ? 'email' : 'phone'}:${createHash('md5').update(email || digits!).digest('hex')}`
@@ -193,6 +232,47 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
   async function updateCrmItem(raw: unknown) {
     const actor = await requireCrmAdministrator(), input = parse(crmUpdateRequestSchema, raw)
     return transaction(async client => {
+      if (input.action === 'update_contact') {
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended('auapw-crm-sync',0))")
+        // Recheck the verified individual/owner credential after every possible
+        // lock wait, using this transaction rather than re-entering the pool.
+        await assertContactEditor(client, actor)
+        const existing = await client.query<Row>(`SELECT m.id::text AS manual_id,m.contact_key,${MANUAL_FIELDS}
+          FROM public.crm_contacts m WHERE m.id=$1 FOR UPDATE OF m`, [input.id])
+        const before = manualContact(existing.rows[0] || {})
+        if (!before) throw new CrmError('The exact manual CRM contact was not found. Source contacts must be edited in their original workspace.', 404, 'CRM_CONTACT_NOT_FOUND')
+        if (normalizeVersion(before.updatedAt) !== normalizeVersion(input.expectedUpdatedAt)) throw new CrmError('This manual contact changed after it was loaded. Refresh and review its current values before saving.', 409, 'CRM_CONTACT_STALE')
+        const key = String(existing.rows[0].contact_key), current = await getContact(client, key, 'all')
+        const source = (await client.query<Row>(`${crmContactCtes('all')} SELECT effective_contact_key,saved_contact_key,effective_is_test FROM crm_identity_records WHERE record_type='contact' AND record_id=$1`, [input.id])).rows[0]
+        if (current.manualId !== input.id || !source || source.effective_contact_key !== key || (source.saved_contact_key && source.saved_contact_key !== key)) throw new CrmError('This manual contact has an existing shared or redirected identity. Review its matching evidence before editing; no history was moved.', 409, 'CRM_IDENTITY_REVIEW_REQUIRED')
+        const after = parse(crmCreateContactSchema, {
+          name: input.patch.name ?? before.name,
+          email: input.patch.email ?? before.email ?? '', phone: input.patch.phone ?? before.phone ?? '', company: input.patch.company ?? before.company ?? '',
+        })
+        const fields = ['name', 'email', 'phone', 'company'] as const
+        const changedFields = fields.filter(field => (before[field] || '') !== (after[field] || ''))
+        if (!changedFields.length) return { success: true as const, contact: current, manual: before, changed: false, sourceRecordsChanged: false as const, rekeyed: false as const }
+        const oldEmail = (before.email || '').trim().toLowerCase(), newEmail = after.email || ''
+        const oldPhone = (before.phone || '').replace(/\D/g, ''), newPhone = (after.phone || '').replace(/\D/g, '')
+        const changedEmail = newEmail !== oldEmail ? newEmail || null : null, changedPhone = newPhone !== oldPhone ? newPhone || null : null
+        if (changedEmail || changedPhone) {
+          const conflict = await client.query<Row>(`${crmContactCtes('all')} SELECT record_type,record_id FROM crm_identity_records r
+            WHERE r.record_type IN ('order','quote','contact','chat') AND NOT(r.record_type='contact' AND r.record_id=$1)
+              AND (($2::text IS NOT NULL AND r.email_norm=$2) OR ($3::text IS NOT NULL AND r.phone_norm=$3)
+                OR ($6::text IS NOT NULL AND (r.base_contact_key=$6 OR r.effective_contact_key=$6))
+                OR ($7::text IS NOT NULL AND (r.base_contact_key=$7 OR r.effective_contact_key=$7)))
+              AND (r.effective_contact_key<>$4 OR r.record_type='contact' OR r.effective_is_test<>$5) LIMIT 1`,
+          [input.id, changedEmail, changedPhone, key, Boolean(source.effective_is_test), changedEmail ? identityKey('email', changedEmail) : null, changedPhone ? identityKey('phone', changedPhone) : null])
+          if (conflict.rows[0]) throw new CrmError('That email or phone is already associated with another source identity. Review matching evidence instead of merging or overwriting contacts.', 409, 'CRM_IDENTITY_CONFLICT')
+        }
+        const saved = await client.query<Row>(`UPDATE public.crm_contacts AS m SET name=$2,email=$3,phone=$4,company=$5,
+          updated_at=GREATEST(clock_timestamp(),updated_at+INTERVAL '1 microsecond')
+          WHERE m.id=$1 RETURNING m.id::text AS manual_id,${MANUAL_FIELDS}`, [input.id, after.name, after.email || null, after.phone || null, after.company || null])
+        const manual = manualContact(saved.rows[0] || {})
+        if (!manual) throw new CrmError('The manual contact save could not be confirmed. Refresh before retrying.', 409, 'CRM_CONTACT_NOT_SAVED')
+        await audit(client, actor, 'contact_updated', key, input.id, { changedFields, sourceRecordsChanged: false, rekeyed: false })
+        return { success: true as const, contact: await getContact(client, key, 'all'), manual, changed: true, sourceRecordsChanged: false as const, rekeyed: false as const }
+      }
       await assertActor(client, actor)
       const existing = await client.query<Row>('SELECT * FROM public.crm_tasks WHERE id=$1 FOR UPDATE', [input.id])
       const before = existing.rows[0]
@@ -208,8 +288,14 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
       return { success: true as const, task: task(saved.rows[0]) }
     })
   }
-  return { requireCrmAdministrator, getCrmSnapshot, getCrmContact, createCrmItem, updateCrmItem }
+  return { requireCrmAdministrator, getCrmSnapshot, getCrmContact, getCrmTask, createCrmItem, updateCrmItem }
 }
 
-const service = createCrmService({ database: pool, session: getAdminSession })
-export const { requireCrmAdministrator, getCrmSnapshot, getCrmContact, createCrmItem, updateCrmItem } = service
+const service = createCrmService({ database: pool, session: async () => {
+  const session = await getAdminSession()
+  if (session?.source !== 'staff') return session
+  const staff = await getStaffSession()
+  if (!staff || staff.id !== session.staffId || staff.email !== session.email || staff.role !== session.staffRole || staff.accessLevel !== 'all') return null
+  return { ...session, sessionVersion: staff.sessionVersion }
+} })
+export const { requireCrmAdministrator, getCrmSnapshot, getCrmContact, getCrmTask, createCrmItem, updateCrmItem } = service

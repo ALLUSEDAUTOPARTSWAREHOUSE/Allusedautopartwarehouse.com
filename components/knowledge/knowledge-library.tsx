@@ -4,11 +4,11 @@ import { useState, type FormEvent } from 'react'
 import Link from 'next/link'
 import useSWR from 'swr'
 import { BookOpen, ChevronLeft, ChevronRight, FileText, PencilLine, RefreshCw, Search } from 'lucide-react'
-import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_LABELS, type KnowledgeArticle, type KnowledgeSearchResult } from '@/lib/knowledge-policy'
+import { KNOWLEDGE_CATEGORIES, KNOWLEDGE_CATEGORY_LABELS, type KnowledgeArticle, type KnowledgeCollection, type KnowledgeSearchResult } from '@/lib/knowledge-policy'
 import { isKnowledgeArticle, portalButton, portalDate, portalInput, portalRequest, roleLabels } from './portal-helpers'
 
 type Filter = { q: string; brand: string; partType: string; category: string }
-type Props = { mode: 'admin' | 'staff'; articleId?: string | null; brands: Array<{ slug: string; label: string }>; initialBrand?: string }
+type Props = { mode: 'admin' | 'staff'; articleId?: string | null; brands: Array<{ slug: string; label: string }>; initialBrand?: string; collection?: KnowledgeCollection }
 
 async function readLibrary(url: string): Promise<KnowledgeSearchResult> {
   const value = await portalRequest(url) as KnowledgeSearchResult
@@ -27,15 +27,17 @@ async function readArticle(url: string): Promise<KnowledgeArticle> {
   return value.article
 }
 
-export function KnowledgeLibrary({ mode, articleId = null, brands, initialBrand = '' }: Props) {
+export function KnowledgeLibrary({ mode, articleId = null, brands, initialBrand = '', collection = 'all' }: Props) {
   const [draft, setDraft] = useState<Filter>({ q: '', brand: initialBrand, partType: '', category: '' })
   const [filter, setFilter] = useState<Filter>({ q: '', brand: initialBrand, partType: '', category: '' })
   const [page, setPage] = useState(1)
   const params = new URLSearchParams({ page: String(page) })
+  if (collection !== 'all') params.set('collection', collection)
   for (const [key, value] of Object.entries(filter)) if (value) params.set(key, value)
   const { data, error, isLoading, isValidating, mutate } = useSWR(`/api/knowledge?${params}`, readLibrary, { shouldRetryOnError: false, keepPreviousData: false })
   const current = error ? null : data
   const base = mode === 'admin' ? '/admin/knowledge' : '/staff/knowledge'
+  const articleHref = (id: string) => `${base}?${new URLSearchParams({ articleId: id, ...(collection !== 'all' ? { collection } : {}), ...(initialBrand ? { brand: initialBrand } : {}) })}`
   function search(event: FormEvent) { event.preventDefault(); setFilter({ ...draft, q: draft.q.trim() }); setPage(1) }
 
   return <section className="space-y-5" aria-label="Published parts knowledge">
@@ -54,10 +56,10 @@ export function KnowledgeLibrary({ mode, articleId = null, brands, initialBrand 
           <div className={`grid gap-3 ${articleId ? '' : 'md:grid-cols-2 xl:grid-cols-3'}`}>
             {current.articles.map(article => <article key={article.id} className={`rounded-xl border bg-card p-5 ${articleId === article.id ? 'border-primary' : 'border-border'}`}>
               <div className="flex flex-wrap gap-2 text-[11px] font-medium"><span className="rounded-full bg-primary/10 px-2 py-1 text-primary">{KNOWLEDGE_CATEGORY_LABELS[article.category]}</span><span className="rounded-full bg-muted px-2 py-1 text-muted-foreground">{article.origin === 'builtin' ? 'Starter guidance' : 'Published by administrator'}</span></div>
-              <h2 className="mt-3 text-base font-semibold leading-6"><Link href={`${base}?articleId=${encodeURIComponent(article.id)}`} className="hover:text-primary hover:underline">{article.title}</Link></h2>
+              <h2 className="mt-3 text-base font-semibold leading-6"><Link href={articleHref(article.id)} className="hover:text-primary hover:underline">{article.title}</Link></h2>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">{article.summary || 'Open this article to review its guidance and source.'}</p>
               <p className="mt-3 text-xs text-muted-foreground">{article.brand ? brands.find(brand => brand.slug === article.brand)?.label || article.brand : 'General brand guidance'} · {article.partType === 'general' ? 'All part types' : article.partType === 'engine' ? 'Engine' : 'Transmission'}</p>
-              <Link href={`${base}?articleId=${encodeURIComponent(article.id)}`} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-primary"><BookOpen className="size-4" aria-hidden="true" />Read in portal</Link>
+              <Link href={articleHref(article.id)} className="mt-4 inline-flex items-center gap-2 text-sm font-semibold text-primary"><BookOpen className="size-4" aria-hidden="true" />Read in portal</Link>
             </article>)}
           </div>
           {!current.articles.length ? <p className="rounded-xl border border-border bg-card p-6 text-sm text-muted-foreground">No published articles matched these filters. Clear a filter or ask an administrator to review the missing guidance.</p> : null}
@@ -81,6 +83,6 @@ export function KnowledgeArticleView({ id, mode, brands }: { id: string; mode: '
     <p className="mt-4 flex items-start gap-2 rounded-lg bg-muted/50 p-3 text-xs leading-5 text-muted-foreground"><FileText className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><span><strong className="font-medium text-foreground">Source:</strong> {data.sourceLabel}</span></p>
     <div className="mt-6 whitespace-pre-wrap break-words text-sm leading-7">{data.content}</div>
     <dl className="mt-6 space-y-2 border-t border-border pt-4 text-xs text-muted-foreground"><div><dt className="inline font-medium text-foreground">Visible to: </dt><dd className="inline">{data.audience.map(role => roleLabels[role]).join(', ')}</dd></div><div><dt className="inline font-medium text-foreground">Publication: </dt><dd className="inline">{data.origin === 'builtin' ? 'Built-in operational guidance' : portalDate(data.publishedAt)}</dd></div><div><dt className="inline font-medium text-foreground">Article reference: </dt><dd className="inline break-all font-mono">{data.id}</dd></div><div><dt className="inline font-medium text-foreground">Version: </dt><dd className="inline break-all font-mono">{data.version}</dd></div></dl>
-    <div className="mt-5 flex flex-wrap gap-2"><a href="#knowledge-ai" className={portalButton}>Discuss with the embedded AI</a>{mode === 'admin' ? <Link href={data.origin === 'managed' ? `/admin/knowledge?edit=${encodeURIComponent(data.id)}` : `/admin/knowledge?copy=${encodeURIComponent(data.id)}`} className={portalButton}><PencilLine className="size-4" aria-hidden="true" />{data.origin === 'managed' ? 'Edit private draft' : 'Copy to a private draft'}</Link> : null}</div>
+    <div className="mt-5 flex flex-wrap gap-2"><a href="#knowledge-ai" className={portalButton}>Discuss with the AUAPW assistant</a>{mode === 'admin' ? <Link href={data.origin === 'managed' ? `/admin/knowledge?edit=${encodeURIComponent(data.id)}` : `/admin/knowledge?copy=${encodeURIComponent(data.id)}`} className={portalButton}><PencilLine className="size-4" aria-hidden="true" />{data.origin === 'managed' ? 'Edit private draft' : 'Copy to a private draft'}</Link> : null}</div>
   </article>
 }

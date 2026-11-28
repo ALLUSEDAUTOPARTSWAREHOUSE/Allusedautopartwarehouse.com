@@ -229,7 +229,7 @@ function panelFixture(staffRole, error) {
   }
   const panel = load('components/admin/assistant-panel.tsx', dependencies)
   const render = (contextPrompt = 'Read the exact published article article-1 before answering.') => { cursor = 0; return panel.AssistantPanel({ staffRole, contextPrompt }) }
-  const modelSelect = tree => { const label = nodes(tree, 'label').find(item => content(item) === 'AI model'); return nodes(tree, 'select').find(item => item.props.id === label.props.htmlFor) }
+  const modelSelect = tree => { const label = nodes(tree, 'label').find(item => content(item) === 'Assistant mode'); return nodes(tree, 'select').find(item => item.props.id === label.props.htmlFor) }
   return { render, modelSelect, sends, transports, setStatus(value) { status = value } }
 }
 
@@ -249,7 +249,8 @@ test('embedded selector changes the stable request ref for both roles and refuse
     ui.setStatus('ready')
     ui.modelSelect(ui.render()).props.onChange({ target: { value: 'unknown/provider' } })
     assert.equal(transport.body().model, 'anthropic/claude-haiku-4.5')
-    assert.match(content(initial), /ChatGPT subscription does not connect an API account/)
+    assert.match(content(initial), /configured company service connection/)
+    assert.doesNotMatch(content(initial), /ChatGPT|Claude|OpenAI|Anthropic|GPT-/)
   }
 })
 

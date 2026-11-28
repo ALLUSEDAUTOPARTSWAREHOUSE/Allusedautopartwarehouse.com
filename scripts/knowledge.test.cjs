@@ -13,7 +13,7 @@ function load(path, dependencies = {}) {
 }
 const policy = load('lib/knowledge-policy.ts'), portalPolicy = load('lib/portal-catalog-policy.ts')
 const visibility = load('lib/catalog-reset-policy.ts'), fields = load('lib/catalog-fields.ts')
-const owner = { email: 'owner@example.test', source: 'owner' }
+const owner = { email: 'owner@example.test', source: 'owner', sessionVersion: 0 }
 const sales = { id: 'sales_1', email: 'sales@example.test', name: 'Sales Token Name', role: 'sales_agent', accessLevel: 'limited', exp: 9999999999, sessionVersion: 0 }
 const support = { id: 'support_1', email: 'support@example.test', name: 'Support', role: 'support_team', accessLevel: 'limited', exp: 9999999999, sessionVersion: 0 }
 const starter = { id: 'builtin-fitment-check', title: 'Fitment questions', summary: 'Collect documented identifiers.', content: 'Ask the customer for the vehicle and the documented part number. Verify the exact offered part before promising fitment.', category: 'fitment', partType: 'general', audience: ['sales_agent', 'support_team'], sourceLabel: 'Operational guidance; verify the actual part.' }
@@ -21,9 +21,10 @@ const articleValues = (changes = {}) => ({ title: 'Engine enquiry', summary: 'Do
 
 function fixture(starters = [starter]) {
   const db = new DatabaseSync(':memory:')
-  let admin = owner, staff = null, lock = Promise.resolve(), failAudit = false, loseCommit = false, failRead = false, tick = 0
+  let admin = owner, staff = null, lock = Promise.resolve(), failAudit = false, loseCommit = false, failRead = false, tick = 0, onKnowledgeLock = null
   db.function('test_now', () => `2026-11-28T12:00:${String(Math.floor(++tick / 1000)).padStart(2, '0')}.${String(tick % 1000).padStart(3, '0')}Z`)
   db.exec(`CREATE TABLE staff_members(id TEXT PRIMARY KEY,name TEXT,email TEXT,role TEXT,status TEXT,access_level TEXT);
+    CREATE TABLE admin_security_settings(id INTEGER PRIMARY KEY,session_version INTEGER); INSERT INTO admin_security_settings VALUES(1,0);
     CREATE TABLE staff_credentials(staff_id TEXT PRIMARY KEY,session_version INTEGER);
     INSERT INTO staff_members VALUES('sales_1','Live Sales Name','sales@example.test','sales_agent','active','limited'),('support_1','Support','support@example.test','support_team','active','limited');
     INSERT INTO staff_credentials VALUES('sales_1',0),('support_1',0);
@@ -36,7 +37,7 @@ function fixture(starters = [starter]) {
   const calls = [], revalidated = []
   async function query(sql, args = [], source = 'pool') {
     calls.push({ sql, args, source })
-    if (sql.includes('pg_advisory_xact_lock')) return { rows: [] }
+    if (sql.includes('pg_advisory_xact_lock')) { if (onKnowledgeLock) { const callback = onKnowledgeLock; onKnowledgeLock = null; callback() } return { rows: [] } }
     if (failRead && /^SELECT/i.test(sql.trim()) && !sql.includes('staff_members')) throw Error('database-private-connection-detail')
     if (failAudit && sql.includes('INSERT INTO public.knowledge_events')) throw Error('audit-private-detail')
     const params = []
@@ -46,7 +47,7 @@ function fixture(starters = [starter]) {
       .replace(/m\.brand = ANY\((\$\d+)::text\[\]\)/g, 'm.brand IN (SELECT value FROM json_each($1))')
       .replace(/a\.published_values->'audience' @> jsonb_build_array\((\$\d+)::text\)/g, "EXISTS (SELECT 1 FROM json_each(a.published_values,'$.audience') WHERE value=$1)")
       .replace(/ILIKE (\$\d+)/g, "LIKE $1 ESCAPE '\\'")
-      .replace(/::(?:jsonb|json|text|timestamptz|int)/g, '').replace(/NOW\(\)/gi, 'test_now()')
+      .replace(/::(?:jsonb|json|text|timestamptz|int|uuid)/g, '').replace(/NOW\(\)/gi, 'test_now()')
       .replace(/\$(\d+)/g, (_, n) => { const value = args[Number(n) - 1]; params.push(Array.isArray(value) ? JSON.stringify(value) : value === true ? 1 : value === false ? 0 : value ?? null); return '?' })
     try {
       const rows = db.prepare(translated).all(...params).map(row => Object.fromEntries(Object.entries(row).map(([key, value]) => [key,
@@ -83,7 +84,7 @@ function fixture(starters = [starter]) {
     admin: load('app/api/admin/knowledge/route.ts', { 'next/cache': { revalidatePath: path => revalidated.push(path) }, ...sessionDeps, '@/lib/knowledge': service, '@/lib/knowledge-http': http }),
     catalog: load('app/api/portal/catalog/route.ts', { '@/lib/portal-catalog': portalService, '@/lib/knowledge-http': http }),
   }
-  return { db, calls, revalidated, service, portal: portalService, routes, setSession(nextAdmin, nextStaff = null) { admin = nextAdmin; staff = nextStaff }, failAudit(value) { failAudit = value }, loseCommit() { loseCommit = true }, failRead(value) { failRead = value }, events: () => db.prepare('SELECT * FROM knowledge_events ORDER BY rowid').all() }
+  return { db, calls, revalidated, service, portal: portalService, routes, setSession(nextAdmin, nextStaff = null) { admin = nextAdmin; staff = nextStaff }, atKnowledgeLock(callback) { onKnowledgeLock = callback }, failAudit(value) { failAudit = value }, loseCommit() { loseCommit = true }, failRead(value) { failRead = value }, events: () => db.prepare('SELECT * FROM knowledge_events ORDER BY rowid').all() }
 }
 const mutation = (document, intent, values) => ({ articleId: document.id, expectedVersion: document.version, intent, requestId: randomUUID(), ...(values ? { values } : {}) })
 async function draft(f, values = articleValues()) { return (await f.service.mutateKnowledge({ intent: 'create_draft', requestId: randomUUID(), values })).document }
@@ -286,5 +287,131 @@ test('internal catalog filters before pagination, handles literal search, follow
   assert.equal((await f.portal.portalCatalogIndex({})).products.length, 0)
   f.failRead(true)
   await assert.rejects(f.portal.portalCatalogIndex({}), error => error.status === 503 && error.code === 'CATALOG_UNAVAILABLE')
+  f.db.close()
+})
+
+test('expanded knowledge covers FAQ, rebuttal, history and major parts without duplicate identifiers', () => {
+  const { KNOWLEDGE_STARTERS } = load('lib/knowledge-starters.ts')
+  const counts = Object.fromEntries(policy.KNOWLEDGE_COLLECTIONS.map(collection => [collection, KNOWLEDGE_STARTERS.filter(item => policy.inKnowledgeCollection(item, collection)).length]))
+  assert.ok(counts.faq >= 50); assert.ok(counts.rebuttal >= 30); assert.ok(counts.history >= 12)
+  for (const category of policy.KNOWLEDGE_CATEGORIES) assert.ok(KNOWLEDGE_STARTERS.some(item => item.category === category), `${category} coverage`)
+  for (const topic of ['engine', 'transmission', 'turbo', 'transfer case', 'differential', 'axle', 'starter', 'alternator', 'compressor', 'radiator', 'fuel', 'module', 'sensor', 'steering', 'airbag', 'brake', 'body', 'glass', 'wheel', 'hybrid', 'refund', 'warranty', 'tracking']) assert.ok(KNOWLEDGE_STARTERS.some(item => `${item.title} ${item.content}`.toLowerCase().includes(topic)), `${topic} coverage`)
+})
+
+test('FAQ, rebuttal and history scopes filter both built-in and authorized managed articles before pagination', async () => {
+  const f = fixture([
+    { ...starter, id: 'builtin-faq-one', title: 'FAQ: documented fitment' },
+    { ...starter, id: 'builtin-rebuttal-one', title: 'Price concern', category: 'sales_objections' },
+    { ...starter, id: 'builtin-history-one', title: 'Order history', category: 'customer_history' },
+  ])
+  const faq = await publish(f, articleValues({ title: 'FAQ: Approved engine questions' }))
+  await publish(f, articleValues({ title: 'FAQ: Finance only', audience: ['finance_team'] }))
+  await publish(f, articleValues({ title: 'Ordinary playbook' }))
+  await draft(f, articleValues({ title: 'FAQ: Private draft' }))
+  f.setSession(null, sales)
+  assert.deepEqual((await f.service.searchKnowledge({ collection: 'faq' })).articles.map(item => item.id), ['builtin-faq-one', faq.id])
+  assert.deepEqual((await f.service.searchKnowledge({ collection: 'rebuttal' })).articles.map(item => item.id), ['builtin-rebuttal-one'])
+  assert.deepEqual((await f.service.searchKnowledge({ collection: 'history' })).articles.map(item => item.id), ['builtin-history-one'])
+  const response = await f.routes.library.GET(new Request('https://portal.example.test/api/knowledge?collection=faq'))
+  assert.equal(response.status, 200); assert.equal((await response.json()).articles.length, 2)
+  assert.equal((await f.routes.library.GET(new Request('https://portal.example.test/api/knowledge?collection=unknown'))).status, 400)
+  f.db.close()
+})
+
+test('saved history retains exact earlier wording and is admin-only with no write on read', async () => {
+  const f = fixture(), raw = '\ufeff  Original FAQ\r\n\r\nEvery word, spaces  and emoji 🔧.\r\n  '
+  const created = await draft(f, articleValues({ content: raw }))
+  const edited = (await f.service.mutateKnowledge(mutation(created, 'save_draft', articleValues({ content: 'A later private revision.' })))).document
+  await f.service.mutateKnowledge(mutation(edited, 'publish', articleValues({ content: 'Approved wording.' })))
+  const before = f.events().length
+  const result = await f.service.getKnowledgeHistory({ articleId: created.id })
+  assert.equal(result.articleId, created.id); assert.equal(result.events.length, 3); assert.equal(f.events().length, before)
+  assert.equal(result.events.find(event => event.intent === 'create_draft').document.draft.content, raw)
+  assert.equal(result.events.find(event => event.intent === 'save_draft').document.draft.content, 'A later private revision.')
+  assert.equal(result.events.find(event => event.intent === 'publish').document.values.content, 'Approved wording.')
+  for (const event of result.events) { assert.equal(event.document.version, event.nextVersion); assert.equal(event.articleId, created.id); assert.equal(event.actor.email, owner.email) }
+  const response = await f.routes.admin.GET(new Request(`https://portal.example.test/api/admin/knowledge?view=history&id=${created.id}&page=1`))
+  assert.equal(response.status, 200); assert.match(response.headers.get('cache-control'), /private, no-store/)
+  f.setSession(null, sales)
+  await assert.rejects(f.service.getKnowledgeHistory({ articleId: created.id }), error => error.status === 403)
+  assert.equal((await f.routes.admin.GET(new Request(`https://portal.example.test/api/admin/knowledge?view=history&id=${created.id}`))).status, 403)
+  f.setSession(null)
+  await assert.rejects(f.service.getKnowledgeHistory({}), error => error.status === 401)
+  f.db.close()
+})
+
+test('history rejects invalid scopes, missing articles and corrupt snapshots rather than showing another record', async () => {
+  const f = fixture(), doc = await draft(f)
+  await assert.rejects(f.service.getKnowledgeHistory({ articleId: 'bad' }), error => error.status === 400)
+  await assert.rejects(f.service.getKnowledgeHistory({ articleId: randomUUID() }), error => error.status === 404)
+  await assert.rejects(f.service.getKnowledgeHistory({ page: 0 }), error => error.status === 400)
+  assert.equal((await f.service.getKnowledgeHistory({ articleId: doc.id, page: 2 })).events.length, 0)
+  f.db.prepare('UPDATE knowledge_events SET next_version=?').run('f'.repeat(64))
+  await assert.rejects(f.service.getKnowledgeHistory({ articleId: doc.id }), error => error.code === 'KNOWLEDGE_HISTORY_INVALID')
+  f.db.close()
+})
+
+test('verbatim uploads preserve UTF-8 BOM, CRLF, spaces and code points across every bounded section', async () => {
+  const upload = load('lib/knowledge-import.ts', { '@/lib/knowledge-policy': policy })
+  const content = '\ufeff  FAQ original\r\n' + 'Word 🔧 漢字 and spacing  remain.\r\n'.repeat(1200) + '\r\n  trailing words  '
+  const bytes = new TextEncoder().encode(content)
+  const settings = { title: 'Original complete scripts', category: 'general', partType: 'general', brand: null, audience: ['sales_agent', 'support_team'] }
+  const plan = await upload.prepareKnowledgeUpload('complete.csv', bytes, settings)
+  assert.ok(plan.sections.length > 2)
+  assert.equal(plan.text, content); assert.equal(plan.sections.map(item => item.values.content).join(''), content)
+  assert.deepEqual(new TextEncoder().encode(plan.text), bytes)
+  assert.equal(plan.sha256, require('node:crypto').createHash('sha256').update(bytes).digest('hex'))
+  assert.equal(new Set(plan.sections.map(item => item.requestId)).size, plan.sections.length)
+  for (const section of plan.sections) {
+    assert.ok(section.values.content.length <= upload.KNOWLEDGE_UPLOAD_SECTION_SIZE)
+    assert.ok(Buffer.byteLength(JSON.stringify({ intent: 'create_draft', requestId: section.requestId, values: section.values })) <= 98304)
+    assert.equal(policy.knowledgeValuesSchema.parse(section.values).content, section.values.content)
+  }
+  for (const size of [2, 3, 11, 12000]) {
+    const text = 'a🔧\r\n文字\r\n' .repeat(80)
+    const parts = upload.splitKnowledgeText(text, size)
+    assert.equal(parts.join(''), text)
+    assert.ok(parts.every(part => !/[\uD800-\uDBFF]$/.test(part)))
+  }
+})
+
+test('uploads reject binary, invalid UTF-8 and oversize documents without truncation or silent replacement', async () => {
+  const upload = load('lib/knowledge-import.ts', { '@/lib/knowledge-policy': policy })
+  const settings = { title: 'Complete source', category: 'general', partType: 'general', brand: null, audience: ['sales_agent'] }
+  for (const [name, bytes, pattern] of [
+    ['source.xlsx', new Uint8Array([1, 2]), /Export Word, PDF or Excel/], ['source.txt', new Uint8Array([0xff]), /not valid UTF-8/],
+    ['source.txt', new TextEncoder().encode('Words\u0000more'), /null character/], ['source.txt', new Uint8Array(1024 * 1024 + 1), /nothing is truncated/],
+  ]) await assert.rejects(upload.prepareKnowledgeUpload(name, bytes, settings), pattern)
+})
+
+test('upload receipts must acknowledge the same UUID and every saved content field', async () => {
+  const upload = load('lib/knowledge-import.ts', { '@/lib/knowledge-policy': policy }), f = fixture()
+  const plan = await upload.prepareKnowledgeUpload('original.md', new TextEncoder().encode('  Every word\r\n'), { title: 'Verbatim FAQ', category: 'general', partType: 'general', brand: null, audience: ['sales_agent'] })
+  const section = plan.sections[0]
+  const result = await f.service.mutateKnowledge({ intent: 'create_draft', ...section })
+  assert.equal(upload.exactKnowledgeUploadReceipt(result, section), true)
+  assert.equal(upload.exactKnowledgeUploadReceipt({ ...result, requestId: randomUUID() }, section), false)
+  assert.equal(upload.exactKnowledgeUploadReceipt({ ...result, document: { ...result.document, draft: { ...result.document.draft, content: 'Every word' } } }, section), false)
+  assert.equal((await f.service.mutateKnowledge({ intent: 'create_draft', ...section })).duplicate, true)
+  assert.equal(f.events().length, 1); f.db.close()
+})
+
+test('knowledge saves and receipt replays recheck owner credentials after the lock wait', async () => {
+  const f = fixture()
+  const input = { intent: 'create_draft', requestId: randomUUID(), values: articleValues() }
+  await f.service.mutateKnowledge(input)
+  f.atKnowledgeLock(() => f.db.exec('UPDATE admin_security_settings SET session_version=1 WHERE id=1'))
+  await assert.rejects(f.service.mutateKnowledge(input), error => error.status === 401 && error.code === 'ACCESS_CHANGED')
+  assert.equal(f.events().length, 1)
+  f.setSession({ ...owner, sessionVersion: undefined })
+  await assert.rejects(draft(f), error => error.status === 401)
+  assert.equal(f.events().length, 1); f.db.close()
+})
+
+test('managed FAQ and rebuttal filters include the current private draft content before pagination', async () => {
+  const f = fixture(), faq = await draft(f, articleValues({ title: 'FAQ: Private reply' })), objection = await draft(f, articleValues({ title: 'Budget reply', category: 'sales_objections' }))
+  await draft(f, articleValues({ title: 'General private playbook' }))
+  assert.deepEqual((await f.service.listKnowledgeDocuments({ collection: 'faq' })).articles.map(item => item.id), [faq.id])
+  assert.deepEqual((await f.service.listKnowledgeDocuments({ collection: 'rebuttal' })).articles.map(item => item.id), [objection.id])
   f.db.close()
 })

@@ -27,6 +27,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 function nodes(value) { if (Array.isArray(value)) return value.flatMap(nodes); if (!value || typeof value !== 'object') return []; return [value, ...nodes(value.props?.children)] }
 function words(value) { if (Array.isArray(value)) return value.map(words).join(' '); if (value == null || typeof value === 'boolean') return ''; return typeof value === 'object' ? words(value.props?.children) : String(value) }
 const normalized = value => words(value).replace(/\s+/g, ' ').trim()
+function expand(value) { if (Array.isArray(value)) return value.map(expand); if (!value || typeof value !== 'object') return value; if (typeof value.type === 'function') return expand(value.type(value.props)); return { ...value, props: { ...value.props, children: expand(value.props?.children) } } }
 function harness(handler = request => json(request.method === 'POST' ? receipt(request.body) : snapshot(request.url))) {
   const slots = [], effects = [], requests = []
   let cursor = 0, requestId = 0, tree
@@ -38,10 +39,10 @@ function harness(handler = request => json(request.method === 'POST' ? receipt(r
     useEffect(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) { const old = slots[i], next = { deps }; slots[i] = next; effects.push(() => { old?.cleanup?.(); next.cleanup = fn() }) } },
   }
   const jsx = (type, props, key) => ({ type, props, key })
-  const component = load('components/admin/crm-sync-client.tsx', { react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, 'next/link': { default: 'a' }, 'lucide-react': new Proxy({}, { get: (_, name) => `icon-${String(name)}` }), '@/components/admin/assistant-panel': { AssistantPanel: 'assistant' } }, {
+  const component = load('components/admin/crm-sync-client.tsx', { react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, 'next/link': { default: 'a' }, 'lucide-react': new Proxy({}, { get: (_, name) => `icon-${String(name)}` }), '@/components/admin/assistant-panel': { AssistantPanel: 'assistant' }, '@/components/order-operations/shared': load('components/order-operations/shared.tsx', { 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, 'next/link': { default: 'a' }, 'lucide-react': new Proxy({}, { get: (_, name) => `icon-${String(name)}` }) }) }, {
     crypto: { randomUUID: () => ID(++requestId) }, fetch: async (url, init = {}) => { const request = { url, ...init, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : undefined }; requests.push(request); return handler(request, requests) },
   })
-  function render() { cursor = 0; tree = component.CrmSyncClient(); return tree }
+  function render() { cursor = 0; tree = expand(component.CrmSyncClient()); return tree }
   async function settle() { for (let i = 0; i < 3; i++) { render(); for (const effect of effects.splice(0)) effect(); await new Promise(resolve => setImmediate(resolve)) } return render() }
   const button = name => { const found = nodes(render()).find(node => node.type === 'button' && normalized(node) === name); assert.ok(found, `Missing button: ${name}`); return found }
   const control = name => { const label = nodes(render()).find(node => node.type === 'label' && normalized(node).startsWith(name)); assert.ok(label, `Missing field: ${name}`); return nodes(label).find(node => ['input', 'select', 'textarea'].includes(node.type)) }
@@ -57,6 +58,7 @@ test('CRM reads, filters, reviews, and evidence links never mutate records', asy
   for (const scope of ['test', 'unreviewed', 'all', 'operational']) await ui.change('Data scope', scope)
   for (const tab of ['followups', 'runs', 'events', 'records']) await ui.click(tab === 'followups' ? 'Follow-up & SLA' : tab)
   assert.ok(ui.requests.length > 5)
+  await ui.click('Review')
   assert.ok(ui.requests.every(request => request.method === 'GET' && request.cache === 'no-store'))
   assert.ok(ui.nodes().filter(node => node.type === 'a').every(node => node.props.href.startsWith('/admin/')))
   assert.ok(ui.nodes().some(node => node.type === 'a' && node.props.href === '/admin/quotes?recordId=77'))
@@ -145,4 +147,45 @@ test('a definite conflict releases the request without showing a false saved con
   await ui.settle(); await ui.click('Review'); await ui.change('Reason for this decision', 'Verified contact evidence'); await ui.click('Mark Test')
   assert.match(ui.text(), /Source version changed/); assert.doesNotMatch(ui.text(), /Retry exact request|Reviewed action recorded/)
   assert.ok(!ui.button('Refresh').props.disabled)
+})
+
+test('each CRM matching cell opens the exact source review without changing identity, association or classification', async () => {
+  const ui = harness(); await ui.settle()
+  for (let index = 0; index < 5; index++) {
+    const cell = ui.nodes().filter(node => node.type === 'td')[index]
+    const controls = nodes(cell).filter(node => node.type === 'button' || node.type === 'a')
+    assert.equal(controls.length, 1, 'Each cell has one accessible control without nested controls')
+    controls[0].props.onClick(); await ui.settle()
+    assert.match(ui.text(), /Source record ID · read only 77/)
+    assert.match(ui.text(), /Source identity, status and saved versions are read only/)
+    assert.ok(ui.nodes().some(node => node.type === 'a' && node.props.href === '/admin/quotes?recordId=77'))
+    assert.ok(ui.button('Save reviewed association').props.disabled)
+    await ui.click('Close')
+  }
+  assert.ok(ui.requests.every(request => request.method === 'GET'))
+  assert.equal(ui.requests.length, 1, 'Read-only cell inspection uses the already verified snapshot')
+})
+
+test('follow-up, sync batch and audit columns expose exact immutable evidence with working tab semantics', async () => {
+  const batch = { id: ID(500), requestId: ID(501), actorName: 'Recorded operator', processed: 3, linked: 1, ambiguous: 1, standalone: 1, remaining: 2, createdAt: TIME }
+  const event = { id: ID(502), requestId: ID(501), action: 'sync_completed', recordType: null, recordId: null, actorName: 'Recorded operator', detail: { processed: 3, evidence: 'Preserved audit' }, createdAt: TIME }
+  const followup = { id: ID(503), kind: 'task', label: 'Exact assigned task', status: 'open', ownerId: 'support-1', ownerName: 'Fixture support', dueAt: TIME, overdue: true, sourceUrl: '/admin/orders?recordId=order-1', sourceType: 'order', sourceId: 'order-1', classification: 'production' }
+  const ui = harness(request => json({ ...snapshot(request.url), runs: [batch], events: [event], followups: [followup] })); await ui.settle()
+  for (const [view, tabName, id] of [['followups', 'Follow-up & SLA', followup.id], ['runs', 'runs', batch.id], ['events', 'events', event.id]]) {
+    await ui.click(tabName)
+    assert.equal(ui.nodes().find(node => node.props?.role === 'tab' && node.props['aria-selected']).props.id, `sync-tab-${view}`)
+    assert.equal(ui.nodes().find(node => node.props?.role === 'tabpanel').props['aria-labelledby'], `sync-tab-${view}`)
+    for (let index = 0; index < 5; index++) {
+      const cell = ui.nodes().filter(node => node.type === 'td')[index]
+      const control = nodes(cell).find(node => node.type === 'button')
+      assert.ok(control, `${view} column ${index}`)
+      assert.match(control.props['aria-label'], /Read only/)
+      control.props.onClick(); await ui.settle()
+      assert.ok(ui.text().includes(id))
+      assert.match(ui.text(), /Read only. Identifiers, recorded times, batch counts and audit evidence/)
+      assert.equal(ui.nodes().some(node => node.type === 'button' && normalized(node) === 'Mark Test'), false)
+      await ui.click('Close evidence')
+    }
+  }
+  assert.ok(ui.requests.every(request => request.method === 'GET'))
 })

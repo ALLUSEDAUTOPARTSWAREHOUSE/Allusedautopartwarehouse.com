@@ -351,7 +351,7 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt, i
   }
 
   return (
-    <section aria-label="AI assistant" className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
+    <section aria-label="AUAPW assistant" className="flex flex-col overflow-hidden rounded-xl border border-border bg-card">
       <header className="flex items-start gap-3 border-b border-border px-4 py-3">
         <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground"><Bot className="size-4" aria-hidden="true" /></span>
         <div>
@@ -374,14 +374,14 @@ export function AssistantPanel({ layout = 'compact', staffRole, contextPrompt, i
         </div>
         <p className="text-xs text-muted-foreground">{currentWorkspace.description} Workspace selection does not change account permissions.</p>
         <div className="flex flex-wrap items-center gap-2">
-          <label htmlFor={modelId} className="text-xs font-semibold">AI model</label>
+          <label htmlFor={modelId} className="text-xs font-semibold">Assistant mode</label>
           <select id={modelId} value={modelChoice} disabled={busy} onChange={event => chooseModel(event.target.value)} className="min-w-40 flex-1 rounded-md border border-input bg-background px-3 py-2 text-xs disabled:opacity-50">
-            <option value="default">Configured default</option>
-            {ADMIN_AI_MODEL_PRESETS.map(preset => <option key={preset.model} value={preset.model}>{preset.provider} · {preset.label}</option>)}
+            <option value="default">AUAPW default</option>
+            {ADMIN_AI_MODEL_PRESETS.map(preset => <option key={preset.model} value={preset.model}>{preset.displayLabel}</option>)}
           </select>
         </div>
-        <p className="text-[11px] text-muted-foreground">Applies to the next request, including approval follow-ups. The same account permissions and approval rules apply. Models use the configured server API connection; a ChatGPT subscription does not connect an API account.</p>
-        {!staffRole ? <p className="text-xs text-muted-foreground">Connection not checked by this selector. <Link href="/admin/settings#env-heading" className="font-medium text-primary underline">Review AI connection settings</Link> if a request is unavailable.</p> : null}
+        <p className="text-[11px] text-muted-foreground">Applies to the next request, including approval follow-ups. The same account permissions and approval rules apply. The assistant uses your configured company service connection.</p>
+        {!staffRole ? <p className="text-xs text-muted-foreground">Connection not checked by this selector. <Link href="/admin/settings#env-heading" className="font-medium text-primary underline">Review assistant connection settings</Link> if a request is unavailable.</p> : null}
         {contextPrompt ? <button type="button" disabled={busy} onClick={() => draftSuggestion(contextPrompt.slice(0, 6000))} className="rounded-md border border-border px-3 py-2 text-xs font-medium hover:bg-muted disabled:opacity-50">Ask about this record</button> : null}
         <details>
           <summary className="cursor-pointer text-xs font-semibold text-foreground">Choose a command to edit</summary>

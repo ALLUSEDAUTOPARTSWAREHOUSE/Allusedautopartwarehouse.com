@@ -34,6 +34,7 @@ const json = (data, status = 200) => new Response(JSON.stringify(data), { status
 function nodes(value) { if (Array.isArray(value)) return value.flatMap(nodes); if (!value || typeof value !== 'object') return []; return [value, ...nodes(value.props?.children)] }
 function words(value) { if (Array.isArray(value)) return value.map(words).join(' '); if (value == null || typeof value === 'boolean') return ''; return typeof value === 'object' ? words(value.props?.children) : String(value) }
 const normalized = value => words(value).replace(/\s+/g, ' ').trim()
+function expand(value) { if (Array.isArray(value)) return value.map(expand); if (!value || typeof value !== 'object') return value; if (typeof value.type === 'function') return expand(value.type(value.props)); return { ...value, props: { ...value.props, children: expand(value.props?.children) } } }
 function harness(handler, props = {}) {
   const slots = [], effects = [], requests = []
   let cursor = 0, requestId = 0, tree
@@ -45,10 +46,10 @@ function harness(handler, props = {}) {
     useEffect(fn, deps) { const i = cursor++; if (!same(slots[i]?.deps, deps)) { const old = slots[i], next = { deps }; slots[i] = next; effects.push(() => { old?.cleanup?.(); next.cleanup = fn() }) } },
   }
   const jsx = (type, props, key) => ({ type, props, key })
-  const component = load('components/admin/content-studio-client.tsx', { react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, 'next/link': { default: 'a' }, 'lucide-react': new Proxy({}, { get: (_, name) => `icon-${String(name)}` }), '@/components/admin/assistant-panel': { AssistantPanel: 'assistant' } }, {
+  const component = load('components/admin/content-studio-client.tsx', { react, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, 'next/link': { default: 'a' }, 'lucide-react': new Proxy({}, { get: (_, name) => `icon-${String(name)}` }), '@/components/admin/assistant-panel': { AssistantPanel: 'assistant' }, '@/components/order-operations/shared': load('components/order-operations/shared.tsx', { 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'fragment' }, 'next/link': { default: 'a' }, 'lucide-react': new Proxy({}, { get: (_, name) => `icon-${String(name)}` }) }) }, {
     crypto: { randomUUID: () => ID(++requestId) }, fetch: async (url, init = {}) => { const request = { url, ...init, method: init.method || 'GET', body: init.body ? JSON.parse(init.body) : undefined }; requests.push(request); return handler(request, requests) },
   })
-  function render() { cursor = 0; tree = component.ContentStudioClient({ brands: [{ slug: 'ford', label: 'Ford' }], ...props }); return tree }
+  function render() { cursor = 0; tree = expand(component.ContentStudioClient({ brands: [{ slug: 'ford', label: 'Ford' }], ...props })); return tree }
   async function settle() { for (let i = 0; i < 3; i++) { render(); for (const effect of effects.splice(0)) effect(); await new Promise(resolve => setImmediate(resolve)) } return render() }
   const button = (name, index = 0) => { const found = nodes(render()).filter(node => node.type === 'button' && normalized(node) === name)[index]; assert.ok(found, `Missing button: ${name}`); return found }
   const control = name => { const label = nodes(render()).find(node => node.type === 'label' && normalized(node).startsWith(name)); assert.ok(label, `Missing field: ${name}`); return nodes(label).find(node => ['input', 'select', 'textarea'].includes(node.type)) }
@@ -95,10 +96,10 @@ test('draft generation binds exact product fields and rejects unsupported models
   }, { initialTarget: TARGET })
   await ui.settle(); await ui.change('Exact product slug', '../other')
   await ui.submit(); assert.equal(ui.requests.filter(request => request.method === 'POST').length, 0)
-  await ui.change('Exact product slug', TARGET.slug); await ui.change('Writing assistance', 'ai'); await ui.change('AI model', 'unsupported/model')
+  await ui.change('Exact product slug', TARGET.slug); await ui.change('Writing assistance', 'ai'); await ui.change('Assistant mode', 'unsupported/model')
   await ui.submit(); assert.equal(ui.requests.filter(request => request.method === 'POST').length, 0)
   assert.match(ui.text(), /Choose a supported model/)
-  await ui.change('AI model', models.ADMIN_AI_MODEL_PRESETS[0].model); await ui.submit()
+  await ui.change('Assistant mode', models.ADMIN_AI_MODEL_PRESETS[0].model); await ui.submit()
   const sent = ui.requests.find(request => request.method === 'POST').body
   assert.equal(sent.action, 'generate'); assert.equal(sent.format, 'listing'); assert.deepEqual(sent.target, TARGET)
   assert.equal(sent.model, models.ADMIN_AI_MODEL_PRESETS[0].model); assert.equal(sent.audience, 'customer')
@@ -176,7 +177,7 @@ test('invalid success receipts cannot acknowledge another run, product, format, 
     item => ({ id: item.id, revision: item.revision, evidence: item.evidence, status: item.status }),
   ]) {
     const ui = harness(request => request.method === 'GET' ? json(snapshot([])) : json({ success: true, requestId: request.body.requestId, run: invalid(run({ format: 'listing', id: request.body.requestId, engine: 'ai', model: models.ADMIN_AI_MODEL_PRESETS[0].model })) }), { initialTarget: TARGET })
-    await ui.settle(); await ui.change('Writing assistance', 'ai'); await ui.change('AI model', models.ADMIN_AI_MODEL_PRESETS[0].model); await ui.submit()
+    await ui.settle(); await ui.change('Writing assistance', 'ai'); await ui.change('Assistant mode', models.ADMIN_AI_MODEL_PRESETS[0].model); await ui.submit()
     assert.match(ui.text(), /exact action and source/); assert.ok(ui.button('Retry exact request'))
     assert.ok(ui.button('Generate private draft').props.disabled); assert.doesNotMatch(ui.text(), /Saved run:/)
   }
@@ -232,4 +233,37 @@ test('a confirmed failed product handoff reports its error and permits a fresh r
   assert.match(ui.text(), /No product draft was saved/)
   assert.doesNotMatch(ui.text(), /Saved run: saved draft|Retry exact request|Open published guide/)
   assert.ok(!ui.button('Create content').props.disabled)
+})
+
+test('every content queue cell opens its exact run through GET without approving, publishing or editing metadata', async () => {
+  const ui = harness(request => readResponse(request)); await ui.settle()
+  for (let index = 0; index < 5; index++) {
+    const cell = ui.nodes().filter(node => node.type === 'td')[index]
+    const controls = nodes(cell).filter(node => node.type === 'button' || node.type === 'a')
+    assert.equal(controls.length, 1, 'No nested controls in a data cell')
+    controls[0].props.onClick(); await ui.settle()
+    const request = ui.requests.at(-1)
+    assert.equal(request.method, 'GET')
+    assert.equal(new URL(request.url, 'https://portal.test').searchParams.get('runId'), run().id)
+    assert.match(ui.text(), /Saved run identity · read only/)
+    assert.ok(ui.text().includes(run().revision))
+    assert.match(ui.text(), /Saved metadata and source-bound draft facts are read only/)
+    assert.ok(ui.button('Approve this draft').props.disabled)
+    assert.equal(ui.nodes().some(node => node.type === 'button' && normalized(node) === 'Publish approved page'), false)
+  }
+  assert.ok(ui.requests.every(request => request.method === 'GET'))
+})
+
+test('content tabs switch actual panels and demand counts link only to verified internal evidence', async () => {
+  const ui = harness(request => readResponse(request)); await ui.settle()
+  for (const [view, tabName] of [['generate', 'Create content'], ['backlog', 'Demand backlog'], ['templates', 'Response templates'], ['queue', 'Approval queue']]) {
+    await ui.click(tabName)
+    assert.equal(ui.nodes().find(node => node.props?.role === 'tab' && node.props['aria-selected']).props.id, `content-tab-${view}`)
+    assert.equal(ui.nodes().find(node => node.props?.role === 'tabpanel').props['aria-labelledby'], `content-tab-${view}`)
+    if (view === 'backlog') {
+      const evidence = ui.nodes().find(node => node.type === 'a' && node.props['aria-label']?.startsWith('Read the 4 recorded'))
+      assert.equal(evidence.props.href, backlog().topics[0].sourceUrl)
+    }
+  }
+  assert.ok(ui.requests.every(request => request.method === 'GET'))
 })

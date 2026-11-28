@@ -112,7 +112,7 @@ export function createCrmSyncService(deps: {
   }
   async function candidates(client: Client, row: Row): Promise<{ values: CrmMatchCandidate[]; truncated: boolean }> {
     const result = await client.query<Row>(`${CRM_IDENTITY_CTES} SELECT
-        CASE WHEN $2::text IS NOT NULL THEN r.effective_contact_key WHEN r.match_email<>'' THEN 'email:'||md5(r.match_email) ELSE r.base_contact_key END AS candidate_key,
+        CASE WHEN $2::text IS NOT NULL THEN r.effective_contact_key ELSE r.auto_contact_key END AS candidate_key,
         max(r.name) AS name,max(r.email) AS email,max(r.phone) AS phone,count(*)::int AS source_count,
         count(*) FILTER(WHERE r.record_type='order')::int AS order_count
       FROM crm_identity_records r WHERE r.record_type IN ('order','quote','contact') AND r.effective_is_test=$1
@@ -129,6 +129,7 @@ export function createCrmSyncService(deps: {
     if (row.match_status !== 'stale' && truth(row.fresh)) return json<string[]>(row.reason_codes, [])
     if (row.record_type === 'case') return ['authoritative_order_id']
     if (Number(row.phone_email_count) > 1) return ['shared_phone_multiple_emails', 'manual_review_required']
+    if (row.auto_status === 'ambiguous') return ['conflicting_manual_identity_anchors', 'manual_review_required']
     if (row.auto_status === 'linked') return row.match_email ? ['exact_normalized_email'] : ['unique_exact_phone']
     return row.match_email || row.match_phone ? ['no_additional_exact_contact'] : ['missing_usable_identity']
   }

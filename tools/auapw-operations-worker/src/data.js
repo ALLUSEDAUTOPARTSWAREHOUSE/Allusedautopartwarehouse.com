@@ -1,0 +1,102 @@
+import { SOURCE_COLUMNS } from './schema.js';
+
+export const ROLE_RANK = Object.freeze({customer:0,sales:1,staff:2,manager:3,admin:4});
+export const OUTCOMES = Object.freeze(['unreviewed','in_progress','confirmed','unable','follow_up','closed']);
+const PRIVATE = /password|secret|token|access_hash|totp_last_step|storage_key|ip_hash|ua_hash|code_hash/i;
+export const MODULES = Object.freeze([
+ {key:'leads',label:'Sales leads',table:'parts_requests',min:1,team:'sales',search:['name','email','phone','part_description','vin','part_number'],statuses:['new','quoted','sourced','closed']},
+ {key:'orders',label:'Orders',table:'orders',min:1,team:'orders',search:['order_number','customer_name','email','phone','tracking_number'],statuses:['pending','paid','processing','shipped','delivered','cancelled','refunded']},
+ {key:'parts',label:'Parts & inventory',table:'products',min:2,team:'content',search:['name','sku','oem_part_number','mfr_part_number','engine_code','transmission_code'],statuses:['draft','published','archived']},
+ {key:'tickets',label:'Customer support',table:'tickets',min:1,team:'support',search:['number','subject','name','email','order_number','part_name'],statuses:['open','awaiting_customer','in_progress','resolved','closed']},
+ {key:'customers',label:'Customers',table:'users',min:1,team:'sales',where:"role = 'customer'",search:['name','email','phone']},
+ {key:'users',label:'Team & users',table:'users',min:4,team:'sales',where:"role <> 'customer'",search:['name','email','role']},
+ {key:'suppliers',label:'Buying & suppliers',table:'suppliers',min:2,team:'buying',search:['name','email','phone','notes']},
+ {key:'disputes',label:'Sales disputes',table:'orders',min:2,team:'disputes',where:"(dispute_at IS NOT NULL OR dispute_result <> '')",search:['order_number','customer_name','email','dispute_result']},
+ {key:'returns',label:'Returns',table:'returns',min:2,team:'support',search:['rma_number','order_id','reason_code','return_tracking'],statuses:['authorized','in_transit','received','refunded','rejected','cancelled']},
+ {key:'refunds',label:'Refund history',table:'refunds',min:3,team:'disputes',search:['order_id','reason','reason_code','provider_refund_id']},
+ {key:'chats',label:'Live chat records',table:'chat_conversations',min:1,team:'support',search:['code','name','email','phone','part_needed'],statuses:['open','closed']},
+ {key:'contacts',label:'Contact enquiries',table:'contact_messages',min:1,team:'support',search:['name','email','subject','message','phone']},
+ {key:'crm',label:'CRM sync',table:'crm_sync',min:3,team:'sales',search:['entity_id','hubspot_id','status','last_error'],statuses:['ok','error','pending']},
+]);
+export function fail(message,status=400){const e=new Error(message);e.status=status;throw e;}
+export function rank(user){return ROLE_RANK[user?.role]||0;}
+export function requireRank(user,min){if(rank(user)<min)fail('Your role cannot access this workspace.',403);}
+export function moduleFor(key,user){const m=MODULES.find(x=>x.key===key);if(!m)fail('Workspace not found.',404);requireRank(user,m.min);return m;}
+function title(key){return key.replace(/_cents$/,' amount').replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase()).replace(/\bId\b/g,'ID').replace(/\bAi\b/g,'AI').replace(/\bSku\b/g,'SKU').replace(/\bVin\b/g,'VIN');}
+export function columnDefs(m,user){
+ return SOURCE_COLUMNS[m.table].filter(x=>!PRIVATE.test(x.key)&&!(rank(user)<3&&x.key==='cost_cents')).map(x=>({key:x.key,label:x.key==='status'?'Source status':title(x.key),type:x.key.endsWith('_cents')?'money':x.key.endsWith('_at')?'datetime':/INT|REAL/.test(x.sqlType)?'number':'text'}));
+}
+export function metaModules(user){return MODULES.filter(m=>rank(user)>=m.min).map(m=>({key:m.key,label:m.label,team:m.team,minRole:m.min,writable:true,sourceWritable:false,statuses:m.statuses||[],workflowStatuses:OUTCOMES,columns:[...columnDefs(m,user),{key:'workflow_status',label:'Workflow outcome'},{key:'workflow_assigned_name',label:'Workflow owner'},{key:'workflow_updated_at',label:'Workflow updated',type:'datetime'}]}));}
+const ident=s=>'"'+s.replace(/"/g,'""')+'"';
+const projection=(m,user)=>columnDefs(m,user).map(x=>ident(x.key)).join(',');
+export async function rows(db,sql,params=[]){const result=await db.prepare(sql).bind(...params).all();return result.results||[];}
+export async function one(db,sql,params=[]){return db.prepare(sql).bind(...params).first();}
+export async function run(db,sql,params=[]){return db.prepare(sql).bind(...params).run();}
+export async function policy(env){const row=await one(env.OPS,"SELECT value FROM settings WHERE key='automation'");let p;try{p=JSON.parse(row?.value||'{}');}catch{p={};}return {enabled:p.enabled!==false,onOpen:p.onOpen!==false,maxPerRun:Math.max(1,Math.min(5,Number(p.maxPerRun)||5)),maxPerDay:Math.max(1,Math.min(200,Number(p.maxPerDay)||200)),intervalMinutes:15,externalActions:false};}
+export function eventStatement(env,user,action,module='',recordId='',outcome='',detail='',duration=null,id=crypto.randomUUID()){
+ return {id,statement:env.OPS.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,user?.id||'system',user?.name||'System',user?.role||'system',action,module,String(recordId),outcome,String(detail).slice(0,4000),duration)};
+}
+export async function event(env,user,action,module='',recordId='',outcome='',detail='',duration=null){const e=eventStatement(env,user,action,module,recordId,outcome,detail,duration);await e.statement.run();return e.id;}
+async function withWorkflow(env,module,data){
+ if(!data.length)return data;
+ const states=await rows(env.OPS,`SELECT * FROM record_state WHERE module=? AND record_id IN (${data.map(()=>'?').join(',')})`,[module,...data.map(x=>String(x.id))]);
+ const map=new Map(states.map(x=>[x.record_id,x]));
+ return data.map(r=>{const s=map.get(String(r.id));return {...r,source_status:r.status??null,workflow_status:s?.status||'unreviewed',workflow_assigned_to:s?.assigned_to||'',workflow_assigned_name:s?.assigned_name||'',workflow_updated_at:s?.updated_at||null};});
+}
+export async function listRecords(env,user,key,searchParams){
+ const m=moduleFor(key,user);const page=Math.max(1,Math.min(10000,Math.floor(Number(searchParams.get('page'))||1)));const pageSize=Math.max(1,Math.min(100,Math.floor(Number(searchParams.get('pageSize'))||25)));
+ const clauses=[m.where||'1=1'],params=[];const search=(searchParams.get('search')||'').trim().slice(0,160);
+ if(search){clauses.push('('+m.search.map(c=>`CAST(${ident(c)} AS TEXT) LIKE ? ESCAPE '\\'`).join(' OR ')+')');const escaped='%'+search.replace(/[\\%_]/g,'\\$&')+'%';params.push(...m.search.map(()=>escaped));}
+ const status=searchParams.get('status');if(status&&m.statuses?.includes(status)){clauses.push('status=?');params.push(status);}
+ const where=clauses.join(' AND '),cols=columnDefs(m,user).map(c=>c.key);
+ const sort=cols.includes(searchParams.get('sort'))?searchParams.get('sort'):cols.includes('updated_at')?'updated_at':cols.includes('created_at')?'created_at':'id';
+ const direction=searchParams.get('direction')==='asc'?'ASC':'DESC';
+ const result=await Promise.all([rows(env.READ,`SELECT ${projection(m,user)} FROM ${ident(m.table)} WHERE ${where} ORDER BY ${ident(sort)} ${direction},id ASC LIMIT ? OFFSET ?`,[...params,pageSize,(page-1)*pageSize]),one(env.READ,`SELECT count(*) AS n FROM ${ident(m.table)} WHERE ${where}`,params)]);
+ return {rows:await withWorkflow(env,key,result[0]),total:Number(result[1]?.n||0),page,pageSize,columns:metaModules(user).find(x=>x.key===key).columns,source:'Cloudflare staging',asOf:new Date().toISOString()};
+}
+export async function readRecord(env,user,key,id){
+ const m=moduleFor(key,user);const record=await one(env.READ,`SELECT ${projection(m,user)} FROM ${ident(m.table)} WHERE id=? AND (${m.where||'1=1'})`,[id]);
+ if(!record)fail('Record not found.',404);
+ return (await withWorkflow(env,key,[record]))[0];
+}
+const relatedSpec={
+ orders:[['Order items','order_items','order_id'],['Order events','order_events','order_id'],['Returns','returns','order_id'],['Refunds','refunds','order_id']],
+ disputes:[['Order items','order_items','order_id'],['Order events','order_events','order_id'],['Returns','returns','order_id'],['Refunds','refunds','order_id']],
+ tickets:[['Messages','ticket_messages','ticket_id']],parts:[['Fitment','product_fitments','product_id'],['Specifications','product_specs','product_id'],['Images','product_images','product_id'],['Inventory history','inventory_history','product_id']],
+ chats:[['Messages','chat_messages','conversation_id']],customers:[['Saved vehicles','user_vehicles','user_id']],
+};
+export async function relatedRecords(env,user,key,id){const specs=relatedSpec[key]||[];return Promise.all(specs.filter(s=>s[1]!=='refunds'||rank(user)>=3).map(async([label,table,fk])=>{const fields=SOURCE_COLUMNS[table].map(c=>c.key);const order=fields.includes('seq')?'seq DESC':fields.includes('created_at')?'created_at DESC,id DESC':'id ASC';const [records,count]=await Promise.all([rows(env.READ,`SELECT ${projection({table},user)} FROM ${ident(table)} WHERE ${ident(fk)}=? ORDER BY ${order} LIMIT 100`,[id]),one(env.READ,`SELECT count(*) AS n FROM ${ident(table)} WHERE ${ident(fk)}=?`,[id])]);return {label:label+(count?.n>100?' (latest 100 of '+count.n+')':''),module:table,rows:records,total:count?.n||0,hasMore:count?.n>100};}));}
+export async function recordActivity(env,user,key,id){
+ moduleFor(key,user);const own=rank(user)<3?" AND (actor_id=? OR (action LIKE 'ai_%' AND json_valid(detail) AND json_extract(detail,'$.requestedBy')=?))":'';
+ const ev=await rows(env.OPS,'SELECT * FROM events WHERE module=? AND record_id=?'+own+' ORDER BY created_at DESC LIMIT 100',[key,id,...(own?[user.id,user.id]:[])]);
+ return ev;
+}
+export async function staffList(env){return rows(env.READ,"SELECT id,name,role,is_active FROM users WHERE role IN ('sales','staff','manager','admin') ORDER BY name");}
+export async function applyAction(env,user,key,id,data){
+ await readRecord(env,user,key,id);
+ const prior=await one(env.OPS,'SELECT * FROM record_state WHERE module=? AND record_id=?',[key,id]);
+ let status=prior?.status||'unreviewed',assignedTo=prior?.assigned_to||'',assignedName=prior?.assigned_name||'';
+ let action,outcome,detail;
+ if(data.action==='add_note'){
+  detail=String(data.note||data.content||'').trim();if(!detail||detail.length>4000)fail('Enter a note between 1 and 4,000 characters.');action='note_added';outcome='recorded';
+ }else if(data.action==='set_status'){
+  if(!OUTCOMES.includes(data.status))fail('Invalid workflow outcome.');if(data.status===(prior?.status||'unreviewed'))return {ok:true,unchanged:true,record:await readRecord(env,user,key,id)};status=data.status;action='workflow_status_changed';outcome=status;detail=`Workflow outcome: ${prior?.status||'unreviewed'} → ${status}. Source business status was not changed.`;
+  if(data.note)detail+=' '+String(data.note).slice(0,2000);
+ }else if(data.action==='assign'){
+  assignedTo=String(data.assignedTo||data.assigned_to||'');
+  if(rank(user)<3&&((assignedTo&&assignedTo!==user.id)||(prior?.assigned_to&&prior.assigned_to!==user.id)))fail('Only a manager can reassign another person’s record.',403);
+  if(assignedTo){const target=await one(env.READ,"SELECT id,name,role,is_active FROM users WHERE id=? AND role IN ('sales','staff','manager','admin')",[assignedTo]);if(!target?.is_active)fail('Choose an active staff account.');if(rank(target)<moduleFor(key,user).min)fail('That account cannot access this workspace.');assignedName=target.name;}else assignedName='';
+  action='assignment_changed';outcome=assignedTo?'assigned':'unassigned';detail=assignedTo?`Assigned to ${assignedName}.`:'Assignment removed.';
+ }else fail('Unsupported workflow action.');
+ const e=eventStatement(env,user,action,key,id,outcome,detail);
+ const statements=[e.statement];
+ if(data.action!=='add_note')statements.unshift(env.OPS.prepare("INSERT INTO record_state(module,record_id,status,assigned_to,assigned_name,updated_by) VALUES(?,?,?,?,?,?) ON CONFLICT(module,record_id) DO UPDATE SET status=excluded.status,assigned_to=excluded.assigned_to,assigned_name=excluded.assigned_name,updated_by=excluded.updated_by,updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')").bind(key,id,status,assignedTo,assignedName,user.id));
+ await env.OPS.batch(statements);return {ok:true,eventId:e.id,record:await readRecord(env,user,key,id)};
+}
+function eventWhere(user,sp){const clauses=['1=1'],params=[];const search=String(sp.get('search')||'').trim().slice(0,150);if(search){clauses.push("(actor_name LIKE ? OR action LIKE ? OR module LIKE ? OR record_id LIKE ? OR detail LIKE ?)");params.push(...Array(5).fill('%'+search+'%'));}if(rank(user)<3){clauses.push("(actor_id=? OR (action LIKE 'ai_%' AND json_valid(detail) AND json_extract(detail,'$.requestedBy')=?))");params.push(user.id,user.id);}for(const [p,c] of [['module','module'],['action','action'],['outcome','outcome'],['actor','actor_id']]){const value=sp.get(p);if(value){clauses.push(`${c}=?`);params.push(value.slice(0,150));}}for(const [p,op] of [['from','>='],['to','<=']]){const value=sp.get(p);if(value&&/^\d{4}-\d\d-\d\d/.test(value)){clauses.push(`created_at ${op} ?`);params.push(value.slice(0,24)+(p==='to'&&value.length===10?'T23:59:59.999Z':''));}}return {where:clauses.join(' AND '),params};}
+export async function activityList(env,user,sp){const {where,params}=eventWhere(user,sp);const page=Math.max(1,Math.min(10000,Math.floor(Number(sp.get('page'))||1))),pageSize=Math.max(1,Math.min(200,Math.floor(Number(sp.get('pageSize'))||50)));const [data,count]=await Promise.all([rows(env.OPS,`SELECT * FROM events WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,[...params,pageSize,(page-1)*pageSize]),one(env.OPS,`SELECT count(*) AS n FROM events WHERE ${where}`,params)]);return {rows:data,total:count?.n||0,page,pageSize,scope:rank(user)>=3?'all portal users':'your portal activity'};}
+export async function reports(env,user,sp){const {where,params}=eventWhere(user,sp);const [summary,byAgent,byOutcome,start]=await Promise.all([
+ one(env.OPS,`SELECT count(*) AS total_events,sum(action='record_opened') AS record_views,sum(action IN ('workflow_status_changed','note_added','assignment_changed')) AS updates,sum(action='ai_completed') AS ai_completed,sum(action='ai_failed') AS ai_failed,sum(COALESCE(duration_ms,0)) AS observed_duration_ms FROM events WHERE ${where}`,params),
+ rows(env.OPS,`SELECT actor_id AS id,actor_name AS name,sum(action='record_opened') AS opened,sum(action='workflow_status_changed' AND outcome='confirmed') AS confirmed,sum(action='workflow_status_changed' AND outcome='unable') AS unable,sum(action='workflow_status_changed' AND outcome='follow_up') AS follow_up,sum(COALESCE(duration_ms,0)) AS observed_duration_ms,max(created_at) AS last_activity FROM events WHERE ${where} GROUP BY actor_id,actor_name ORDER BY opened DESC LIMIT 200`,params),
+ rows(env.OPS,`SELECT outcome,count(*) AS count FROM events WHERE ${where} AND action='workflow_status_changed' GROUP BY outcome ORDER BY count DESC`,params),one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'")]);return {summary,byAgent,byOutcome,measurementStartedAt:start?.value,scope:rank(user)>=3?'All activity in this portal':'Your activity in this portal',notes:['A record open is a view, not a confirmed lead or sale.','Workflow outcomes are explicitly selected by staff.','Observed duration measures time between drawer open and close, not attention.','Historical activity in other applications is not included.']};}
+export async function overview(env,user){const modules=MODULES.filter(m=>rank(user)>=m.min);const entries=await Promise.all(modules.map(async m=>[m.key,Number((await one(env.READ,`SELECT count(*) AS n FROM ${ident(m.table)} WHERE ${m.where||'1=1'}`))?.n||0)]));const activity=await activityList(env,user,new URLSearchParams('pageSize=10'));const report=await reports(env,user,new URLSearchParams());return {counts:Object.fromEntries(entries),activity:activity.rows,report,asOf:new Date().toISOString(),source:'Connected staging database'};}

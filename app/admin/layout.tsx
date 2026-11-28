@@ -1,3 +1,4 @@
+import { PortalLogo } from '@/components/admin/portal-logo'
 import { ReactNode } from 'react'
 import Link from 'next/link'
 import { LogOut } from 'lucide-react'
@@ -28,7 +29,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
         <div className="flex flex-col gap-2 px-4 py-3 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:px-8">
           <div className="flex items-center justify-between gap-3">
             <Link href={session ? '/admin/workspace' : '/admin'} className="inline-flex items-center gap-3 text-foreground">
-              <span className="portal-brand-mark" aria-hidden="true">AU</span>
+              <PortalLogo />
               <span className="portal-brand-copy"><strong>AUAPW</strong><small>Admin operations portal</small></span>
             </Link>
             <ThemeToggle />

@@ -49,6 +49,7 @@ This is a factual deadline view. It does not promise automatic customer contact,
 
 - Existing CRM: `/admin/crm` and `/api/admin/crm?scope=operational|test|unreviewed|all`.
 - Contact detail: `/api/admin/crm/contacts/[key]?scope=...`. The response includes `requestedKey` and `resolution: { requestedKey, canonicalKey, alias, reason }`, with `contact.key` equal to the canonical key. The unique alias is derived from current source evidence.
+- Exact task detail: `/api/admin/crm/tasks/[id]?scope=...`, with an exact UUID and no fallback record.
 - Matching review: `/admin/crm-sync` using `/api/admin/crm/sync`.
 - Background sweep: `/api/cron/crm-sync`.
 
@@ -64,6 +65,8 @@ This is a factual deadline view. It does not promise automatic customer contact,
 Mutations require same-origin bounded JSON. They derive identity from the authenticated session, recheck owner or staff credential/access versions with the transaction client after acquiring the matching lock, and fail closed on unavailable audit/schema storage. No actor fields are accepted from the browser.
 
 Each UUID is bound to the actor and normalized payload. Matching/classification changes, audit and receipt commit together. A lost commit acknowledgement instructs the UI to retry the exact request ID; the saved receipt prevents a duplicate run or mutation. Changed payload or another actor cannot reuse the receipt. Version conflicts require reloading and reviewing current evidence.
+
+Manual CRM contact edits use their immutable manual UUID and exact `manualUpdatedAt` version through `/api/admin/crm`, as described in [NATIVE_CRM.md](./NATIVE_CRM.md). Their stored history key stays unchanged. A unique current manual email/phone anchor is included in matching fingerprints; later synchronization attaches exact source evidence to that stable key instead of rekeying the manual record after a correction. Conflicting manual anchors become ambiguous, and confirmed-test scope remains separate. A previously redirected manual record must be reviewed before editing so existing history cannot be silently split.
 
 ## Background operation and deployment
 

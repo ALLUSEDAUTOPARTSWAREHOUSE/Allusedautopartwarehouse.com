@@ -1,0 +1,62 @@
+{
+  "build": "2026.11.28-unified.2",
+  "deployedAt": "2026-11-28T16:05:18.815979Z",
+  "worker": "auapw-admin-preview",
+  "version": "a4ef8eac-c425-48c7-9c44-e5ae09fd97f4",
+  "deployment": "c4d170f2-6d95-42be-a82c-b0cf2d8aac5c",
+  "trafficPercent": 100,
+  "priorVersion": "7a1278d6-5cf4-4078-98e0-fc754e7b4b78",
+  "verifiedBindingsPreserved": true,
+  "verifiedQueueConsumerPreserved": true,
+  "verifiedSchedulePreserved": "*/15 * * * *",
+  "knowledgeMigration": {
+    "database": "auapw-admin-ops",
+    "statementsSucceeded": 6,
+    "managedArticlesAfterMigration": 0,
+    "revisionsAfterMigration": 0
+  },
+  "knowledgeArticles": 127,
+  "workerTestsPassed": 95,
+  "files": [
+    {
+      "file": "worker.js",
+      "bytes": 23739,
+      "sha256": "84e2144c27126dd7d3b667121f74f3a62455b2cd81fd3745743d8e8fe0166535"
+    },
+    {
+      "file": "ui.js",
+      "bytes": 394095,
+      "sha256": "8ba88ae3eb4783a468da12fcee3643ad40e5595287ad03e8df6c7406dff433a0"
+    },
+    {
+      "file": "data.js",
+      "bytes": 16167,
+      "sha256": "dc14dbdbc5767167c01fbb31e1b2a6b550af81efc0577f292b08c64cdd1a39d1"
+    },
+    {
+      "file": "schema.js",
+      "bytes": 34747,
+      "sha256": "3b61c8c122b5bc50b3eb81de2843e99784c976c39634b17016c77147201a41af"
+    },
+    {
+      "file": "staging-auth.js",
+      "bytes": 7847,
+      "sha256": "639ecf9911b65b8c1409d48bbfc0892e420795a98822bd9d74316c8d3b09a656"
+    },
+    {
+      "file": "ai.js",
+      "bytes": 27370,
+      "sha256": "0430db8474a6a187cf90380f70f08ddb5abf2d0c3dc47773c9ce4878233db26b"
+    },
+    {
+      "file": "knowledge.js",
+      "bytes": 23418,
+      "sha256": "b6327dce0fe2b0dfc0c13403873e52594a8982f1cbf028b60c678594d6d236f0"
+    },
+    {
+      "file": "knowledge-data.js",
+      "bytes": 181070,
+      "sha256": "3db6a4b33cefc9f6cc194933af96e8279665b5ccfab64be27830da04de99a39f"
+    }
+  ]
+}

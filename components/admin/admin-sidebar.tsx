@@ -1,5 +1,6 @@
 'use client'
 
+import { PortalLogo } from '@/components/admin/portal-logo'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { LayoutDashboard, Package, ShoppingCart, Users, MessageSquare, FileText, Settings, Code, Megaphone, KeyRound, Star, Share2, Bot, CreditCard, PanelsTopLeft, Activity, ChartNoAxesCombined, RefreshCw } from 'lucide-react'
@@ -12,12 +13,12 @@ const GROUPS = [
     { href: '/admin/work-routing', label: 'Availability & assignments', icon: Users },
   ] },
   { title: 'Intelligence', links: [
-    { href: '/admin/analytics', label: 'AI Analytics', icon: ChartNoAxesCombined },
-    { href: '/admin/crm', label: 'AI CRM', icon: Users },
+    { href: '/admin/analytics', label: 'Analytics', icon: ChartNoAxesCombined },
+    { href: '/admin/crm', label: 'CRM', icon: Users },
     { href: '/admin/crm-sync', label: 'CRM sync & matching', icon: RefreshCw },
     { href: '/admin/content-studio', label: 'Content studio', icon: FileText },
-    { href: '/admin/ai-chat', label: 'AI assistant', icon: Bot },
-    { href: '/admin/operations-center', label: 'AI Operations Center', icon: Activity },
+    { href: '/admin/ai-chat', label: 'AUAPW Assistant', icon: Bot },
+    { href: '/admin/operations-center', label: 'Operations Center', icon: Activity },
   ] },
   { title: 'Products', links: [{ href: '/admin/products', label: 'Brands & products', icon: Package }, { href: '/admin/knowledge', label: 'Knowledge & sales guidance', icon: FileText }, { href: '/admin/uploads', label: 'Upload monitor', icon: Package }] },
   { title: 'Sales & support', links: [
@@ -36,12 +37,12 @@ const GROUPS = [
     { href: '/admin/team', label: 'Users & access', icon: Users },
     { href: '/admin/settings', label: 'System settings', icon: Settings },
     { href: '/admin/security', label: 'Password management', icon: KeyRound },
-    { href: '/admin/agent', label: 'eve agent workspace', icon: PanelsTopLeft },
+    { href: '/admin/agent', label: 'AUAPW agent workspace', icon: PanelsTopLeft },
   ] },
   { title: 'Marketing', links: [
     { href: '/admin/marketing', label: 'Marketing dashboard', icon: Megaphone },
     { href: '/admin/merchant', label: 'Google Merchant', icon: Package },
-    { href: '/admin/ads', label: 'OpenAI Ads & feeds', icon: Megaphone },
+    { href: '/admin/ads', label: 'Advertising & feeds', icon: Megaphone },
     { href: '/admin/marketing/reviews', label: 'Google Reviews', icon: Star },
     { href: '/admin/marketing/social', label: 'Social accounts', icon: Share2 },
   ] },
@@ -51,7 +52,7 @@ export function AdminSidebar({ email }: { email: string }) {
   const pathname = usePathname()
   const exact = GROUPS.some(group => group.links.some(link => link.href === pathname))
   return <aside className="portal-sidebar fixed inset-y-0 left-0 z-40 hidden w-60 flex-col border-r lg:flex">
-    <Link prefetch={false} href="/admin/workspace" className="portal-sidebar-brand flex items-center gap-3 border-b px-5 py-5"><span className="portal-brand-mark" aria-hidden="true">AU</span><span className="portal-brand-copy"><strong>AUAPW</strong><small>Company workspace</small></span></Link>
+    <Link prefetch={false} href="/admin/workspace" className="portal-sidebar-brand flex items-center gap-3 border-b px-5 py-5"><PortalLogo /><span className="portal-brand-copy"><strong>AUAPW</strong><small>Company workspace</small></span></Link>
     <nav aria-label="Admin sidebar" className="flex-1 overflow-y-auto px-3 py-4">
       {GROUPS.map(group => <section key={group.title} className="mb-5">
         <h2 className="mb-2 px-3 text-[10px] font-semibold tracking-widest text-muted-foreground">{group.title}</h2>

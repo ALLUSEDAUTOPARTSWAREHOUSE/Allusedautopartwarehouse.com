@@ -32,6 +32,12 @@ export const crmUpdateTaskSchema = z.object({
   title: text(200).refine(value => value.length >= 3).optional(), ownerId: staffId.optional(), dueAt: date.nullable().optional(),
   status: z.enum(CRM_TASK_STATUSES).optional(), expectedUpdatedAt: date.optional(),
 }).strict().refine(value => Object.keys(value).some(key => key !== 'expectedUpdatedAt'), 'Provide a task change.')
+export const crmContactPatchSchema = z.object({
+  name: text(120).refine(value => value.length > 0).optional(),
+  email: z.union([z.string().trim().email().max(200).transform(value => value.toLowerCase()), z.literal('')]).optional(),
+  phone: text(40).optional(), company: text(160).optional(),
+}).strict().refine(value => Object.keys(value).length > 0, 'Provide a contact change.')
+export const crmTaskIdSchema = z.string().uuid()
 export const crmNoteSchema = z.object({ contactKey: crmContactKeySchema, body: z.string().trim().min(1).max(4000) }).strict()
 export const crmAssignmentSchema = z.object({ contactKey: crmContactKeySchema, ownerId: staffId.nullable() }).strict()
 export const crmCreateRequestSchema = z.discriminatedUnion('action', [
@@ -40,12 +46,19 @@ export const crmCreateRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('add_note'), note: crmNoteSchema }).strict(),
   z.object({ action: z.literal('assign_contact'), assignment: crmAssignmentSchema }).strict(),
 ])
-export const crmUpdateRequestSchema = z.object({ action: z.literal('update_task'), id: z.string().uuid(), patch: crmUpdateTaskSchema }).strict()
+export const crmUpdateRequestSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('update_task'), id: crmTaskIdSchema, patch: crmUpdateTaskSchema }).strict(),
+  z.object({ action: z.literal('update_contact'), id: z.string().uuid(), expectedUpdatedAt: date, patch: crmContactPatchSchema }).strict(),
+])
 
 export interface CrmOwner { id: string; name: string; role: string }
+export interface CrmManualContact {
+  id: string; name: string; email: string | null; phone: string | null; company: string | null; updatedAt: string
+}
 export interface CrmContact {
   key: string; name: string; email: string | null; phone: string | null; company: string | null; manual: boolean
   ownerId: string | null; ownerName: string | null; ordersCount: number; leadsCount: number; paidTotal: number; lastActivity: string | null
+  manualId: string | null; manualUpdatedAt: string | null; manualValues: CrmManualContact | null; origin: 'manual' | 'source' | 'mixed'
 }
 export interface CrmLead { id: string; contactKey: string; reference: string; part: string; status: string; quoteAmount: number | null; createdAt: string; updatedAt: string; sourceUrl: string }
 export interface CrmOrder { id: string; contactKey: string; orderNumber: string; status: string; totalAmount: number; createdAt: string; updatedAt: string; sourceUrl: string }
@@ -54,6 +67,7 @@ export interface CrmTask {
   ownerId: string; ownerName: string | null; sourceType: 'order' | 'quote' | null; sourceId: string | null; sourceUrl: string | null
   createdAt: string; updatedAt: string; completedAt: string | null
 }
+export interface CrmTaskDetail { task: CrmTask; checkedAt: string; scope: 'operational' | 'test' | 'unreviewed' | 'all' }
 export interface CrmNote { id: string; body: string; authorName: string; createdAt: string }
 export interface CrmSnapshot {
   available: true; checkedAt: string; view: CrmView; scope: 'operational' | 'test' | 'unreviewed' | 'all'; items: Array<CrmContact | CrmLead | CrmOrder | CrmTask>

@@ -25,6 +25,7 @@ export async function readKnowledgeBody(request: Request): Promise<unknown> {
 }
 export function knowledgeQuery(params: URLSearchParams) {
   return { q: params.get('q') || '', page: params.has('page') ? Number(params.get('page')) : 1,
+    ...(params.get('collection') ? { collection: params.get('collection') } : {}),
     ...(params.get('brand') ? { brand: params.get('brand') } : {}), ...(params.get('category') ? { category: params.get('category') } : {}), ...(params.get('partType') ? { partType: params.get('partType') } : {}),
   }
 }

@@ -25,6 +25,10 @@ const ROLE_META: Record<StaffRole, { label: string; singular: string; icon: type
 function messageFrom(error: unknown, fallback: string) {
   return error instanceof Error ? error.message : fallback
 }
+type UserField = 'name' | 'email' | 'phone' | 'role' | 'department' | 'title' | 'notes' | 'access' | 'invitation' | 'status' | 'audit'
+const USER_FIELD_LABELS: Record<UserField, string> = { name: 'Name', email: 'Email', phone: 'Phone', role: 'Department role', department: 'Department name', title: 'Title', notes: 'Internal notes', access: 'Portal access', invitation: 'Invitation & login setup', status: 'Active status', audit: 'User identity & audit dates' }
+const fieldAction = 'rounded px-1 py-0.5 text-left hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:opacity-50'
+const displayDate = (value: string) => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Unavailable'
 
 export function TeamDirectoryClient() {
   const router = useRouter()
@@ -34,6 +38,7 @@ export function TeamDirectoryClient() {
   const [loadError, setLoadError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<StaffRole | 'all'>('all')
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [selectedField, setSelectedField] = useState<UserField>('name')
   const [editing, setEditing] = useState<TeamUser | null>(null)
   const [savedProfile, setSavedProfile] = useState<TeamUser | null>(null)
   const [form, setForm] = useState<TeamUserForm>({ ...EMPTY_USER_FORM })
@@ -52,6 +57,7 @@ export function TeamDirectoryClient() {
   const loadSequence = useRef(0)
   const createInviteRequest = useRef<string | null>(null)
   const invitationRequests = useRef(new Map<string, { requestId: string; updatedAt: string }>())
+  const editorRef = useRef<HTMLDivElement | null>(null)
   function retainInvitationRequest(id: string, request: { requestId: string; updatedAt: string }) {
     invitationRequests.current.set(id, request)
     setPendingInviteIds(current => current.includes(id) ? current : [...current, id])
@@ -96,6 +102,7 @@ export function TeamDirectoryClient() {
   }
 
   function openCreate() {
+    setSelectedField('name')
     setEditing(null)
     setSavedProfile(null)
     setForm({ ...EMPTY_USER_FORM, role: activeTab === 'all' ? 'sales_agent' : activeTab })
@@ -108,7 +115,9 @@ export function TeamDirectoryClient() {
     setDialogOpen(true)
   }
 
-  function openEdit(member: TeamUser) {
+  function openEdit(member: TeamUser, focus: UserField = 'name') {
+    if (saveInFlight.current || memberActionInFlight.current) return
+    setSelectedField(focus)
     setEditing(member)
     setSavedProfile(null)
     setForm(userForm(member))
@@ -255,6 +264,9 @@ export function TeamDirectoryClient() {
   const filtered = staff?.filter(member => activeTab === 'all' || member.role === activeTab) ?? []
   const actionsDisabled = isLoading || staff === null || Boolean(loadError) || Boolean(busyMemberId) || isSaving
   const requiresConfirmation = !savedProfile && needsAllAccessConfirmation(form, editing)
+  const currentEditing = editing ? staff?.find(member => member.id === editing.id) ?? editing : null
+  const hasUnsavedProfile = Boolean(editing && JSON.stringify(form) !== JSON.stringify(userForm(editing)))
+  const separateActionsDisabled = actionsDisabled || Boolean(savedProfile) || mustReload || hasUnsavedProfile
 
   return (
     <div className="mx-auto max-w-7xl">
@@ -331,27 +343,27 @@ export function TeamDirectoryClient() {
             return (
               <article key={member.id} aria-label={`${member.name}, ${ACCESS_LABELS[member.accessLevel]}`} className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5">
                 <div className="flex items-start justify-between gap-2">
-                  <div><h2 className="font-semibold text-foreground">{member.name}</h2>{member.title ? <p className="text-xs text-muted-foreground">{member.title}</p> : null}</div>
+                  <div><h2 className="font-semibold text-foreground"><button type="button" className={fieldAction} aria-label={`Edit name for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'name')}>{member.name}</button></h2><p className="text-xs text-muted-foreground"><button type="button" className={fieldAction} aria-label={`Edit title for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'title')}>{member.title || 'Add title'}</button></p></div>
                   <button
                     type="button"
-                    aria-label={`${member.status === 'active' ? 'Deactivate' : 'Activate'} ${member.name}`}
+                    aria-label={`Review status for ${member.name}`}
                     disabled={actionsDisabled}
-                    className="rounded-full disabled:opacity-50"
-                    onClick={() => void runMemberAction(member, 'status')}
+                    className={`${fieldAction} rounded-full`}
+                    onClick={() => openEdit(member, 'status')}
                   ><Badge variant={member.status === 'active' ? 'default' : 'secondary'}>{member.status}</Badge></button>
                 </div>
-                <div><Badge variant="outline" className={member.accessLevel === 'all' ? 'border-amber-500/50 text-amber-700 dark:text-amber-300' : ''}>{ACCESS_LABELS[member.accessLevel]}</Badge></div>
-                <p className={`flex items-center gap-2 text-sm ${meta.color}`}><Icon className="size-4 shrink-0" aria-hidden="true" />{meta.singular}{member.department ? ` · ${member.department}` : ''}</p>
-                <p className="text-xs leading-5 text-muted-foreground">{member.accessLevel === 'all' ? 'Full admin dashboard and user management.' : member.role === 'developer_team' ? 'Developer workspace only. No admin user management or settings.' : member.role === 'buying_team' || member.role === 'finance_team' ? 'Assigned operational orders, purchase orders and cases according to department permissions. No companywide customer access or admin settings.' : 'Assigned sales and support records. No admin user management or settings.'}</p>
+                <div><button type="button" className={fieldAction} aria-label={`Edit access for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'access')}><Badge variant="outline" className={member.accessLevel === 'all' ? 'border-amber-500/50 text-amber-700 dark:text-amber-300' : ''}>{ACCESS_LABELS[member.accessLevel]}</Badge></button></div>
+                <div className={`flex flex-wrap items-center gap-2 text-sm ${meta.color}`}><button type="button" className={`${fieldAction} inline-flex items-center gap-2`} aria-label={`Edit department role for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'role')}><Icon className="size-4 shrink-0" aria-hidden="true" />{meta.singular}</button><button type="button" className={`${fieldAction} text-xs text-muted-foreground`} aria-label={`Edit department name for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'department')}>{member.department || 'Add department name'}</button></div>
+                <button type="button" className={`${fieldAction} text-xs leading-5 text-muted-foreground`} aria-label={`Review permissions for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'access')}>{member.accessLevel === 'all' ? 'Full admin dashboard and user management.' : member.role === 'developer_team' ? 'Developer workspace only. No admin user management or settings.' : member.role === 'buying_team' || member.role === 'finance_team' ? 'Assigned operational orders, purchase orders and cases according to department permissions. No companywide customer access or admin settings.' : 'Assigned sales and support records. No admin user management or settings.'}</button>
                 <div className="space-y-1 text-sm text-muted-foreground">
-                  <p className="flex items-center gap-2"><Mail className="size-3.5 shrink-0" aria-hidden="true" /><span className="break-all">{member.email}</span></p>
-                  {member.phone ? <p className="flex items-center gap-2"><Phone className="size-3.5" aria-hidden="true" />{member.phone}</p> : null}
+                  <button type="button" className={`${fieldAction} flex w-full items-center gap-2`} aria-label={`Edit email for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'email')}><Mail className="size-3.5 shrink-0" aria-hidden="true" /><span className="break-all">{member.email}</span></button>
+                  <button type="button" className={`${fieldAction} flex w-full items-center gap-2`} aria-label={`Edit phone for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'phone')}><Phone className="size-3.5" aria-hidden="true" />{member.phone || 'Add phone'}</button>
+                  <button type="button" className={`${fieldAction} block w-full text-xs`} aria-label={`Edit internal notes for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'notes')}><span className="font-medium">Internal notes: </span><span className="line-clamp-2">{member.notes || 'None recorded'}</span></button>
                 </div>
                 <div className="rounded-md border border-border bg-muted/20 p-3 text-xs">
-                  <p className="flex items-center gap-2 font-medium">Invitation <Badge variant={member.invitation?.status === 'failed' ? 'destructive' : 'outline'}>{member.invitation ? INVITATION_LABELS[member.invitation.status] : 'Status unavailable'}</Badge></p>
-                  <p className="mt-2 leading-5 text-muted-foreground">{member.invitation?.message || 'Refresh the directory to read the saved invitation state.'}</p>
-                  {member.invitation?.acceptedAt ? <p className="mt-1 text-muted-foreground">Setup completed: {new Date(member.invitation.acceptedAt).toLocaleString()}</p> : member.invitation?.expiresAt ? <p className="mt-1 text-muted-foreground">Link expiry: {new Date(member.invitation.expiresAt).toLocaleString()}</p> : null}
+                  <button type="button" className={`${fieldAction} block w-full`} aria-label={`Review invitation for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'invitation')}><span className="flex items-center gap-2 font-medium">Invitation <Badge variant={member.invitation?.status === 'failed' ? 'destructive' : 'outline'}>{member.invitation ? INVITATION_LABELS[member.invitation.status] : 'Status unavailable'}</Badge></span><span className="mt-2 block leading-5 text-muted-foreground">{member.invitation?.message || 'Refresh the directory to read the saved invitation state.'}</span>{member.invitation?.acceptedAt ? <span className="mt-1 block text-muted-foreground">Setup completed: {displayDate(member.invitation.acceptedAt)}</span> : member.invitation?.expiresAt ? <span className="mt-1 block text-muted-foreground">Link expiry: {displayDate(member.invitation.expiresAt)}</span> : null}</button>
                 </div>
+                <div className="space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">{[['User ID', member.id], ['Created', displayDate(member.createdAt)], ['Updated', displayDate(member.updatedAt)]].map(([label, value]) => <button type="button" key={label} className={`${fieldAction} block w-full break-all`} aria-label={`Review ${label.toLowerCase()} for ${member.name}`} disabled={actionsDisabled} onClick={() => openEdit(member, 'audit')}><span className="font-medium">{label}: </span>{value}</button>)}</div>
                 <div className="mt-auto flex flex-wrap gap-2 pt-2">
                   <Button type="button" size="sm" variant="outline" className="flex-1 gap-1.5" aria-label={`Invite ${member.name}`} onClick={() => void runMemberAction(member, 'invite')} disabled={actionsDisabled || member.status !== 'active'}><Mail className="size-3.5" aria-hidden="true" />{pendingInviteIds.includes(member.id) ? 'Check invitation request' : member.invitation?.status === 'not_invited' ? 'Send invitation' : 'Resend invitation'}</Button>
                   <Button type="button" size="sm" variant="outline" aria-label={`Refresh invitation for ${member.name}`} onClick={() => void runMemberAction(member, 'refresh_invite')} disabled={actionsDisabled}>Refresh status</Button>
@@ -367,26 +379,33 @@ export function TeamDirectoryClient() {
       ) : null}
 
       <Dialog open={dialogOpen} onOpenChange={open => { if (!open) closeDialog() }}>
-        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!isSaving}>
+        <DialogContent ref={editorRef} className="max-h-[90dvh] overflow-y-auto sm:max-w-xl" showCloseButton={!isSaving} onOpenAutoFocus={event => { const target = editorRef.current?.querySelector<HTMLElement>(`[data-user-field="${selectedField}"]`); if (target) { event.preventDefault(); target.focus() } }}>
           <DialogHeader>
             <DialogTitle>{savedProfile ? 'Complete login setup' : editing ? 'Edit user & access' : 'Create user & invite'}</DialogTitle>
             <DialogDescription>{savedProfile ? `The profile for ${savedProfile.name} is already saved. Retry only the same login setup request; no second user will be created.` : 'Choose name, email, department role and Limited or All access, then send a secure password-setup invitation.'}</DialogDescription>
           </DialogHeader>
+          {currentEditing ? <>
+            <p className="rounded-lg bg-muted/40 p-3 text-sm"><strong>{USER_FIELD_LABELS[selectedField]}</strong> · {currentEditing.name}. Profile edits are saved only when you choose Save. Cancel discards unsaved changes.</p>
+            {selectedField === 'audit' ? <section data-user-field="audit" tabIndex={-1} className="rounded-lg border border-border p-3 text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><h3 className="font-semibold">Read-only identity and audit dates</h3><p className="mt-1">The server assigns the user ID and timestamps. They cannot be edited as profile values.</p><dl className="mt-2 space-y-1">{[['User ID', currentEditing.id], ['Created', displayDate(currentEditing.createdAt)], ['Updated', displayDate(currentEditing.updatedAt)]].map(([label, value]) => <div key={label}><dt className="inline font-medium">{label}: </dt><dd className="inline break-all">{value}</dd></div>)}</dl></section> : null}
+            {selectedField === 'status' ? <section data-user-field="status" tabIndex={-1} className="rounded-lg border border-border p-3 text-sm"><h3 className="font-semibold">Active status: {currentEditing.status}</h3><p className="mt-1 text-xs text-muted-foreground">Changing active status is a separate saved action. Deactivation revokes existing sessions and unused invitations.</p><Button type="button" variant="outline" className="mt-3" disabled={separateActionsDisabled} aria-label={`${currentEditing.status === 'active' ? 'Deactivate' : 'Activate'} ${currentEditing.name}`} onClick={() => { setDialogOpen(false); void runMemberAction(currentEditing, 'status') }}>{currentEditing.status === 'active' ? 'Deactivate user' : 'Activate user'}</Button></section> : null}
+            {selectedField === 'invitation' ? <section data-user-field="invitation" tabIndex={-1} className="rounded-lg border border-border p-3 text-sm"><h3 className="font-semibold">Invitation: {currentEditing.invitation ? INVITATION_LABELS[currentEditing.invitation.status] : 'Status unavailable'}</h3><p className="mt-2 text-xs leading-5 text-muted-foreground">{currentEditing.invitation?.message || 'Refresh invitation status to read the current saved result.'} Setup acceptance and provider timestamps are read-only evidence; opening this section does not send an email.</p><div className="mt-3 flex flex-wrap gap-2"><Button type="button" variant="outline" disabled={separateActionsDisabled} onClick={() => void runMemberAction(currentEditing, 'refresh_invite')}>Read invitation status</Button><Button type="button" variant="outline" disabled={separateActionsDisabled || currentEditing.status !== 'active'} onClick={() => void runMemberAction(currentEditing, 'invite')}>{pendingInviteIds.includes(currentEditing.id) ? 'Check existing invitation request' : currentEditing.invitation?.status === 'not_invited' ? 'Send setup invitation' : 'Resend setup invitation'}</Button>{currentEditing.invitation?.status === 'pending' ? <Button type="button" variant="outline" disabled={separateActionsDisabled} onClick={() => void runMemberAction(currentEditing, 'revoke_invite')}>Revoke unused setup links</Button> : null}</div></section> : null}
+            {hasUnsavedProfile && (selectedField === 'status' || selectedField === 'invitation') ? <p className="text-xs text-muted-foreground">Save or cancel profile edits before using a separate account action.</p> : null}
+          </> : null}
           <form onSubmit={handleSave} aria-busy={isSaving} className="space-y-4">
             {formError ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{formError}</p> : null}
             <fieldset disabled={isSaving || Boolean(savedProfile) || mustReload} className="space-y-3 disabled:opacity-70">
               <legend className="sr-only">User profile and access</legend>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm font-medium">Full name<Input name="name" className="mt-1" autoComplete="name" maxLength={120} required value={form.name} onChange={event => updateForm({ name: event.target.value })} /></label>
-                <label className="block text-sm font-medium">Email<Input name="email" className="mt-1" type="email" autoComplete="email" maxLength={200} required value={form.email} onChange={event => updateForm({ email: event.target.value })} /></label>
-                <label className="block text-sm font-medium">Department role<select name="role" className="mt-1 block h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.role} onChange={event => updateForm({ role: event.target.value as StaffRole })}>{(Object.keys(ROLE_META) as StaffRole[]).map(role => <option key={role} value={role}>{ROLE_META[role].singular}</option>)}</select></label>
-                <label className="block text-sm font-medium">Phone <span className="font-normal text-muted-foreground">(optional)</span><Input name="phone" className="mt-1" type="tel" autoComplete="tel" maxLength={30} value={form.phone} onChange={event => updateForm({ phone: event.target.value })} /></label>
+                <label className="block text-sm font-medium">Full name<Input name="name" data-user-field="name" className="mt-1" autoComplete="name" maxLength={200} required value={form.name} onChange={event => updateForm({ name: event.target.value })} /></label>
+                <label className="block text-sm font-medium">Email<Input name="email" data-user-field="email" className="mt-1" type="email" autoComplete="email" maxLength={200} required value={form.email} onChange={event => updateForm({ email: event.target.value })} /></label>
+                <label className="block text-sm font-medium">Department role<select name="role" data-user-field="role" className="mt-1 block h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={form.role} onChange={event => updateForm({ role: event.target.value as StaffRole })}>{(Object.keys(ROLE_META) as StaffRole[]).map(role => <option key={role} value={role}>{ROLE_META[role].singular}</option>)}</select></label>
+                <label className="block text-sm font-medium">Phone <span className="font-normal text-muted-foreground">(optional)</span><Input name="phone" data-user-field="phone" className="mt-1" type="tel" autoComplete="tel" maxLength={30} value={form.phone} onChange={event => updateForm({ phone: event.target.value })} /></label>
               </div>
               <fieldset aria-describedby={`${formId}-access-help`} className="space-y-2 rounded-lg border border-border p-3">
                 <legend className="px-1 text-sm font-semibold">Portal access</legend>
                 {(['limited', 'all'] as const).map(level => (
                   <label key={level} className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3 ${form.accessLevel === level ? 'border-primary bg-primary/5' : 'border-border'}`}>
-                    <input type="radio" name={`${formId}-access`} value={level} className="mt-1" checked={form.accessLevel === level} onChange={() => updateForm({ accessLevel: level })} />
+                    <input type="radio" name={`${formId}-access`} data-user-field={form.accessLevel === level ? 'access' : undefined} value={level} className="mt-1" checked={form.accessLevel === level} onChange={() => updateForm({ accessLevel: level })} />
                     <span><span className="block text-sm font-semibold">{ACCESS_LABELS[level]}{level === 'limited' ? ' (default)' : ''}</span><span className="mt-1 block text-xs leading-5 text-muted-foreground">{ACCESS_DESCRIPTIONS[level]}</span></span>
                   </label>
                 ))}
@@ -399,10 +418,10 @@ export function TeamDirectoryClient() {
                 ) : null}
               </fieldset>
               <div className="grid gap-3 sm:grid-cols-2">
-                <label className="block text-sm font-medium">Title <span className="font-normal text-muted-foreground">(optional)</span><Input name="title" className="mt-1" maxLength={120} value={form.title} onChange={event => updateForm({ title: event.target.value })} /></label>
-                <label className="block text-sm font-medium">Department name <span className="font-normal text-muted-foreground">(optional)</span><Input name="department" className="mt-1" maxLength={120} value={form.department} onChange={event => updateForm({ department: event.target.value })} /></label>
+                <label className="block text-sm font-medium">Title <span className="font-normal text-muted-foreground">(optional)</span><Input name="title" data-user-field="title" className="mt-1" maxLength={120} value={form.title} onChange={event => updateForm({ title: event.target.value })} /></label>
+                <label className="block text-sm font-medium">Department name <span className="font-normal text-muted-foreground">(optional)</span><Input name="department" data-user-field="department" className="mt-1" maxLength={120} value={form.department} onChange={event => updateForm({ department: event.target.value })} /></label>
               </div>
-              <label className="block text-sm font-medium">Internal notes <span className="font-normal text-muted-foreground">(optional)</span><Textarea name="notes" className="mt-1" maxLength={2000} rows={2} value={form.notes} onChange={event => updateForm({ notes: event.target.value })} /></label>
+              <label className="block text-sm font-medium">Internal notes <span className="font-normal text-muted-foreground">(optional)</span><Textarea name="notes" data-user-field="notes" className="mt-1" maxLength={2000} rows={2} value={form.notes} onChange={event => updateForm({ notes: event.target.value })} /></label>
             </fieldset>
             <div className="rounded-lg border border-border bg-muted/30 p-3">
               <label className="block text-sm font-medium">Login setup<select name="loginMode" className="mt-1 block h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={loginMode} disabled={isSaving || Boolean(savedProfile) || mustReload} onChange={event => setLoginMode(event.target.value as typeof loginMode)}><option value="invite">Email secure invitation (recommended)</option><option value="password">Set a password directly</option><option value="none">Save profile only / keep existing login</option></select></label>

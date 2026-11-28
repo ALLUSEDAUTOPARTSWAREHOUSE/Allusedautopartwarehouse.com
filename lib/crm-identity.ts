@@ -45,35 +45,56 @@ export const CRM_IDENTITY_CTES = `WITH crm_raw_records AS (
     md5(jsonb_build_array(record_type,record_id,name,email_norm,phone_norm,status,activity_at::text,parent_order_id,manual_key,effective_is_test)::text) AS source_fingerprint
   FROM crm_normalized n
 ), crm_email_groups AS (
-  SELECT match_email,effective_is_test,count(*)::int AS record_count
+  SELECT match_email,effective_is_test,count(*)::int AS record_count,
+    count(DISTINCT base_contact_key) FILTER(WHERE record_type='contact')::int AS manual_count,
+    min(base_contact_key) FILTER(WHERE record_type='contact') AS manual_key
   FROM crm_bases WHERE record_type IN ('order','quote','contact') AND match_email<>''
   GROUP BY match_email,effective_is_test
 ), crm_phone_groups AS (
   SELECT match_phone,effective_is_test,count(*)::int AS record_count,
     count(DISTINCT nullif(match_email,''))::int AS email_count,min(nullif(match_email,'')) AS single_email,
+    count(DISTINCT base_contact_key) FILTER(WHERE record_type='contact')::int AS manual_count,
+    min(base_contact_key) FILTER(WHERE record_type='contact') AS manual_key,
     md5(coalesce(string_agg(DISTINCT nullif(match_email,''),',' ORDER BY nullif(match_email,'')),'')) AS email_signature
   FROM crm_bases WHERE record_type IN ('order','quote','contact') AND match_phone<>''
   GROUP BY match_phone,effective_is_test
+), crm_manual_email_groups AS (
+  SELECT lower(trim(c.email)) AS match_email,coalesce(cl.is_test,FALSE) AS effective_is_test,
+    count(DISTINCT c.contact_key)::int AS manual_count,min(c.contact_key) AS manual_key
+  FROM public.crm_contacts c LEFT JOIN public.crm_record_classifications cl ON cl.record_type='contact' AND cl.record_id=c.id::text
+  WHERE c.email IS NOT NULL AND trim(c.email)<>'' GROUP BY lower(trim(c.email)),coalesce(cl.is_test,FALSE)
 ), crm_facts AS (
   SELECT b.*,coalesce(eg.record_count,0) AS email_count,coalesce(pg.record_count,0) AS phone_count,
     coalesce(pg.email_count,0) AS phone_email_count,
-    CASE WHEN b.record_type='case' THEN b.base_contact_key
+    CASE WHEN b.record_type IN ('case','contact') THEN b.base_contact_key
       WHEN coalesce(pg.email_count,0)>1 AND b.match_phone<>'' THEN b.base_contact_key
-      WHEN b.match_email<>'' THEN 'email:'||md5(b.match_email)
-      WHEN b.match_phone<>'' AND pg.email_count=1 THEN 'email:'||md5(pg.single_email)
+      WHEN coalesce(eg.manual_count,0)>1 OR coalesce(pg.manual_count,0)>1 OR coalesce(bridge.manual_count,0)>1 THEN b.base_contact_key
+      WHEN eg.manual_key IS NOT NULL AND pg.manual_key IS NOT NULL AND eg.manual_key<>pg.manual_key THEN b.base_contact_key
+      WHEN bridge.manual_key IS NOT NULL AND pg.manual_key IS NOT NULL AND bridge.manual_key<>pg.manual_key THEN b.base_contact_key
+      WHEN b.match_email<>'' THEN coalesce(eg.manual_key,CASE WHEN pg.email_count=1 THEN pg.manual_key END,'email:'||md5(b.match_email))
+      WHEN b.match_phone<>'' AND pg.email_count=1 THEN coalesce(bridge.manual_key,pg.manual_key,'email:'||md5(pg.single_email))
+      WHEN b.match_phone<>'' AND pg.email_count=0 AND pg.manual_count=1 THEN pg.manual_key
       ELSE b.base_contact_key END AS auto_contact_key,
     CASE WHEN b.record_type='case' THEN 'linked'
       WHEN coalesce(pg.email_count,0)>1 AND b.match_phone<>'' THEN 'ambiguous'
+      WHEN coalesce(eg.manual_count,0)>1 OR coalesce(pg.manual_count,0)>1 OR coalesce(bridge.manual_count,0)>1 THEN 'ambiguous'
+      WHEN eg.manual_key IS NOT NULL AND pg.manual_key IS NOT NULL AND eg.manual_key<>pg.manual_key THEN 'ambiguous'
+      WHEN bridge.manual_key IS NOT NULL AND pg.manual_key IS NOT NULL AND bridge.manual_key<>pg.manual_key THEN 'ambiguous'
       WHEN b.match_email<>'' AND (coalesce(eg.record_count,0)>1 OR (b.record_type='chat' AND coalesce(eg.record_count,0)>0)) THEN 'linked'
       WHEN b.match_email='' AND b.match_phone<>'' AND coalesce(pg.record_count,0)>1 THEN 'linked'
       ELSE 'standalone' END AS auto_status,
     CASE WHEN b.record_type='case' THEN 'authoritative_order'
       WHEN b.match_email<>'' THEN 'exact_email'
       WHEN b.match_phone<>'' THEN 'exact_phone' ELSE 'standalone' END AS auto_method,
-    md5(jsonb_build_array(b.source_fingerprint,coalesce(eg.record_count,0),coalesce(pg.record_count,0),coalesce(pg.email_signature,''))::text) AS match_fingerprint
+    CASE WHEN coalesce(eg.manual_count,0)=0 AND coalesce(pg.manual_count,0)=0 AND coalesce(bridge.manual_count,0)=0
+      THEN md5(jsonb_build_array(b.source_fingerprint,coalesce(eg.record_count,0),coalesce(pg.record_count,0),coalesce(pg.email_signature,''))::text)
+      ELSE md5(jsonb_build_array(b.source_fingerprint,coalesce(eg.record_count,0),coalesce(pg.record_count,0),coalesce(pg.email_signature,''),
+        coalesce(eg.manual_count,0),eg.manual_key,coalesce(pg.manual_count,0),pg.manual_key,coalesce(bridge.manual_count,0),bridge.manual_key)::text)
+      END AS match_fingerprint
   FROM crm_bases b
   LEFT JOIN crm_email_groups eg ON eg.match_email=b.match_email AND eg.effective_is_test=b.effective_is_test
   LEFT JOIN crm_phone_groups pg ON pg.match_phone=b.match_phone AND pg.effective_is_test=b.effective_is_test
+  LEFT JOIN crm_manual_email_groups bridge ON bridge.match_email=pg.single_email AND bridge.effective_is_test=b.effective_is_test
 ), crm_noncase_joined AS (
   SELECT f.*,s.contact_key AS saved_contact_key,s.related_order_id AS saved_order_id,s.match_status AS saved_status,
     s.match_method AS saved_method,s.reason_codes,s.reviewed,coalesce(s.version,0) AS sync_version,
@@ -129,6 +150,7 @@ export function crmContactCtes(scope: CrmDataScope = 'operational') {
       coalesce(max(email) FILTER(WHERE source_type='manual'),max(email)) AS email,
       coalesce(max(phone) FILTER(WHERE source_type='manual'),max(phone)) AS phone,max(company) AS company,
       bool_or(source_type='manual') AS manual,count(*) FILTER(WHERE source_type='order')::int AS orders_count,
+      CASE WHEN count(*) FILTER(WHERE source_type='manual')=1 THEN min(source_id) FILTER(WHERE source_type='manual') ELSE NULL::text END AS manual_id,
       count(*) FILTER(WHERE source_type='quote')::int AS leads_count,
       coalesce(sum(amount) FILTER(WHERE source_type='order' AND status IN ('paid','shipped','delivered')),0) AS paid_total,
       max(activity_at) AS last_activity

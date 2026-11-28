@@ -1,11 +1,12 @@
 import { revalidatePath } from 'next/cache'
 import { getAdminSession } from '@/lib/admin-auth'
-import { getKnowledgeDocument, listKnowledgeDocuments, mutateKnowledge } from '@/lib/knowledge'
+import { getKnowledgeDocument, getKnowledgeHistory, listKnowledgeDocuments, mutateKnowledge } from '@/lib/knowledge'
 import { knowledgeFailure, knowledgeHeaders, knowledgeQuery, readKnowledgeBody } from '@/lib/knowledge-http'
 
 export async function GET(request: Request) {
   try {
     const params = new URL(request.url).searchParams, id = params.get('id')
+    if (params.get('view') === 'history') return Response.json(await getKnowledgeHistory({ ...(id ? { articleId: id } : {}), page: params.has('page') ? Number(params.get('page')) : 1 }), { headers: knowledgeHeaders })
     if (id) {
       const document = await getKnowledgeDocument(id)
       return Response.json(document ? { document } : { error: 'Managed article not found.' }, { status: document ? 200 : 404, headers: knowledgeHeaders })

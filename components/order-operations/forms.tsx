@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   OPERATIONS_CASE_STATUSES, OPERATIONS_CATEGORY_LABELS, OPERATIONS_INVOICE_STATUSES, OPERATIONS_LEDGER_CATEGORIES, OPERATIONS_PO_STATUSES,
   operationsCents, operationsMutationSchema,
@@ -15,7 +15,7 @@ export type FormContext = {
   actor: OperationsActor; permissions: OperationsPermissions; staff: OperationsStaffOption[];
   suppliers: OperationsSupplier[]; order?: OperationsOrder; purchaseOrders?: OperationsPurchaseOrder[]
 }
-type FormProps = { context: FormContext; disabled: boolean; onReview: (review: OperationReview) => void; onCancel: () => void }
+type FormProps = { context: FormContext; disabled: boolean; onReview: (review: OperationReview) => void; onCancel: () => void; focusField?: string }
 
 const LABELS: Record<string, string> = {
   salesOwnerId: 'Sales agent', invoiceAuthorId: 'Invoice entry agent', handlerId: 'Handling agent', buyerId: 'Buyer', financeOwnerId: 'Finance owner',
@@ -58,13 +58,20 @@ function prepareReview(input: unknown, context: FormContext, onReview: FormProps
 function changed<T extends Record<string, unknown>>(values: T, original?: Partial<T>): Partial<T> {
   return Object.fromEntries(Object.entries(values).filter(([key, value]) => !original || original[key] !== value)) as Partial<T>
 }
-function FormShell({ title, description, children, disabled, error, onSubmit, onCancel }: {
-  title: string; description: string; children: ReactNode; disabled: boolean; error: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void
+function FormShell({ title, description, children, disabled, error, onSubmit, onCancel, focusField }: {
+  title: string; description: string; children: ReactNode; disabled: boolean; error: string; onSubmit: (event: FormEvent<HTMLFormElement>) => void; onCancel: () => void; focusField?: string
 }) {
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => {
+    const field = focusField ? form.current?.elements.namedItem(focusField) : null
+    if (field && 'focus' in field && typeof field.focus === 'function') field.focus()
+    else form.current?.focus()
+    form.current?.scrollIntoView({ block: 'nearest', behavior: 'auto' })
+  }, [focusField, title])
   return <section id="operations-editor" aria-label={title} className="rounded-2xl border border-primary/30 bg-card p-5 shadow-sm sm:p-6">
     <header className="mb-5"><h2 className="text-lg font-bold">{title}</h2><p className="mt-2 max-w-4xl text-sm leading-6 text-muted-foreground">{description}</p></header>
     {error ? <div className="mb-4"><Notice error>{error}</Notice></div> : null}
-    <form onSubmit={onSubmit} aria-label={title}><fieldset disabled={disabled} className="space-y-4 disabled:opacity-60"><legend className="sr-only">{title} fields</legend>{children}<div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4"><button type="button" onClick={onCancel} className={buttonClass}>Cancel editing</button><button type="submit" className={primaryButtonClass}>Review exact changes</button></div></fieldset></form>
+    <form ref={form} tabIndex={-1} onSubmit={onSubmit} aria-label={title}><fieldset disabled={disabled} className="space-y-4 disabled:opacity-60"><legend className="sr-only">{title} fields</legend>{children}<p className="text-xs text-muted-foreground">Opening or editing fields does not save. Review the exact changes, then confirm the recorded action.</p><div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4"><button type="button" onClick={onCancel} className={buttonClass}>Cancel editing</button><button type="submit" className={primaryButtonClass}>Review exact changes</button></div></fieldset></form>
   </section>
 }
 function TextField({ label, name, value, onChange, required = false, max = 160, type = 'text' }: { label: string; name: string; value: string; onChange: (value: string) => void; required?: boolean; max?: number; type?: string }) {

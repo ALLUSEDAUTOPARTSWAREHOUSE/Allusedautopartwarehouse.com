@@ -4,7 +4,7 @@ const { randomUUID, createHash } = require('node:crypto')
 const { readFileSync } = require('node:fs')
 const { DatabaseSync } = require('node:sqlite')
 const ts = require('typescript')
-const { installCrmSqliteFunctions, crmSqliteQuery } = require('./test-support/crm-sqlite.cjs')
+const { installCrmSqliteFunctions, prepareCrmSqliteQuery } = require('./test-support/crm-sqlite.cjs')
 function load(path, deps = {}) {
   const module = { exports: {} }
   const code = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -16,7 +16,7 @@ const policy = load('lib/crm-sync-policy.ts', { '@/lib/crm-policy': crmPolicy })
 const identity = load('lib/crm-identity.ts', { 'server-only': {} })
 const portal = load('lib/portal-employee.ts', { 'server-only': {}, '@/lib/admin-auth': {}, '@/lib/staff-auth': {} })
 const helpers = load('lib/crm-sync.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/portal-employee': portal, '@/lib/crm-identity': identity, '@/lib/crm-sync-policy': policy })
-const crmHelpers = load('lib/crm.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': {}, '@/lib/crm-policy': crmPolicy, '@/lib/crm-identity': identity })
+const crmHelpers = load('lib/crm.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': {}, '@/lib/staff-auth': {}, '@/lib/crm-policy': crmPolicy, '@/lib/crm-identity': identity })
 const http = load('lib/crm-sync-http.ts', { 'server-only': {}, '@/lib/request-origin': load('lib/request-origin.ts'), '@/lib/portal-employee': portal, '@/lib/crm-sync': helpers })
 const key = (type, value) => `${type}:${createHash('md5').update(value).digest('hex')}`
 const aliceKey = key('email', 'alice@example.test'), phoneKey = key('phone', '5550101000')
@@ -52,8 +52,8 @@ function fixture() {
     if (sql.includes('pg_advisory_xact_lock')) { if (sql.includes('auapw-crm-sync')) await beforeLock?.(); return { rows: [] } }
     if (failAudit && sql.includes('INSERT INTO public.crm_sync_events')) throw Error('private audit failure')
     if (failReceipt && sql.includes('INSERT INTO public.crm_sync_requests')) throw Error('private receipt failure')
-    const statement = crmSqliteQuery(sql, args)
     try {
+      const statement = prepareCrmSqliteQuery(db, sql, args)
       const rows = db.prepare(statement.sql).all(...statement.values).map(row => ({ ...row }))
       return { rows, rowCount: /^\s*(SELECT|WITH)/i.test(sql) ? rows.length : rows.length || db.prepare('SELECT changes() AS n').get().n }
     } catch (error) {
@@ -73,7 +73,7 @@ function fixture() {
   } }
   const authorize = async () => { if (!actor) throw new portal.PortalAccessError(); return { ...actor } }
   const service = helpers.createCrmSyncService({ database, authorize, now: () => new Date(clockDate), automationEnabled: () => automation })
-  const crm = crmHelpers.createCrmService({ database, session: async () => actor ? { email: actor.email, source: actor.source, staffId: actor.source === 'staff' ? actor.id : undefined, name: actor.name } : null })
+  const crm = crmHelpers.createCrmService({ database, session: async () => actor ? { email: actor.email, source: actor.source, staffId: actor.source === 'staff' ? actor.id : undefined, name: actor.name, staffRole: actor.role, sessionVersion: actor.sessionVersion } : null })
   const route = load('app/api/admin/crm/sync/route.ts', { 'next/cache': { revalidatePath: path => revalidated.push(path) }, '@/lib/portal-employee': { requirePortalEmployee: async () => { const person = await authorize(); if (!person.administrator) throw new portal.PortalAccessError('Forbidden', 403, 'FORBIDDEN'); return person } }, '@/lib/crm-sync': { ...helpers, ...service }, '@/lib/crm-sync-http': http })
   const cron = load('app/api/cron/crm-sync/route.ts', { '@/lib/crm-sync': service, '@/lib/crm-sync-http': http })
   const count = table => Number(db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n)
@@ -332,5 +332,76 @@ test('valid but different emails are never merged using a shared phone, even by 
   await f.service.mutateCrmSync(request('sync')); const source = await f.get('order', 'o3')
   assert.equal(source.matchStatus, 'ambiguous'); assert.ok(source.candidates.every(row => row.contactKey === key('email', 'bob@example.test')))
   await assert.rejects(f.service.mutateCrmSync(request('resolve', { recordType: 'order', recordId: 'o3', expectedVersion: source.version, sourceFingerprint: source.sourceFingerprint, contactKey: aliceKey, reason: 'A shared telephone is insufficient.' })), error => error.code === 'CRM_MATCH_CANDIDATE_CHANGED')
+  f.db.close()
+})
+
+test('editing manual identity keeps its original key and later exact email/phone sync attaches only to that stable anchor', async () => {
+  const f = fixture(), stableKey = key('email', 'manual@example.test')
+  await f.service.mutateCrmSync(request('sync'))
+  const before = (await f.crm.getCrmContact(stableKey)).contact
+  await f.crm.createCrmItem({ action: 'add_note', note: { contactKey: stableKey, body: 'History before correction' } })
+  await f.crm.createCrmItem({ action: 'assign_contact', assignment: { contactKey: stableKey, ownerId: 'support' } })
+  const task = await f.crm.createCrmItem({ action: 'create_task', task: { contactKey: stableKey, title: 'Original follow-up', ownerId: 'support' } })
+  const sources = f.sourceState()
+  const saved = await f.crm.updateCrmItem({ action: 'update_contact', id: contactId, expectedUpdatedAt: before.manualUpdatedAt, patch: { email: 'corrected@example.test', phone: '5550199000' } })
+  assert.equal(saved.contact.key, stableKey); assert.equal(saved.rekeyed, false); assert.equal(f.sourceState(), sources)
+  await f.service.mutateCrmSync(request('sync'))
+  assert.equal((await f.get('contact', contactId)).contactKey, stableKey)
+  f.db.exec("INSERT INTO orders VALUES('o4','AUA-4','pending','Exact new order','corrected@example.test','5550199000',100,'2026-11-28T11:00:00Z','2026-11-28T11:00:00Z',NULL)")
+  f.db.exec("INSERT INTO leads VALUES(5,'Exact phone lead',NULL,'5550199000','new',NULL,'2020','Make','Model','Engine','2026-11-28T11:00:00Z','2026-11-28T11:00:00Z')")
+  await f.service.mutateCrmSync(request('sync'))
+  const order = await f.get('order', 'o4'), lead = await f.get('quote', '5')
+  assert.equal(order.contactKey, stableKey); assert.equal(lead.contactKey, stableKey)
+  assert.ok(order.candidates.every(row => row.contactKey === stableKey))
+  const detail = await f.crm.getCrmContact(stableKey)
+  assert.equal(detail.contact.manualValues.id, contactId); assert.equal(detail.contact.ordersCount, 1); assert.equal(detail.contact.leadsCount, 1)
+  assert.equal(detail.tasks[0].id, task.task.id); assert.equal(detail.notes[0].body, 'History before correction'); assert.equal(detail.contact.ownerId, 'support')
+  const alias = await f.crm.getCrmContact(key('email', 'corrected@example.test'))
+  assert.equal(alias.requestedKey, key('email', 'corrected@example.test')); assert.equal(alias.resolution.canonicalKey, stableKey); assert.equal(alias.resolution.alias, true)
+  f.db.close()
+})
+
+test('a unique phone-only manual record stays the anchor when an exact email order arrives and existing source annotations remain reachable', async () => {
+  const f = fixture(), created = await f.crm.createCrmItem({ action: 'create_contact', contact: { name: 'Phone Manual', phone: '5550177000' } })
+  const stableKey = created.contact.key, sourceKey = key('email', 'phone-anchor@example.test')
+  f.db.exec("INSERT INTO orders VALUES('o4','AUA-4','pending','Exact phone order','phone-anchor@example.test','5550177000',10,'2026-11-28T11:00:00Z','2026-11-28T11:00:00Z',NULL)")
+  await f.crm.createCrmItem({ action: 'add_note', note: { contactKey: sourceKey, body: 'Original order contact note' } })
+  await f.crm.createCrmItem({ action: 'assign_contact', assignment: { contactKey: sourceKey, ownerId: 'sales' } })
+  await f.service.mutateCrmSync(request('sync'))
+  assert.equal((await f.get('contact', created.contact.manualId)).contactKey, stableKey)
+  assert.equal((await f.get('order', 'o4')).contactKey, stableKey)
+  const detail = await f.crm.getCrmContact(stableKey)
+  assert.equal(detail.notes[0].body, 'Original order contact note'); assert.equal(detail.contact.ownerId, 'sales')
+  assert.equal(detail.contact.ordersCount, 1); assert.equal(detail.contact.manualValues.email, null)
+  f.db.close()
+})
+
+test('manual anchors respect explicit test classification and conflicting manual anchors require review', async () => {
+  const f = fixture(), stableKey = key('email', 'manual@example.test'), before = (await f.crm.getCrmContact(stableKey)).contact
+  await f.crm.updateCrmItem({ action: 'update_contact', id: contactId, expectedUpdatedAt: before.manualUpdatedAt, patch: { email: 'corrected@example.test' } })
+  await f.service.mutateCrmSync(request('classify', { recordType: 'contact', recordId: contactId, expectedVersion: 0, isTest: true, reason: 'Explicit isolated test contact' }))
+  f.db.exec("INSERT INTO orders VALUES('o4','AUA-4','pending','Operational order','corrected@example.test',NULL,10,'2026-11-28T11:00:00Z','2026-11-28T11:00:00Z',NULL)")
+  await f.service.mutateCrmSync(request('sync'))
+  assert.equal((await f.get('order', 'o4')).contactKey, key('email', 'corrected@example.test'))
+  assert.equal((await f.crm.getCrmContact(key('email', 'corrected@example.test'))).contact.manualValues, null)
+  const secondId = '00000000-0000-4000-8000-000000000088'
+  f.db.prepare('INSERT INTO crm_contacts(id,contact_key,name,email,created_by) VALUES(?,?,?,?,?)').run(secondId, key('email', 'second-stable@example.test'), 'Legacy duplicate', 'alice@example.test', owner().id)
+  f.db.prepare('INSERT INTO crm_contacts(id,contact_key,name,email,created_by) VALUES(?,?,?,?,?)').run('00000000-0000-4000-8000-000000000089', key('email', 'third-stable@example.test'), 'Other legacy duplicate', 'alice@example.test', owner().id)
+  await f.service.mutateCrmSync(request('sync'))
+  const record = await f.get('order', 'o1')
+  assert.equal(record.matchStatus, 'ambiguous'); assert.equal(record.contactKey, aliceKey)
+  assert.ok(record.reasonCodes.includes('manual_review_required'))
+  assert.notEqual((await f.get('contact', secondId)).contactKey, aliceKey)
+  f.db.close()
+})
+
+test('a previously redirected manual record cannot be edited into a silent history split', async () => {
+  const f = fixture(), stableKey = key('email', 'manual@example.test')
+  await f.service.mutateCrmSync(request('sync'))
+  f.db.prepare('UPDATE crm_sync_records SET contact_key=?,reviewed=1 WHERE record_type=? AND record_id=?').run(aliceKey, 'contact', contactId)
+  const originalVersion = f.db.prepare('SELECT updated_at FROM crm_contacts WHERE id=?').get(contactId).updated_at
+  await assert.rejects(f.crm.updateCrmItem({ action: 'update_contact', id: contactId, expectedUpdatedAt: originalVersion, patch: { name: 'Unexpected split' } }), error => error.code === 'CRM_IDENTITY_REVIEW_REQUIRED')
+  assert.equal(f.db.prepare('SELECT contact_key FROM crm_contacts WHERE id=?').get(contactId).contact_key, stableKey)
+  assert.equal(f.db.prepare('SELECT name FROM crm_contacts WHERE id=?').get(contactId).name, 'Manual Contact')
   f.db.close()
 })

@@ -1,0 +1,264 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import { SOURCE_COLUMNS } from '../src/schema.js';
+import { AUTH_RPC, encodeAuthPayload } from '../src/staging-auth.js';
+
+// UI is a generated deployment artifact. Exercise the actual API implementation
+// while substituting only its HTML import, so tests also run before UI packaging.
+const workerUrl = new URL('../src/worker.js', import.meta.url);
+let source = readFileSync(workerUrl, 'utf8')
+  .replace(/import\s*\{\s*UI_HTML\s*\}\s*from\s*['"]\.\/ui\.js['"];?/, "const UI_HTML = '<!doctype html><title>Test fixture</title>';" )
+  .replace(/from\s*(['"])\.\/([^'"]+)\1/g, (_, q, file) => `from ${JSON.stringify(new URL(file, workerUrl).href)}`)
+  .replace(/import\((['"])\.\/([^'"]+)\1\)/g, (_, q, file) => `import(${JSON.stringify(new URL(file, workerUrl).href)})`);
+const { default: worker, scheduledRun } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+
+const ORIGIN = 'https://portal.example';
+const TOKEN = 'a'.repeat(64);
+const USERS = {
+  sales: { id: 'sales-1', name: 'Fixture Sales', email: 'sales@example.invalid', role: 'sales' },
+  staff: { id: 'staff-1', name: 'Fixture Staff', email: 'staff@example.invalid', role: 'staff' },
+  manager: { id: 'manager-1', name: 'Fixture Manager', email: 'manager@example.invalid', role: 'manager' },
+  admin: { id: 'admin-1', name: 'Fixture Admin', email: 'admin@example.invalid', role: 'admin' },
+};
+
+function d1(sql, readOnly = false) {
+  const queries = [];
+  const adapter = {
+    sql, queries,
+    prepare(query) {
+      if (readOnly && !/^\s*SELECT\b/i.test(query)) throw new Error('SOURCE WRITE ATTEMPT: ' + query);
+      function bound(params) {
+        function record() { queries.push({query, params}); }
+        return {
+          bind: (...p) => bound(p),
+          async first() { record(); return sql.prepare(query).get(...params) ?? null; },
+          async all() { record(); return {results: sql.prepare(query).all(...params)}; },
+          async run() { record(); const r = sql.prepare(query).run(...params); return {meta: {changes: r.changes}}; },
+          _runSync() { record(); const r = sql.prepare(query).run(...params); return {meta: {changes: r.changes}}; },
+        };
+      }
+      return bound([]);
+    },
+    async batch(statements) {
+      if (readOnly) throw new Error('SOURCE BATCH WRITE ATTEMPT');
+      sql.exec('BEGIN IMMEDIATE');
+      try { const result = statements.map(s => s._runSync()); sql.exec('COMMIT'); return result; }
+      catch (e) { sql.exec('ROLLBACK'); throw e; }
+    },
+  };
+  return adapter;
+}
+
+function fixture(user = USERS.admin, extraSession = {}) {
+  const source = new DatabaseSync(':memory:');
+  for (const [table, cols] of Object.entries(SOURCE_COLUMNS)) {
+    source.exec(`CREATE TABLE "${table}" (${cols.map(c => `"${c.key}" ${c.sqlType || 'TEXT'}`).join(',')})`);
+  }
+  function insert(table, row) {
+    const keys = Object.keys(row);
+    source.prepare(`INSERT INTO "${table}"(${keys.map(k => `"${k}"`).join(',')}) VALUES(${keys.map(() => '?').join(',')})`).run(...Object.values(row));
+  }
+  for (const u of Object.values(USERS)) insert('users', {...u, is_active: 1, password_hash: 'fixture-credential-never-return', totp_secret: 'fixture-totp-never-return'});
+  insert('users', {id:'customer-1', name:'Fixture Customer', email:'customer@example.invalid', role:'customer', is_active:1, password_hash:'fixture-credential-never-return', totp_secret:'fixture-totp-never-return'});
+  insert('parts_requests', {id:'lead-1', name:'Fixture Lead', email:'lead@example.invalid', part_description:'Transmission', status:'new', make:'Toyota', model:'Camry', year:'2018', created_at:'2026-11-28 10:00:00', updated_at:'2026-11-28 10:00:00'});
+  insert('parts_requests', {id:'lead-2', name:'100% exact', email:'other@example.invalid', part_description:'Engine', status:'quoted', created_at:'2026-11-28 10:00:00', updated_at:'2026-11-28 10:00:00'});
+  insert('orders', {id:'order-1', order_number:'FIXTURE-1', customer_name:'Fixture Customer', email:'customer@example.invalid', status:'pending', payment_status:'unpaid', total_cents:350000, currency:'USD', pay_token_hash:'fixture-payment-token-never-return', created_at:'2026-11-28 10:00:00', updated_at:'2026-11-28 10:00:00'});
+  insert('products', {id:'part-1', name:'Fixture transmission', sku:'FIXTURE-SKU', status:'published', cost_cents:123456, price_cents:350000, stock_qty:1, created_at:'2026-11-28 10:00:00', updated_at:'2026-11-28 10:00:00'});
+  insert('tickets', {id:'ticket-1', number:101, subject:'Fixture support', status:'open', access_hash:'fixture-ticket-token-never-return', created_at:'2026-11-28 10:00:00', updated_at:'2026-11-28 10:00:00'});
+  const ops = new DatabaseSync(':memory:');
+  ops.exec(readFileSync(new URL('../schema.sql',import.meta.url),'utf8'));
+  ops.exec(readFileSync(new URL('../ai-schema.sql',import.meta.url),'utf8'));
+  ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:false,onOpen:false,maxPerRun:1,maxPerDay:1}));
+  let session = {user, authMode:'password', mustChangePassword:false, mustEnrolTotp:false, ...extraSession};
+  const calls = [], pending = [];
+  const env = {
+    READ:d1(source,true), OPS:d1(ops),
+    STAGING:{async fetch(request) {
+      calls.push(request);
+      const id = new URL(request.url).pathname.split('/').at(-1);
+      if (id !== AUTH_RPC.session) throw new Error('Unexpected auth mutation in integration fixture');
+      const wire = encodeAuthPayload({result:session, error:undefined, context:{}}).t;
+      return new Response(JSON.stringify(wire),{headers:{'content-type':'application/json','x-tss-serialized':'true'}});
+    }},
+  };
+  const ctx = {waitUntil(promise) { pending.push(promise); }};
+  async function call(path, {method='GET',body,origin=ORIGIN,csrf=true,headers={}} = {}) {
+    const h = new Headers(headers);
+    h.set('cookie', `auapw_admin=fixture-admin-token; __Host-auapw_ops_csrf=${TOKEN}`);
+    if (!['GET','HEAD'].includes(method)) {
+      if (origin !== null) h.set('origin',origin);
+      if (csrf) h.set('x-csrf-token',TOKEN);
+      h.set('content-type','application/json');
+    }
+    const request = new Request(ORIGIN + path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});
+    const response = await worker.fetch(request,env,ctx);
+    const data = await response.json();
+    await Promise.all(pending.splice(0));
+    return {response,data};
+  }
+  return {env, source, ops, calls, call, setSession(value){session={...session,...value};}, close(){source.close();ops.close();}};
+}
+
+test('anonymous requests cannot read any protected API or business table',async t=>{
+  const f=fixture(null);t.after(()=>f.close());
+  for (const path of ['/api/meta','/api/team','/api/records/orders','/api/activity','/api/reports','/api/settings','/api/ai/jobs']) {
+    const {response,data}=await f.call(path);assert.equal(response.status,401,path);assert.ok(data.error);
+  }
+  assert.equal(f.env.READ.queries.length,0);
+  assert.equal(f.ops.prepare('SELECT count(*) n FROM events').get().n,0);
+});
+
+test('mandatory password change and TOTP enrollment deny API data server-side',async t=>{
+  for(const flag of ['mustChangePassword','mustEnrolTotp']) {
+    const f=fixture(USERS.admin,{[flag]:true});t.after(()=>f.close());
+    for(const path of ['/api/session','/api/records/orders','/api/meta']) {
+      const {response,data}=await f.call(path);assert.equal(response.status,403);assert.equal(data.setupRequired,true);assert.match(data.setupUrl,/\/admin\/security$/);
+    }
+    assert.equal(f.env.READ.queries.length,0);
+  }
+});
+
+test('mutations require a matching origin and CSRF token and do not trust client actor data',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const body={action:'set_status',status:'confirmed',actor_id:'admin-1',actor_name:'Forged Admin'};
+  assert.equal((await f.call('/api/records/leads/lead-1/action',{method:'POST',body,origin:'https://attacker.invalid'})).response.status,403);
+  assert.equal((await f.call('/api/records/leads/lead-1/action',{method:'POST',body,csrf:false})).response.status,403);
+  assert.equal((await f.call('/api/login',{method:'POST',body:{key:'test-only'},origin:null})).response.status,403);
+  assert.equal(f.ops.prepare('SELECT count(*) n FROM events').get().n,0);
+  assert.equal((await f.call('/api/records/leads/lead-1/action',{method:'POST',body})).response.status,200);
+  const event=f.ops.prepare("SELECT actor_id,actor_name FROM events WHERE action='workflow_status_changed'").get();
+  assert.equal(event.actor_id,USERS.sales.id);assert.equal(event.actor_name,USERS.sales.name);
+});
+
+test('roles restrict workspaces, cost prices and credential fields in actual rows and metadata',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  for(const module of ['parts','users','refunds','suppliers'])assert.equal((await f.call('/api/records/'+module)).response.status,403,module);
+  f.setSession({user:USERS.staff});
+  const parts=(await f.call('/api/records/parts')).data;
+  assert.equal(parts.rows.length,1);assert.ok(!Object.hasOwn(parts.rows[0],'cost_cents'));assert.ok(!parts.columns.some(c=>c.key==='cost_cents'));
+  f.setSession({user:USERS.manager});assert.equal((await f.call('/api/records/parts')).data.rows[0].cost_cents,123456);
+  f.setSession({user:USERS.admin});
+  for(const path of ['/api/records/users','/api/records/customers','/api/records/orders/order-1?track=0','/api/records/tickets/ticket-1?track=0']) {
+    const result=await f.call(path);assert.equal(result.response.status,200,path);
+    const text=JSON.stringify(result.data);assert.ok(!/fixture-(credential|totp|payment-token|ticket-token)-never-return/.test(text),path);
+    assert.ok(!/password_hash|totp_secret|pay_token_hash|access_hash/.test(text),path);
+  }
+});
+
+test('search uses bound parameters, escapes wildcard input and allowlists sort columns',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const attack="' OR 1=1; DROP TABLE users; --";
+  const r=await f.call('/api/records/leads?'+new URLSearchParams({search:attack,sort:'id; DROP TABLE users; --',direction:'DESC; DROP TABLE orders; --'}));
+  assert.equal(r.response.status,200);assert.equal(r.data.total,0);
+  const exact=await f.call('/api/records/leads?search='+encodeURIComponent('100%'));assert.equal(exact.data.total,1);assert.equal(exact.data.rows[0].id,'lead-2');
+  const filtered=await f.call('/api/records/leads?status=new');assert.equal(filtered.data.total,1);assert.equal(filtered.data.rows[0].id,'lead-1');
+  assert.ok(f.env.READ.queries.every(q=>!q.query.includes(attack)));assert.equal(f.source.prepare('SELECT count(*) n FROM users').get().n,5);
+});
+
+test('fractional pagination input is normalized and repeat confirmation does not inflate counts',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  for(const path of ['/api/records/leads?page=1.5&pageSize=1.5','/api/activity?page=1.5&pageSize=1.5']) {
+    const {response,data}=await f.call(path);assert.equal(response.status,200);assert.equal(data.page,1);assert.equal(data.pageSize,1);
+  }
+  const options={method:'POST',body:{action:'set_status',status:'confirmed'}};
+  assert.equal((await f.call('/api/records/leads/lead-1/action',options)).response.status,200);
+  const repeated=await f.call('/api/records/leads/lead-1/action',options);assert.equal(repeated.response.status,200);assert.equal(repeated.data.unchanged,true);
+  assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='workflow_status_changed' AND outcome='confirmed'").get().n,1);
+  assert.equal((await f.call('/api/reports')).data.byAgent[0].confirmed,1);
+});
+
+test('record views, confirmed outcomes and close events remain distinct; source records stay unchanged',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const before=JSON.stringify(f.source.prepare('SELECT * FROM orders WHERE id=?').get('order-1'));
+  const opened=await f.call('/api/records/orders/order-1');assert.equal(opened.response.status,200);assert.equal(opened.data.tracked,true);assert.ok(opened.data.viewId);
+  const beforeAction=(await f.call('/api/reports')).data;assert.equal(beforeAction.summary.record_views,1);assert.equal(beforeAction.byAgent[0].confirmed,0);
+  const action=await f.call('/api/records/orders/order-1/action',{method:'POST',body:{action:'set_status',status:'confirmed'}});
+  assert.equal(action.response.status,200);assert.equal(action.data.record.workflow_status,'confirmed');assert.equal(action.data.record.status,'pending');assert.equal(action.data.record.source_status,'pending');
+  const closeBody={action:'close',module:'orders',recordId:'order-1',viewId:opened.data.viewId};
+  assert.equal((await f.call('/api/activity',{method:'POST',body:closeBody})).response.status,200);
+  const duplicate=await f.call('/api/activity',{method:'POST',body:closeBody});assert.equal(duplicate.data.duplicate,true);
+  const report=(await f.call('/api/reports')).data;assert.equal(report.summary.record_views,1);assert.equal(report.byAgent[0].confirmed,1);
+  assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='record_closed'").get().n,1);
+  assert.equal(JSON.stringify(f.source.prepare('SELECT * FROM orders WHERE id=?').get('order-1')),before);
+  assert.ok(f.env.READ.queries.every(q=>/^\s*SELECT\b/i.test(q.query)));
+});
+
+test('individual report scope cannot be widened by supplying another actor',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  f.ops.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome) VALUES(?,?,?,?,?,?,?,?)').run('other-event','other-sales','Other fixture agent','sales','record_opened','leads','lead-1','opened');
+  await f.call('/api/records/leads/lead-1');
+  assert.equal((await f.call('/api/activity')).data.total,1);
+  assert.equal((await f.call('/api/activity?actor=other-sales')).data.total,0);
+  const report=(await f.call('/api/reports')).data;assert.equal(report.byAgent.length,1);assert.equal(report.byAgent[0].id,USERS.sales.id);
+});
+
+test('concurrent duplicate record-close requests produce one duration event',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const opened=(await f.call('/api/records/leads/lead-1')).data;
+  const options={method:'POST',body:{action:'close',module:'leads',recordId:'lead-1',viewId:opened.viewId}};
+  const results=await Promise.all([f.call('/api/activity',options),f.call('/api/activity',options)]);
+  assert.ok(results.every(r=>r.response.status===200));
+  assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='record_closed'").get().n,1);
+});
+
+test('auth proxy does not forward portal CSRF cookies or accept client-selected RPC endpoints',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const result=await f.call('/api/session');assert.equal(result.response.status,200);
+  const upstream=f.calls[0];assert.equal(upstream.headers.get('cookie'),'auapw_admin=fixture-admin-token');
+  assert.equal(new URL(upstream.url).origin,'https://auapw-staging.jolly-poetry-b8b3.workers.dev');
+  assert.equal(upstream.headers.get('x-tsr-serverFn'),'true');
+  assert.equal(result.response.headers.get('cache-control'),'no-store');
+  assert.equal(result.response.headers.get('x-content-type-options'),'nosniff');
+});
+
+test('AI ownership is filtered before pagination and dashboard counts cover all visible jobs',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  const insert=f.ops.prepare('INSERT INTO ai_jobs(id,team,module,record_id,owner_id,owner_name,owner_role,status,dedup_key,input_json,model,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)');
+  for(let i=0;i<105;i++) insert.run('own-'+i,'sales','leads','lead-1',USERS.sales.id,USERS.sales.name,'sales','completed','own-'+i,'{}','fixture-model','2026-11-28T10:00:00Z');
+  for(let i=0;i<110;i++) insert.run('other-'+i,'sales','leads','lead-2','other-sales','Other fixture agent','sales','completed','other-'+i,'{}','fixture-model','2026-11-28T11:00:00Z');
+  const first=(await f.call('/api/ai/jobs')).data;
+  assert.equal(first.total,105);assert.equal(first.rows.length,100);assert.ok(first.rows.every(j=>j.ownerId===USERS.sales.id));
+  const second=(await f.call('/api/ai/jobs?page=2')).data;assert.equal(second.rows.length,5);assert.equal(second.total,105);
+  const overview=(await f.call('/api/overview')).data;assert.equal(overview.ai.completed,105);
+});
+
+test('scheduled scans retain all records sharing a timestamp across bounded batches',async t=>{
+  const f=fixture(USERS.admin);t.after(()=>f.close());
+  f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:2}));
+  f.ops.prepare('INSERT INTO scans(team,cursor) VALUES(?,?)').run('sales',JSON.stringify({time:'2026-11-28 09:59:59',id:''}));
+  for(let i=3;i<=5;i++) f.source.prepare('INSERT INTO parts_requests(id,name,part_description,status,created_at,updated_at) VALUES(?,?,?,?,?,?)').run('lead-'+i,'Fixture '+i,'Transmission','new','2026-11-28 10:00:00','2026-11-28 10:00:00');
+  const queued=[];f.env.AI_QUEUE={async send(value){queued.push(value);}};
+  await scheduledRun(f.env);await scheduledRun(f.env);
+  const jobs=f.ops.prepare("SELECT record_id FROM ai_jobs WHERE team='sales' ORDER BY record_id").all();
+  assert.deepEqual(jobs.map(j=>j.record_id),['lead-1','lead-2','lead-3','lead-4','lead-5']);
+  assert.equal(queued.length,5);assert.equal(new Set(queued.map(x=>x.jobId)).size,5);
+  const checkpoint=JSON.parse(f.ops.prepare("SELECT cursor FROM scans WHERE team='sales'").get().cursor);
+  assert.equal(checkpoint.time,'2026-11-28 10:00:00');assert.equal(checkpoint.id,'lead-5');
+  assert.ok(f.env.READ.queries.every(q=>/^\s*SELECT\b/i.test(q.query)));
+});
+
+test('durable AI queue completes once, deduplicates delivery and defers work at the daily limit',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:1}));
+  const sent=[];let modelCalls=0;
+  f.env.AI_QUEUE={async send(message){sent.push(message);}};
+  f.env.AI={async run(){modelCalls++;return {response:{summary:'The record is awaiting review.',suggestions:['Verify the part and vehicle details.'],draft:'Please confirm the required part.',evidence:['record.status'],limitations:['Fitment is not verified.']},usage:{prompt_tokens:50,completion_tokens:40,total_tokens:90}};}};
+  const create=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-1',instruction:'Suggest the next follow-up.'}});
+  assert.equal(create.response.status,202);assert.equal(sent.length,1);assert.equal(modelCalls,0);
+  let acks=0;const retries=[];
+  const message={body:sent[0],ack(){acks++;},retry(options){retries.push(options);}};
+  await worker.queue({messages:[message]},f.env,{});
+  assert.equal(modelCalls,1);assert.equal(acks,1);assert.equal(retries.length,0);
+  assert.equal(f.ops.prepare('SELECT status FROM ai_jobs WHERE id=?').get(sent[0].jobId).status,'completed');
+  await worker.queue({messages:[message]},f.env,{});assert.equal(modelCalls,1);assert.equal(acks,2);
+  const second=await f.call('/api/ai/jobs',{method:'POST',body:{team:'sales',module:'leads',recordId:'lead-2',instruction:'Suggest a sourcing follow-up.'}});
+  assert.equal(second.response.status,202);assert.equal(sent.length,2);
+  const capped={body:sent[1],ack(){acks++;},retry(options){retries.push(options);}};
+  await worker.queue({messages:[capped]},f.env,{});
+  assert.equal(modelCalls,1);assert.equal(acks,2);assert.equal(retries.length,1);assert.ok(retries[0].delaySeconds>=60);
+  const deferred=f.ops.prepare('SELECT status,attempts,error_code FROM ai_jobs WHERE id=?').get(sent[1].jobId);
+  assert.equal(deferred.status,'queued');assert.equal(deferred.attempts,0);assert.equal(deferred.error_code,'AI_DAILY_LIMIT');
+  assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='ai_completed'").get().n,1);
+});

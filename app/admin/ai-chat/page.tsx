@@ -5,7 +5,7 @@ import { getAdminSession } from '@/lib/admin-auth'
 import { AssistantPanel } from '@/components/admin/assistant-panel'
 
 export const dynamic = 'force-dynamic'
-export const metadata = { title: 'AI Operations Agent | AUAPW Admin', robots: { index: false } }
+export const metadata = { title: 'AUAPW Operations Assistant | AUAPW Admin', robots: { index: false } }
 
 const capabilities = [
   {
@@ -38,17 +38,17 @@ export default async function AdminAiChatPage() {
       <header className="space-y-3">
         <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">
           <Sparkles className="size-3.5" aria-hidden="true" />
-          AI OPERATIONS COPILOT
+          AUAPW OPERATIONS ASSISTANT
         </div>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">AI Agent</h1>
+            <h1 className="text-3xl font-bold tracking-tight">AUAPW Assistant</h1>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground sm:text-base">
               Ask questions about real store operations, switch between admin, sales and support work, or create a Limited-access teammate from an email address. Customer replies remain drafts and development work remains a plan.
             </p>
           </div>
           <Link href="/admin/ai-workflows" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold transition hover:bg-muted">
-            <GitBranch className="size-4" /> AI workflow hub <ArrowRight className="size-4" />
+            <GitBranch className="size-4" /> Operations workflow hub <ArrowRight className="size-4" />
           </Link>
         </div>
         <p className="flex items-start gap-2 text-sm text-muted-foreground">

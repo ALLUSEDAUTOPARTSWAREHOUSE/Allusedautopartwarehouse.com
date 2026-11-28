@@ -1,7 +1,8 @@
 'use client'
 
-import type { OperationsCase, OperationsFinancials, OperationsOrder, OperationsPurchaseOrder, OperationsStaffOption, OperationsSupplier } from '@/lib/order-operations-policy'
+import type { OperationsCase, OperationsFinancials, OperationsOrder, OperationsPermissions, OperationsPurchaseOrder, OperationsStaffOption, OperationsSupplier } from '@/lib/order-operations-policy'
 import { displayValue, friendly, money, StatusBadge, when, type DeskColumn } from './shared'
+import type { OrderRecordLocation } from './filters'
 
 export function staffName(id: string | null, staff: OperationsStaffOption[]) {
   if (!id) return 'Unassigned'
@@ -99,9 +100,10 @@ export function caseColumns(staff: OperationsStaffOption[]): DeskColumn<Operatio
   ]
 }
 
-export function supplierColumns(staff: OperationsStaffOption[], onOpen: (supplier: OperationsSupplier) => void): DeskColumn<OperationsSupplier>[] {
-  return [
-    { key: 'name', label: 'Supplier / yard', value: row => row.name, frozen: 'order', render: row => <button type="button" className="text-left font-semibold text-primary underline underline-offset-4" onClick={() => onOpen(row)}>{row.name}</button> },
+export function supplierColumns(staff: OperationsStaffOption[], onOpen: (supplier: OperationsSupplier, field: string) => void): DeskColumn<OperationsSupplier>[] {
+  const columns: DeskColumn<OperationsSupplier>[] = [
+    { key: 'name', label: 'Supplier / yard', value: row => row.name, frozen: 'order' },
+    { key: 'id', label: 'Supplier ID', value: row => row.id },
     { key: 'status', label: 'Supplier status', value: row => row.status, render: row => <StatusBadge value={row.status} /> },
     { key: 'restrictionReason', label: 'DNC restriction reason', value: row => row.restrictionReason },
     { key: 'email', label: 'Supplier email', value: row => row.email },
@@ -113,4 +115,44 @@ export function supplierColumns(staff: OperationsStaffOption[], onOpen: (supplie
     { key: 'updatedAt', label: 'Updated', value: row => row.updatedAt, render: row => when(row.updatedAt) },
     { key: 'version', label: 'Saved version', value: row => row.version },
   ]
+  return columns.map(column => ({ ...column, action: row => ({ onOpen: () => onOpen(row, column.key), label: `Open ${column.label} for supplier ${row.name}`, readOnly: ['id', 'createdAt', 'updatedAt', 'version'].includes(column.key) }) }))
 }
+
+const orderFields: Record<string, string> = { salesOwner: 'salesOwnerId', invoiceAuthor: 'invoiceAuthorId', handler: 'handlerId', buyer: 'buyerId', financeOwner: 'financeOwnerId', saleDate: 'saleDate', invoiceStatus: 'invoiceStatus', warrantyTerms: 'warrantyTerms', promisedMileage: 'promisedMileage', promiseNotes: 'promiseNotes', sellingPrice: 'sellingPrice' }
+const poFields: Record<string, string> = { reference: 'reference', status: 'poStatus', buyer: 'buyerId', description: 'description', expectedAmount: 'expectedAmount', expectedOn: 'expectedOn', notes: 'notes' }
+const caseFields: Record<string, string> = { title: 'title', status: 'caseStatus', owner: 'assignedToId', expectedAmount: 'expectedAmount', promisedOn: 'promisedOn', dueOn: 'dueOn', reason: 'reason', notes: 'notes' }
+const supplierFields: Record<string, string> = { name: 'name', status: 'supplierStatus', restrictionReason: 'restrictionReason', email: 'email', phone: 'phone', address: 'address', owner: 'ownerId', notes: 'notes' }
+const financialFields = new Set(['costPrice', 'ownShipping', 'additionalShipping', 'totalBuy', 'gp', 'customerRefundDispute', 'returnShipment', 'replacementBuy', 'replacementShipment', 'yardRefund', 'finalGp', 'writeOff', 'afterWriteOff', 'entryCount', 'chargedAmount', 'refundedAmount', 'differenceAmount', 'settledAmount', 'writtenOffAmount', 'balanceAmount'])
+type EditableEntity = OperationsOrder | OperationsPurchaseOrder | OperationsCase | OperationsSupplier
+
+/** Mirrors fields that the existing forms actually render; the server still authorizes each save. */
+export function canEditOperationsField(kind: 'order' | 'po' | 'case' | 'supplier', field: string | undefined, permissions: OperationsPermissions, row: EditableEntity) {
+  const action = kind === 'order' ? 'save_order' : kind === 'po' ? 'save_po' : kind === 'case' ? 'save_case' : 'save_supplier'
+  const allowed = kind === 'order' ? permissions.canEditOrder : kind === 'po' ? permissions.canManagePurchaseOrders : kind === 'case' ? permissions.canManageCases : permissions.canManageSuppliers
+  if (!allowed || !row.allowedActions.includes(action)) return false
+  if (!field) return true
+  if (kind === 'order') {
+    if (['salesOwnerId', 'invoiceAuthorId', 'handlerId', 'buyerId', 'financeOwnerId'].includes(field)) return permissions.canAssign
+    if (['warrantyTerms', 'promisedMileage', 'promiseNotes', 'saleDate'].includes(field)) return permissions.canEditPromises
+    return ['invoiceStatus', 'sellingPrice'].includes(field) && permissions.canEditInvoice
+  }
+  if (kind === 'supplier') return ['name', 'email', 'phone', 'address', 'notes'].includes(field) || field === 'ownerId' && permissions.canAssign || ['supplierStatus', 'restrictionReason'].includes(field) && permissions.canManageRestrictions
+  if (kind === 'po') return ['reference', 'poStatus', 'description', 'expectedAmount', 'expectedOn', 'notes', 'supplierId'].includes(field) || field === 'buyerId' && permissions.canAssign
+  if (field === 'assignedToId') return permissions.canAssign
+  if (['expectedAmount', 'promisedOn', 'supplierId', 'purchaseOrderId'].includes(field)) return permissions.canEditCaseAmounts && 'kind' in row && row.kind !== 'support' && permissions.allowedCaseTypes.includes(row.kind)
+  return ['title', 'caseStatus', 'dueOn', 'reason', 'notes'].includes(field)
+}
+
+export function recordCellTarget(kind: 'order' | 'po' | 'case', key: string, row: OperationsOrder | OperationsPurchaseOrder | OperationsCase, permissions: OperationsPermissions): OrderRecordLocation & { readOnly: boolean } {
+  const location: OrderRecordLocation = kind === 'order' ? { section: 'overview' } : kind === 'po' ? { section: 'purchase-orders', poId: row.id } : { section: 'cases', caseId: row.id }
+  if (key === 'orderNumber') return { section: 'overview', readOnly: true }
+  if (financialFields.has(key)) return { ...location, section: 'financials', readOnly: true }
+  if (kind === 'order' && ['createdAt', 'updatedAt', 'version'].includes(key)) return { section: 'activity', readOnly: true }
+  if (kind !== 'order' && ['supplierName', 'supplierStatus', 'supplierId'].includes(key) && 'supplierId' in row && row.supplierId && permissions.canViewSuppliers) return { section: 'purchase-orders', supplierId: row.supplierId, readOnly: true }
+  if (kind === 'case' && key === 'purchaseOrderId' && 'purchaseOrderId' in row && row.purchaseOrderId && permissions.canViewPurchaseOrders) return { section: 'purchase-orders', poId: row.purchaseOrderId, readOnly: true }
+  const field = (kind === 'order' ? orderFields : kind === 'po' ? poFields : caseFields)[key]
+  if (kind === 'order' && field) location.section = 'responsibilities'
+  return field && canEditOperationsField(kind, field, permissions, row) ? { ...location, edit: kind, field, readOnly: false } : { ...location, readOnly: true }
+}
+
+export function supplierCellField(key: string) { return supplierFields[key] }

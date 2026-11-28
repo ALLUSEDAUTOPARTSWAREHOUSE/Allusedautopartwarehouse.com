@@ -1,6 +1,12 @@
-/** Decorative automotive drawing. No external assets, animation, or operational data. */
+'use client'
+
+import { useState } from 'react'
+
+/** Decorative automotive artwork; motion stays separate from operational data. */
 export function PortalBackdrop() {
-  return <div className="portal-ambient" aria-hidden="true">
+  const [paused, setPaused] = useState(false)
+  return <>
+  <div className="portal-ambient" data-motion={paused ? 'paused' : 'running'} aria-hidden="true">
     <svg viewBox="0 0 960 620" fill="none" focusable="false" className="portal-technical-drawing">
       <g stroke="currentColor" strokeWidth="1.25">
         <circle cx="712" cy="215" r="122" />
@@ -20,4 +26,6 @@ export function PortalBackdrop() {
       <g fill="currentColor"><circle cx="500" cy="110" r="3" /><circle cx="168" cy="223" r="3" /><circle cx="883" cy="475" r="3" /><circle cx="541" cy="173" r="3" /></g>
     </svg>
   </div>
+  <button type="button" className="portal-motion-control" aria-pressed={paused} onClick={() => setPaused(value => !value)}>{paused ? 'Resume background animation' : 'Pause background animation'}</button>
+  </>
 }

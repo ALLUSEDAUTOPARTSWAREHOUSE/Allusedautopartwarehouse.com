@@ -1,7 +1,7 @@
 'use client'
 
 import Link from 'next/link'
-import type { ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode } from 'react'
 import { AlertCircle, ArrowDownToLine, Loader2 } from 'lucide-react'
 
 export const fieldClass = 'mt-1 block min-h-10 w-full rounded-lg border border-input bg-background px-3 py-2 text-sm disabled:cursor-not-allowed disabled:opacity-50'
@@ -41,6 +41,18 @@ export type DeskColumn<Row> = {
   value: (row: Row) => unknown
   render?: (row: Row) => ReactNode
   frozen?: 'order' | 'customer'
+  /** A dedicated actions column already contains its own accessible controls. */
+  interactive?: boolean
+  action?: (row: Row) => DeskCellAction
+}
+export type DeskCellAction = { label: string; readOnly?: boolean } & ({ href: string; onOpen?: never } | { onOpen: () => void; href?: never })
+export function tabKeyNavigation(event: KeyboardEvent<HTMLElement>) {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
+  const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]:not(:disabled)'))
+  if (!tabs.length) return
+  const current = tabs.indexOf(document.activeElement as HTMLButtonElement)
+  const index = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length
+  event.preventDefault(); tabs[index].focus(); tabs[index].click()
 }
 export function pageCsv<Row>(columns: DeskColumn<Row>[], rows: Row[]) {
   return [columns.map(column => csvCell(column.label)).join(','), ...rows.map(row => columns.map(column => csvCell(column.value(row))).join(','))].join('\r\n')
@@ -91,21 +103,25 @@ export function StatusBadge({ value }: { value: string | null | undefined }) {
   return <span className={`inline-flex rounded-full border px-2.5 py-1 text-sm font-medium capitalize leading-5 ${tone}`}>{friendly(value)}</span>
 }
 
-export function DataTable<Row>({ rows, columns, rowKey, rowHref, label, empty, exportName, disabled = false }: {
+export function DataTable<Row>({ rows, columns, rowKey, rowHref, cellAction, selectedRow, label, empty, exportName, disabled = false }: {
   rows: Row[]; columns: DeskColumn<Row>[]; rowKey: (row: Row) => string; rowHref?: (row: Row) => string;
+  cellAction?: (row: Row, column: DeskColumn<Row>) => DeskCellAction | null; selectedRow?: string;
   label: string; empty: string; exportName?: string; disabled?: boolean
 }) {
   return <section aria-label={label} className="overflow-hidden rounded-xl border border-border bg-card">
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"><div><h2 className="text-sm font-semibold">{label}</h2><p className="mt-1 text-xs text-muted-foreground">{rows.length} rows on this permitted page · {columns.length} visible columns</p></div>{exportName ? <button type="button" disabled={disabled || !rows.length} onClick={() => downloadPage(exportName, columns, rows)} className={buttonClass}><ArrowDownToLine className="size-4" aria-hidden="true" />Export this page</button> : null}</header>
     {rows.length ? <div role="region" aria-label={`${label}, scroll horizontally for all columns`} tabIndex={0} className="max-h-[65vh] overflow-auto focus-visible:outline-2 focus-visible:outline-primary">
-      <table className="w-max min-w-full border-separate border-spacing-0 text-left text-sm"><caption className="sr-only">{label}. {rowHref ? 'Open a linked reference to view its complete internal record.' : ''} CSV exports only the currently displayed permitted page.</caption><thead className="sticky top-0 z-20"><tr>{columns.map(column => <th key={column.key} scope="col" className={`border-b border-r border-border bg-muted px-3 py-3 font-semibold ${column.frozen === 'order' ? 'sticky left-0 z-30 w-44 min-w-44 max-w-44' : column.frozen === 'customer' ? 'w-52 min-w-52 max-w-52 md:sticky md:left-44 md:z-30' : 'min-w-40'}`}>{column.label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={rowKey(row)} className="group">{columns.map(column => {
+      <table className="w-max min-w-full border-separate border-spacing-0 text-left text-sm"><caption className="sr-only">{label}. Open a cell to view its exact record or permitted editor; read-only source and calculated values are labeled. CSV exports only the currently displayed permitted page.</caption><thead className="sticky top-0 z-20"><tr>{columns.map(column => <th key={column.key} scope="col" className={`border-b border-r border-border bg-muted px-3 py-3 font-semibold ${column.frozen === 'order' ? 'sticky left-0 z-30 w-44 min-w-44 max-w-44' : column.frozen === 'customer' ? 'w-52 min-w-52 max-w-52 md:sticky md:left-44 md:z-30' : 'min-w-40'}`}>{column.label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={rowKey(row)} aria-selected={selectedRow === rowKey(row) || undefined} className="group">{columns.map(column => {
         const content = column.render ? column.render(row) : displayValue(column.value(row))
+        const action = column.interactive ? null : cellAction?.(row, column) ?? column.action?.(row) ?? (rowHref ? { href: rowHref(row), label: `Open ${column.label} for record ${rowKey(row)}` } : null)
+        const actionLabel = action ? `${column.label}: ${displayValue(column.value(row)).slice(0, 180)}. ${action.label}${action.readOnly ? ' · Read only' : ''}` : ''
+        const actionClass = 'block min-h-10 w-full rounded-sm p-1 text-left whitespace-pre-wrap break-words text-foreground underline decoration-primary/20 underline-offset-4 hover:bg-primary/5 hover:decoration-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-not-allowed disabled:opacity-50'
         return <td key={column.key} className={`border-b border-r border-border bg-card px-3 py-3 align-top group-hover:bg-muted/60 ${column.frozen === 'order' ? 'sticky left-0 z-10 w-44 min-w-44 max-w-44' : column.frozen === 'customer' ? 'w-52 min-w-52 max-w-52 md:sticky md:left-44 md:z-10' : 'min-w-40 max-w-80'}`}>
-          {rowHref && column.frozen ? <Link href={rowHref(row)} className="block break-words font-medium text-primary underline decoration-primary/30 underline-offset-4 hover:decoration-primary">{content}</Link> : <div className="whitespace-pre-wrap break-words">{content}</div>}
+          {action ? disabled ? <button type="button" disabled aria-label={actionLabel} title={actionLabel} className={actionClass}>{content}</button> : action.href ? <Link href={action.href} prefetch={false} aria-label={actionLabel} title={actionLabel} className={actionClass}>{content}</Link> : <button type="button" onClick={action.onOpen} aria-label={actionLabel} title={actionLabel} className={actionClass}>{content}</button> : <div className="whitespace-pre-wrap break-words">{content}</div>}
         </td>
       })}</tr>)}</tbody></table>
     </div> : <p className="p-8 text-center text-sm text-muted-foreground">{empty}</p>}
-    {rows.length ? <p className="border-t border-border px-4 py-2 text-[11px] text-muted-foreground">Scroll horizontally to review every column. Order stays fixed; customer also stays fixed on larger screens.</p> : null}
+    {rows.length ? <p className="border-t border-border px-4 py-2 text-xs text-muted-foreground">Open any data cell with a click or Tab then Enter. Source identifiers, audit values and calculated amounts are read only; available changes use an explicit review before saving. Scroll horizontally for all columns.</p> : null}
   </section>
 }
 

@@ -44,3 +44,36 @@ export function deskPageQuery(filters: OrderDeskFilters) {
 export function validOrderRouteId(value: string) {
   return /^[a-zA-Z0-9_-]{1,100}$/.test(value)
 }
+
+export const ORDER_RECORD_TABS = [
+  { key: 'overview', label: 'Customer & unit' }, { key: 'responsibilities', label: 'Team & promises' },
+  { key: 'purchase-orders', label: 'Buying / POs' }, { key: 'cases', label: 'Cases & balances' },
+  { key: 'financials', label: 'Ledger & gross profit' }, { key: 'activity', label: 'Activity timeline' },
+  { key: 'tracking', label: 'Tracking & work reports' }, { key: 'order-ai', label: 'AI assistance' },
+] as const
+export type OrderRecordTab = typeof ORDER_RECORD_TABS[number]['key']
+export type OrderRecordLocation = { section: OrderRecordTab; poId?: string; caseId?: string; supplierId?: string; entryId?: string; edit?: 'order' | 'po' | 'case' | 'supplier'; field?: string }
+export const ORDER_EDITOR_FIELDS = ['salesOwnerId', 'invoiceAuthorId', 'handlerId', 'buyerId', 'financeOwnerId', 'warrantyTerms', 'promisedMileage', 'promiseNotes', 'saleDate', 'invoiceStatus', 'sellingPrice', 'name', 'email', 'phone', 'address', 'ownerId', 'notes', 'supplierStatus', 'restrictionReason', 'supplierId', 'reference', 'poStatus', 'description', 'expectedAmount', 'expectedOn', 'title', 'caseStatus', 'assignedToId', 'promisedOn', 'dueOn', 'reason', 'purchaseOrderId'] as const
+const recordKeys = ['section', 'poId', 'caseId', 'supplierId', 'entryId', 'edit', 'field'] as const
+
+/** Only known internal tabs, entity identifiers and real form fields can open. */
+export function parseRecordQuery(query: Pick<URLSearchParams, 'getAll'>, hash = ''): OrderRecordLocation | null {
+  if (recordKeys.some(key => query.getAll(key).length > 1)) return null
+  const values = Object.fromEntries(recordKeys.map(key => [key, query.getAll(key)[0] || '']))
+  const legacy = hash.replace(/^#/, '')
+  const section = values.section || (ORDER_RECORD_TABS.some(tab => tab.key === legacy) ? legacy : values.poId || values.supplierId ? 'purchase-orders' : values.caseId ? 'cases' : values.entryId ? 'financials' : 'overview')
+  if (!ORDER_RECORD_TABS.some(tab => tab.key === section) || ['poId', 'caseId', 'supplierId', 'entryId'].some(key => values[key] && !/^[a-zA-Z0-9_-]{1,120}$/.test(values[key]))
+    || values.edit && !['order', 'po', 'case', 'supplier'].includes(values.edit)
+    || values.field && (!values.edit || !(ORDER_EDITOR_FIELDS as readonly string[]).includes(values.field))
+    || values.edit === 'po' && !values.poId || values.edit === 'case' && !values.caseId || values.edit === 'supplier' && !values.supplierId) return null
+  return { section: section as OrderRecordTab, ...Object.fromEntries(recordKeys.filter(key => key !== 'section' && values[key]).map(key => [key, values[key]])) } as OrderRecordLocation
+}
+
+export function recordLocationQuery(location: OrderRecordLocation) {
+  const query = new URLSearchParams()
+  for (const key of recordKeys) if (location[key]) query.set(key, location[key]!)
+  return query.toString()
+}
+export function orderRecordHref(base: string, orderId: string, location: OrderRecordLocation = { section: 'overview' }) {
+  return `${base}/${encodeURIComponent(orderId)}?${recordLocationQuery(location)}`
+}
