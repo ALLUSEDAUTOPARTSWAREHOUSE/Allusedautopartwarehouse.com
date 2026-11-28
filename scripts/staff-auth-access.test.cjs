@@ -9,7 +9,7 @@ const ts = require('typescript')
 function load(file, dependencies = {}) {
   const module = { exports: {} }
   const { outputText } = ts.transpileModule(readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
-  new Function('require', 'module', 'exports', outputText)(name => name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const previousEnv = Object.fromEntries(['ADMIN_SESSION_SECRET', 'BETTER_AUTH_SECRET', 'ADMIN_PASSWORD', 'ADMIN_EMAIL'].map(key => [key, process.env[key]]))
@@ -102,6 +102,19 @@ test('staff grants are live, names are live, and a signed access claim never ele
   f.db.prepare('UPDATE staff_members SET access_level=? WHERE id=?').run('limited', staff.id)
   assert.equal(await f.adminAuth.getAdminSession(), null)
   f.db.close()
+})
+
+test('portal login and invitation routes handle the actual NextRequest loopback origin before validating empty input', async () => {
+  const f = fixture()
+  try {
+    for (const path of ['app/api/admin/auth/login/route.ts', 'app/api/staff/auth/login/route.ts', 'app/api/portal/auth/login/route.ts', 'app/api/staff/accept-invite/route.ts']) {
+      const post = f.route(path).POST
+      const localRequest = suppliedOrigin => new NextRequest('http://127.0.0.1:3100/api/auth-test', { method: 'POST', headers: { host: '127.0.0.1:3100', origin: suppliedOrigin, 'content-type': 'application/json' }, body: '{}' })
+      assert.equal((await post(localRequest('http://127.0.0.1:3100'))).status, 400, path)
+      assert.equal((await post(localRequest('http://localhost:3100'))).status, 403, path)
+    }
+    assert.equal(f.queries.length, 0, 'invalid empty input must not read or change authentication storage')
+  } finally { f.db.close() }
 })
 
 test('old schemas and unknown grants default to limited while current all-access grants retain the department role', async () => {

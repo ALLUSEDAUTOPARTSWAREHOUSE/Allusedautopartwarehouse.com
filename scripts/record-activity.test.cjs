@@ -8,7 +8,7 @@ const { randomUUID } = require('node:crypto')
 function load(file, dependencies) {
   const module = { exports: {} }
   const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
-  new Function('require', 'module', 'exports', outputText)(name => name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', outputText)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const alice = { id: 'alice', name: 'Alice Sales', role: 'sales_agent' }

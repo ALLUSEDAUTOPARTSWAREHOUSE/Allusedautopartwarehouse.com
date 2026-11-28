@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { NextRequest, NextResponse } from 'next/server'
 import { pool } from '@/lib/db'
 import { createStaffToken, ensureStaffCredentialsTable, isStaffRole, staffHome, STAFF_COOKIE, verifyStaffPassword } from '@/lib/staff-auth'
@@ -14,7 +15,7 @@ export const runtime = 'nodejs'
  * are checked against the existing administrator authentication system.
  */
 export async function POST(request: NextRequest) {
-  if (request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ message: 'Invalid origin.' }, { status: 403 })
+  if (!isSameOriginRequest(request)) return NextResponse.json({ message: 'Invalid origin.' }, { status: 403 })
   try {
     const body = await request.json()
     const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : ''

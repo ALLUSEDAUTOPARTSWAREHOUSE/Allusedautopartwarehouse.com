@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { NextRequest, NextResponse } from 'next/server'
 import {
   validateAdminCredentials,
@@ -10,7 +11,7 @@ import { authCookieOptions } from '@/lib/session-cookie'
 import { STAFF_COOKIE } from '@/lib/staff-auth'
 
 export async function POST(request: NextRequest) {
-  if (request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ message: 'Invalid origin.' }, { status: 403 })
+  if (!isSameOriginRequest(request)) return NextResponse.json({ message: 'Invalid origin.' }, { status: 403 })
   try {
     const body = await request.json()
     // Accept either `email` or legacy `username`

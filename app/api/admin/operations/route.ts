@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { NextRequest, NextResponse } from 'next/server'
 import { revalidatePath } from 'next/cache'
 import { desc, eq } from 'drizzle-orm'
@@ -38,7 +39,7 @@ export async function GET() {
 export async function PATCH(request: NextRequest) {
   const session = await getAdminSession()
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-  if (request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return NextResponse.json({ error: 'Send JSON changes.' }, { status: 415 })
   try {
     const body = await request.json().catch(() => null)

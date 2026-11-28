@@ -1,10 +1,11 @@
 import 'server-only'
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { StaffManagementError } from '@/lib/staff-management'
 
 export const staffResponseHeaders = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }
 
 export async function readStaffManagementJson<T>(request: Request, schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, options: { optionalBody?: boolean; maxBytes?: number } = {}): Promise<T> {
-  if (request.headers.get('origin') !== new URL(request.url).origin) throw new StaffManagementError('Invalid origin.', 403, 'INVALID_ORIGIN')
+  if (!isSameOriginRequest(request)) throw new StaffManagementError('Invalid origin.', 403, 'INVALID_ORIGIN')
   const maximum = options.maxBytes || 16_384
   if (Number(request.headers.get('content-length')) > maximum) throw new StaffManagementError('The request is too large.', 413, 'REQUEST_TOO_LARGE')
   const reader = request.body?.getReader()

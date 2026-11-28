@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { NextRequest, NextResponse } from 'next/server'
 import { pool } from '@/lib/db'
 import { consumeStaffInvite, ensureStaffInvitesTable } from '@/lib/staff-invites'
@@ -10,7 +11,7 @@ import { writeStaffAccessEvent } from '@/lib/staff-management'
 export const runtime = 'nodejs'
 
 export async function POST(request: NextRequest) {
-  if (request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
   try {
     const body = await request.json()
     const token = typeof body.token === 'string' ? body.token : ''

@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { ProductEditorError } from '@/lib/product-editor'
 
 export const productEditorHeaders = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }
@@ -5,7 +6,7 @@ export function productEditorFailure(error: unknown) {
   return Response.json({ error: error instanceof ProductEditorError ? error.message : 'Product editor data is temporarily unavailable.', code: error instanceof ProductEditorError ? error.code : 'PRODUCT_UNAVAILABLE' }, { status: error instanceof ProductEditorError ? error.status : 503, headers: productEditorHeaders })
 }
 export async function readProductEditorBody(request: Request): Promise<unknown> {
-  if (request.headers.get('origin') !== new URL(request.url).origin) throw new ProductEditorError('Invalid origin.', 403)
+  if (!isSameOriginRequest(request)) throw new ProductEditorError('Invalid origin.', 403)
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw new ProductEditorError('Send a JSON request.', 415)
   const reader = request.body?.getReader(), decoder = new TextDecoder()
   let raw = '', bytes = 0

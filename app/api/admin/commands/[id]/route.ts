@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { revalidatePath } from 'next/cache'
 import { getAdminSession } from '@/lib/admin-auth'
 import { AdminCommandError, decideAdminCommand, getAdminCommandStatus } from '@/lib/admin-commands'
@@ -18,7 +19,7 @@ export async function GET(_request: Request, context: Context) {
 }
 export async function POST(request: Request, context: Context) {
   if (!await getAdminSession()) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
-  if (request.headers.get('origin') !== new URL(request.url).origin) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
+  if (!isSameOriginRequest(request)) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return Response.json({ error: 'Send a JSON approval decision.' }, { status: 415, headers })
   const { id } = await context.params
   if (!commandIdSchema.safeParse(id).success) return Response.json({ error: 'Invalid command ID.' }, { status: 400, headers })

@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { NextRequest, NextResponse } from "next/server"
 import { ADMIN_COOKIE, getAdminSession } from "@/lib/admin-auth"
 import { STAFF_COOKIE } from "@/lib/staff-auth"
@@ -30,7 +31,7 @@ export async function POST(request: NextRequest) {
   const session = await getAdminSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   if (session.source !== 'owner') return NextResponse.json({ error: "Only the owner account can change owner security settings." }, { status: 403 })
-  if (request.headers.get('origin') !== new URL(request.url).origin) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
+  if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
 
   try {
     const body = await request.json()

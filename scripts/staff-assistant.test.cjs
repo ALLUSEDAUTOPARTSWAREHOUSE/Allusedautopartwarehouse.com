@@ -8,6 +8,7 @@ function load(file, dependencies) {
   const module = { exports: {} }
   const { outputText } = ts.transpileModule(fs.readFileSync(file, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } })
   new Function('require', 'module', 'exports', outputText)(name => {
+    if (name === '@/lib/request-origin') return load('lib/request-origin.ts', {})
     if (name in dependencies) return dependencies[name]
     throw new Error(`Unexpected dependency: ${name}`)
   }, module, module.exports)

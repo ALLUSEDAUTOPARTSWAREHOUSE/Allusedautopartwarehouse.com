@@ -1,9 +1,10 @@
 import 'server-only'
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { CrmError } from '@/lib/crm'
 
 export const crmResponseHeaders = { 'cache-control': 'private, no-store', 'x-content-type-options': 'nosniff' }
 export async function readCrmJson(request: Request): Promise<unknown> {
-  if (request.headers.get('origin') !== new URL(request.url).origin) throw new CrmError('Invalid origin.', 403, 'INVALID_ORIGIN')
+  if (!isSameOriginRequest(request)) throw new CrmError('Invalid origin.', 403, 'INVALID_ORIGIN')
   if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw new CrmError('Send JSON request data.', 415, 'JSON_REQUIRED')
   if (Number(request.headers.get('content-length')) > 16384) throw new CrmError('The CRM request is too large.', 413, 'REQUEST_TOO_LARGE')
   const reader = request.body?.getReader(), decoder = new TextDecoder()

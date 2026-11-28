@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { getActivityActor, getRecordActivityReport, recordActivity } from '@/lib/record-activity'
 import { ZodError } from 'zod'
 
@@ -14,7 +15,7 @@ export async function POST(request: Request) {
   try {
     const actor = await getActivityActor()
     if (!actor) return Response.json({error:'Unauthorized'}, {status:401,headers:noStore})
-    if (request.headers.get('origin') !== new URL(request.url).origin) return Response.json({error:'Invalid origin'}, {status:403,headers:noStore})
+    if (!isSameOriginRequest(request)) return Response.json({error:'Invalid origin'}, {status:403,headers:noStore})
     if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return Response.json({error:'Send a JSON activity event'}, {status:415,headers:noStore})
     if (Number(request.headers.get('content-length')) > 8000) return Response.json({error:'Request too large'}, {status:413,headers:noStore})
     const reader = request.body?.getReader()

@@ -80,6 +80,8 @@ try {
     { path: '/api/record-activity', expected: 401 },
     { path: '/api/admin/assistant', method: 'POST', expected: 401 },
     { path: '/api/staff/assistant', method: 'POST', expected: 401 },
+    { path: '/api/checkout', method: 'POST', expected: 410 },
+    { path: '/api/vin-decode', method: 'POST', expected: 400 },
     { path: '/eve/v1/health', expected: 200 },
     { path: '/eve/v1/info', expected: 401 },
   ].map(probe))
@@ -88,7 +90,7 @@ try {
   if (report.results.find(result => result.path === '/eve/v1/info')?.passed) {
     report.results.push(await probe({ path: '/eve/v1/session', method: 'POST', expected: 401 }))
   }
-  report.passed = report.results.length === 43 && report.results.every(result => result.passed)
+  report.passed = report.results.length === 45 && report.results.every(result => result.passed)
 } catch (error) {
   report.error = error.message
 } finally {

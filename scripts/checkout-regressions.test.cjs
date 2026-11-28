@@ -76,6 +76,30 @@ function getCheckoutItem() {
 }
 beforeEach(() => { rows = []; databaseUnavailable = false })
 
+test('retired prototype checkout cannot read client prices or create an order or payment session', async () => {
+  // No dependencies are allowed: loading this route must not load Stripe,
+  // authentication, the database or a replacement payment workflow.
+  const legacy = load('app/api/checkout/route.ts', {})
+  const payloads = [
+    { items: [{ listingId: 'unknown', quantity: 999999, price: 0.01 }], totalAmount: 0.01 },
+    { items: [{ listingId: 'real-product', quantity: 1 }], paymentGateway: 'stripe' },
+  ]
+  for (const payload of payloads) {
+    let read = false
+    const response = await legacy.POST({ json: async () => { read = true; return payload } })
+    assert.equal(read, false, 'legacy payload must not enter a new payment flow')
+    assert.equal(response.status, 410)
+    assert.equal(response.headers.get('location'), null, 'do not redirect and replay a payment POST')
+    assert.match(response.headers.get('cache-control'), /private, no-store/)
+    const result = await response.json()
+    assert.equal(result.code, 'CHECKOUT_RETIRED')
+    assert.equal(result.checkoutUrl, '/checkout')
+    assert.equal(result.sessionId, undefined)
+    assert.equal(result.orderNumber, undefined)
+    assert.match(result.error, /review current prices/)
+  }
+})
+
 test('accepts catalog prices and preserves mileage tiers', async () => {
   for (const price of [1000, 1200, 1400]) {
     const result = await priceCart([item({ price })])

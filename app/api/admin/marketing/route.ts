@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { getAdminSession } from '@/lib/admin-auth'
 import { MarketingError, marketingFinance } from '@/lib/marketing-finance'
 import { marketingActionSchema } from '@/lib/marketing-policy'
@@ -20,7 +21,7 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     if (!await getAdminSession()) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
-    if (request.headers.get('origin') !== new URL(request.url).origin) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
+    if (!isSameOriginRequest(request)) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
     if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return Response.json({ error: 'Send a JSON request.' }, { status: 415, headers })
     if (Number(request.headers.get('content-length')) > 8192) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
     const reader = request.body?.getReader(), decoder = new TextDecoder()

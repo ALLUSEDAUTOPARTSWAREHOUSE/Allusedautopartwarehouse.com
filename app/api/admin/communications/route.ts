@@ -1,3 +1,4 @@
+import { isSameOriginRequest } from '@/lib/request-origin'
 import { getAdminSession } from '@/lib/admin-auth'
 import { CommunicationsError, getCommunicationsConfiguration, readCommunicationsIndex } from '@/lib/admin-communications'
 import { communicationsReadSchema } from '@/lib/communications-policy'
@@ -16,7 +17,7 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     if (!await getAdminSession()) return Response.json({ error: 'Unauthorized' }, { status: 401, headers })
-    if (request.headers.get('origin') !== new URL(request.url).origin) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
+    if (!isSameOriginRequest(request)) return Response.json({ error: 'Invalid origin' }, { status: 403, headers })
     if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return Response.json({ error: 'Send a JSON index request.' }, { status: 415, headers })
     if (Number(request.headers.get('content-length')) > 2048) return Response.json({ error: 'Request is too large.' }, { status: 413, headers })
     const reader = request.body?.getReader(), decoder = new TextDecoder()

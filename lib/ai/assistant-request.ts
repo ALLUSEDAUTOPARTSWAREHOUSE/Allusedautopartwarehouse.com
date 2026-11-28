@@ -1,4 +1,5 @@
 import 'server-only'
+import { isSameOriginRequest } from '@/lib/request-origin'
 import type { UIMessage } from 'ai'
 import { z } from 'zod'
 import { isAssistantModelChoice, type AssistantModelChoice } from '@/lib/ai/model-presets'
@@ -17,7 +18,7 @@ const requestSchema = z.object({
 
 /** Shared transport envelope. Authentication must happen before calling this. */
 export async function readAssistantRequest(request: Request, maxBytes = 256 * 1024) {
-  if (request.headers.get('origin') !== new URL(request.url).origin) throw new AssistantRequestError('Invalid origin.', 403)
+  if (!isSameOriginRequest(request)) throw new AssistantRequestError('Invalid origin.', 403)
   if (request.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json') throw new AssistantRequestError('Send a JSON conversation.', 415)
   if (Number(request.headers.get('content-length')) > maxBytes) throw new AssistantRequestError('Conversation is too large. Start a new conversation.', 413)
   const reader = request.body?.getReader(), decoder = new TextDecoder()

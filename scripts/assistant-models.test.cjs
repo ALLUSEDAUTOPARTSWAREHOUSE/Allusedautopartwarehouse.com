@@ -5,7 +5,7 @@ const ts = require('typescript')
 function load(file, dependencies = {}, fallback = name => require(name)) {
   const module = { exports: {} }
   const output = ts.transpileModule(readFileSync(file, 'utf8'), { fileName: file, compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText
-  new Function('require', 'module', 'exports', output)(name => name in dependencies ? dependencies[name] : fallback(name), module, module.exports)
+  new Function('require', 'module', 'exports', output)(name => name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : fallback(name), module, module.exports)
   return module.exports
 }
 const presets = load('lib/ai/model-presets.ts')
