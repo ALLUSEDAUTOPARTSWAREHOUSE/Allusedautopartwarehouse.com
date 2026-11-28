@@ -1,5 +1,6 @@
 import { randomUUID } from "crypto"
 import { pool } from "@/lib/db"
+import { scheduleWorkRouting } from "@/lib/work-routing-schedule"
 
 export const CHAT_GUEST_COOKIE = "auapw_chat_guest"
 export const CHAT_MAX_BODY = 2000
@@ -128,6 +129,7 @@ export async function addCustomerMessage(input: {
     [conversation.id],
   )
 
+  if (isNew) scheduleWorkRouting({ recordType: "chat", recordId: conversation.id })
   return { conversationId: conversation.id, isNew }
 }
 

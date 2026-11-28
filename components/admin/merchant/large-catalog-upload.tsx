@@ -91,7 +91,7 @@ export function LargeCatalogUpload({ brands }: { brands: { slug: string; label: 
   return <section className="space-y-4 rounded-xl border border-border p-4">
     <div>
       <h3 className="font-semibold">Large catalog upload · up to 500 MB staged</h3>
-      <p className="mt-1 text-sm text-muted-foreground">Upload, preview, then import are separate steps. The importer currently accepts workbooks up to 20 MB per import; split larger workbooks into smaller files. Imports update saved catalog products and refresh website/feed caches. They do not submit products to Google Merchant or OpenAI Ads.</p>
+      <p className="mt-1 text-sm text-muted-foreground">Upload, preview, then import are separate steps. The importer currently accepts workbooks up to 20 MB per import; split larger workbooks into smaller files. Imports update saved catalog products and refresh website/feed caches. They do not submit products to connected advertising or merchant platforms.</p>
     </div>
     <form onSubmit={submit} className="flex flex-col gap-3">
       <label>Brand<select name="brand" required disabled={busy} className="ml-2 rounded border bg-background p-2"><option value="">Choose a brand</option>{brands.map(brand => <option key={brand.slug} value={brand.slug}>{brand.label}</option>)}</select></label>

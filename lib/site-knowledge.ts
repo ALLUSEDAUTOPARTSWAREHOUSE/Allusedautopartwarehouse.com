@@ -81,7 +81,7 @@ export const SITE_KNOWLEDGE: KnowledgeEntry[] = [
     url: "/ai-search",
     keywords: ["vin", "vehicle search", "fitment", "compatible", "compatibility", "fit my car", "year make model"],
     content:
-      "Use VIN search or year/make/model vehicle search to find parts guaranteed to fit your vehicle. Enter your VIN for the most accurate fitment results.",
+      "Use VIN or year/make/model search to identify candidate parts. Confirm the exact part/code and relevant vehicle configuration with the supplier or a qualified installer before treating compatibility as verified. A search result or VIN decode alone is not a fitment guarantee.",
   },
   {
     id: "categories",

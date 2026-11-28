@@ -2,6 +2,7 @@ import { auth } from "@/lib/auth"
 import { pool } from "@/lib/db"
 import { ensureLeadProductColumns, ensureOrderInvoiceColumns } from "@/lib/followup"
 import { parseStatusHistory } from "@/lib/order-status"
+import { getCustomerShipmentHistory } from "@/lib/fulfillment"
 
 const iso = (value: unknown) => value instanceof Date ? value.toISOString() : value ? String(value) : null
 const safeInternalPath = (value: unknown): string | null => {
@@ -26,7 +27,7 @@ export async function GET(request: Request) {
     await Promise.all([ensureLeadProductColumns(), ensureOrderInvoiceColumns()])
     const [orderResult, quoteResult] = await Promise.all([
       pool.query(
-        `SELECT ordernumber, status, createdat, updatedat, totalamount, items, customer_status_note, status_history
+        `SELECT id, ordernumber, status, createdat, updatedat, totalamount, items, customer_status_note, status_history
            FROM public.orders
           WHERE userid = $1 AND userid <> $2
           ORDER BY createdat DESC
@@ -44,6 +45,7 @@ export async function GET(request: Request) {
       ),
     ])
 
+    const shipments = await getCustomerShipmentHistory(userId, orderResult.rows.map(row => String(row.id))).catch(() => null)
     const orders = orderResult.rows.map((row) => {
       const rawItems = Array.isArray(row.items) ? row.items : []
       const items = rawItems.slice(0, 25).map((value: unknown) => {
@@ -64,6 +66,8 @@ export async function GET(request: Request) {
         itemCount: items.reduce((sum: number, item: { quantity: number }) => sum + item.quantity, 0),
         customerNote: typeof row.customer_status_note === "string" ? row.customer_status_note.slice(0, 1000) : null,
         history: parseStatusHistory(row.status_history),
+        shipments: shipments?.get(String(row.id)) || [],
+        shipmentHistoryAvailable: shipments !== null,
       }
     })
 

@@ -4,6 +4,7 @@ import { generateAdminToken, ADMIN_COOKIE, ADMIN_SESSION_MAX_AGE } from '@/lib/a
 import { getAdminSessionVersion } from '@/lib/admin-passwords'
 import { getAllowedGitHubAdminIds, getGitHubOAuthCredentials, getPublicAppOrigin } from '@/lib/github-admin-oauth'
 import { authCookieOptions } from '@/lib/session-cookie'
+import { STAFF_COOKIE } from '@/lib/staff-auth'
 
 export const runtime = 'nodejs'
 const STATE_COOKIE = 'auapw_github_oauth_state'
@@ -87,6 +88,7 @@ export async function GET(request: NextRequest) {
     const token = generateAdminToken(adminEmail, await getAdminSessionVersion())
     const response = NextResponse.redirect(new URL('/admin/workspace', origin))
     response.cookies.set(ADMIN_COOKIE, token, authCookieOptions(ADMIN_SESSION_MAX_AGE))
+    response.cookies.set(STAFF_COOKIE, '', authCookieOptions(0))
     response.cookies.set(STATE_COOKIE, '', {
       httpOnly: true,
       secure: origin.startsWith('https://'),

@@ -1,0 +1,60 @@
+{
+  "archive": "2026-11-28-before-unification.tar.gz",
+  "archiveBytes": 58346,
+  "archiveSha256": "fd55ebd302e20fe7ca2f4ac4f9d09c12cb01c77a8298b6a9619a3888ca619c35",
+  "originalBuild": "2026.11.28-operations.1",
+  "files": [
+    {
+      "file": "worker.js",
+      "bytes": 22022,
+      "sha256": "4b72d39c88b6b283bb662f1bf2cbb46c931ea23048c63a2d7a63ae0fdfa14fcd"
+    },
+    {
+      "file": "ui.js",
+      "bytes": 107471,
+      "sha256": "d78b47739d04b73ba79fafb7ef2f0160145816b3f5b83c6cc927bbf4b92c533e"
+    },
+    {
+      "file": "data.js",
+      "bytes": 16167,
+      "sha256": "dc14dbdbc5767167c01fbb31e1b2a6b550af81efc0577f292b08c64cdd1a39d1"
+    },
+    {
+      "file": "schema.js",
+      "bytes": 34747,
+      "sha256": "3b61c8c122b5bc50b3eb81de2843e99784c976c39634b17016c77147201a41af"
+    },
+    {
+      "file": "staging-auth.js",
+      "bytes": 7847,
+      "sha256": "639ecf9911b65b8c1409d48bbfc0892e420795a98822bd9d74316c8d3b09a656"
+    },
+    {
+      "file": "ai.js",
+      "bytes": 27370,
+      "sha256": "0430db8474a6a187cf90380f70f08ddb5abf2d0c3dc47773c9ce4878233db26b"
+    },
+    {
+      "file": "manifest.json",
+      "bytes": 923,
+      "sha256": "4733c85d9cde8c46e03966874a4696787e916b061f885a21470ef9f893a669bb"
+    }
+  ],
+  "verification": {
+    "sourceManifestMatched": true,
+    "archiveRoundTripMatched": true,
+    "credentialLiteralScan": {
+      "result": "no matches",
+      "checks": [
+        "private key blocks",
+        "AWS access key patterns",
+        "GitHub token patterns",
+        "provider secret key patterns",
+        "Resend key patterns",
+        "JWT literals",
+        "long literal credential assignments"
+      ]
+    },
+    "contents": "Six prior Worker modules and their original build manifest only. No environment files, database exports, runtime logs, or current knowledge documents."
+  }
+}

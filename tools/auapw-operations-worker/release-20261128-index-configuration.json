@@ -1,0 +1,1089 @@
+{
+  "schemaVersion": 1,
+  "release": "AUAPW index and configuration finalization",
+  "recordedAtUtc": "2026-11-28T18:43:11Z",
+  "outcome": {
+    "worker": "deployed",
+    "storefront": "deployment_blocked",
+    "allRequestedExternalConnectionsComplete": false
+  },
+  "success": true,
+  "build": "2026.11.28-unified.6",
+  "sourceCommit": "41bf8922a7847ca3449204cbe589ff9371c240cc",
+  "buildSourceCommit": "7250e302a2a1af5586d91713aeaeb05a510b209c",
+  "sourceTree": "892eefef397e95f4ba48c2a45ab0deb685481c8b",
+  "publishedSourceTreeMatchesBuild": true,
+  "worker": "auapw-admin-preview",
+  "deployment": "a4d4301f-8c6b-4c78-9397-67ec78f3417e",
+  "version": "a6561113-3a67-453c-a4cb-d6253c3c27d9",
+  "trafficPercent": 100,
+  "deployedAt": "2026-11-28T18:20:28.846186Z",
+  "priorVersion": "3e994cd3-5459-4765-8bec-52f2dd4eccd4",
+  "moduleCount": 12,
+  "payloadIntegrityVerified": true,
+  "migrationRequired": false,
+  "validation": {
+    "workerTests": {
+      "passed": 251,
+      "total": 251
+    },
+    "nextjsTests": {
+      "passed": 788,
+      "total": 788
+    },
+    "nextjsSourceCommit": "136cc30637711cf922265ddec4d783b1b99f9bd8",
+    "nextjsSourceTree": "e8782cd7260d2f0bb414265c8e68769d46cdcdce",
+    "nextjsProductionBuild": {
+      "passed": true,
+      "stages": [
+        "Eve runtime",
+        "Next.js"
+      ],
+      "typecheckPassed": true,
+      "credentialFreeBuildEmitsMissingAuthSecretDiagnostics": true
+    },
+    "workerSyntaxModules": 18,
+    "workerPackageModules": 12,
+    "workerPackageBytes": 896176,
+    "workerLint": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "changedFilesLint": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "repositoryLint": {
+      "errors": 0,
+      "existingWarnings": 31
+    },
+    "productionRuntime": {
+      "checkedAt": "2026-11-28T18:41:31.481Z",
+      "origin": "http://127.0.0.1:3100",
+      "mode": "production",
+      "modelRequests": false,
+      "requestCredentials": "none",
+      "serverEnvironment": "Inherited environment with NODE_ENV=production plus the explicitly listed child-process-only fixtures when local auth configuration is missing. Probes send no cookies or Authorization header.",
+      "injectedTestFixtures": [
+        {
+          "variable": "BETTER_AUTH_SECRET",
+          "purpose": "Fresh random session secret for local page initialization; value never printed or persisted."
+        },
+        {
+          "variable": "AUAPW_PUBLIC_URL",
+          "purpose": "Loopback origin for this local server only.",
+          "value": "http://127.0.0.1:3100"
+        },
+        {
+          "variable": "BETTER_AUTH_URL",
+          "purpose": "Loopback origin for this local server only.",
+          "value": "http://127.0.0.1:3100"
+        }
+      ],
+      "liveSignInOrAccountsVerified": false,
+      "results": [
+        {
+          "path": "/robots.txt",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "expectedContent": true,
+            "excludedContent": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/sitemap.xml",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "expectedContent": true,
+            "excludedContent": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/sitemaps/not-a-brand",
+          "method": "GET",
+          "status": 404,
+          "expected": 404,
+          "passed": true
+        },
+        {
+          "path": "/sitemaps/acura?page=0",
+          "method": "GET",
+          "status": 400,
+          "expected": 400,
+          "passed": true
+        },
+        {
+          "path": "/api/chat/parts",
+          "method": "GET",
+          "status": 503,
+          "expected": 503,
+          "checks": {
+            "expectedContent": true,
+            "excludedContent": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/about",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "canonical": true,
+            "publicIndexable": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/used-engines",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "canonical": true,
+            "publicIndexable": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/account/login",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/sign-in",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/sign-up",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/invoice/anonymous-smoke",
+          "method": "GET",
+          "status": 404,
+          "expected": 404,
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/",
+          "method": "GET",
+          "host": "admin.allusedautopartswarehouse.com",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin",
+          "passed": true
+        },
+        {
+          "path": "/about",
+          "method": "GET",
+          "host": "admin.allusedautopartswarehouse.com",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/login",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/login",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/dashboard",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/activity",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/team",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/crm",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/analytics",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/crm-sync",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/content-studio",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/order-operations",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/order-operations/anonymous-smoke",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/communications",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/marketing",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/fulfillment",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/work-routing",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/knowledge",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/admin/products/acura/anonymous-smoke",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/admin/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/sales",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/support",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/developer",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/knowledge",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/operations",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/operations/anonymous-smoke",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/catalog",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/staff/catalog/acura/anonymous-smoke",
+          "method": "GET",
+          "status": 307,
+          "expected": 307,
+          "location": "/staff/login",
+          "checks": {
+            "privateNoindex": true
+          },
+          "passed": true
+        },
+        {
+          "path": "/api/admin/commands/12345678-1234-4234-9234-123456789012",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/workspace-summary",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/operations",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/staff",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/staff/provision",
+          "method": "POST",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/staff/provision/12345678-1234-4234-9234-123456789012",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/staff/anonymous-smoke/invite",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/order-operations",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/order-operations?orderId=anonymous-smoke",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/order-operations-routing",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/crm",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/analytics",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/crm/sync",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/crm/sync",
+          "method": "POST",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/content-studio",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/content-studio",
+          "method": "POST",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/communications",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/marketing",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/fulfillment",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/product-editor?kind=catalog&brand=acura&slug=anonymous-smoke",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/work-routing",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/knowledge",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/knowledge",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/portal/catalog",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/staff/presence",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/staff/chats",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/fulfillment?orderId=anonymous-smoke",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/cron/fulfillment",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/cron/work-routing",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/cron/order-operations-routing",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/cron/marketing",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/cron/crm-sync",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/parts-guides/not-a-published-run",
+          "method": "GET",
+          "status": 404,
+          "expected": 404,
+          "passed": true
+        },
+        {
+          "path": "/api/record-activity",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/admin/assistant",
+          "method": "POST",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/staff/assistant",
+          "method": "POST",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/api/checkout",
+          "method": "POST",
+          "status": 410,
+          "expected": 410,
+          "passed": true
+        },
+        {
+          "path": "/api/vin-decode",
+          "method": "POST",
+          "status": 400,
+          "expected": 400,
+          "passed": true
+        },
+        {
+          "path": "/eve/v1/health",
+          "method": "GET",
+          "status": 200,
+          "expected": 200,
+          "passed": true
+        },
+        {
+          "path": "/eve/v1/info",
+          "method": "GET",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        },
+        {
+          "path": "/eve/v1/session",
+          "method": "POST",
+          "status": 401,
+          "expected": 401,
+          "passed": true
+        }
+      ],
+      "passed": true,
+      "serverStopped": true
+    },
+    "hostedCiEstablished": false
+  },
+  "liveWorkerVerification": {
+    "checkedAt": "2026-11-28T18:20:59.777254+00:00",
+    "expectedBuild": "2026.11.28-unified.6",
+    "results": [
+      {
+        "path": "/health",
+        "status": 200,
+        "noindex": "noindex, nofollow, noarchive",
+        "cacheControl": "no-store",
+        "body": {
+          "ok": true,
+          "app": "AUAPW Operations",
+          "build": "2026.11.28-unified.6",
+          "authenticationRequired": true,
+          "aiConfigured": true,
+          "unifiedWorkspace": true,
+          "knowledgeArticles": 127,
+          "assistantKnowledge": true,
+          "manualLeadCreation": true,
+          "manualOrderCreation": true,
+          "reviewConnections": true
+        },
+        "passed": true
+      },
+      {
+        "path": "/admin",
+        "status": 200,
+        "noindex": "noindex, nofollow, noarchive",
+        "cacheControl": "no-store",
+        "passed": true
+      },
+      {
+        "path": "/api/knowledge",
+        "status": 401,
+        "noindex": "noindex, nofollow, noarchive",
+        "cacheControl": "no-store",
+        "passed": true
+      },
+      {
+        "path": "/api/admin/knowledge?view=history",
+        "status": 401,
+        "noindex": "noindex, nofollow, noarchive",
+        "cacheControl": "no-store",
+        "passed": true
+      },
+      {
+        "path": "/api/review-links",
+        "status": 200,
+        "noindex": "noindex, nofollow, noarchive",
+        "cacheControl": "no-store",
+        "storageReady": true,
+        "providers": [
+          "trustpilot"
+        ],
+        "passed": true
+      },
+      {
+        "path": "/robots.txt",
+        "status": 200,
+        "noindex": "noindex, nofollow, noarchive",
+        "cacheControl": "no-store",
+        "crawlDirectives": [],
+        "passed": true
+      }
+    ],
+    "passed": true
+  },
+  "operationsIndexes": {
+    "expected": [
+      "ai_jobs_owner_idx",
+      "ai_jobs_queue_idx",
+      "ai_jobs_record_idx",
+      "ai_jobs_team_idx",
+      "events_by_action",
+      "events_by_actor",
+      "events_by_record",
+      "events_by_time",
+      "ops_knowledge_published_time",
+      "ops_knowledge_updated_time",
+      "ops_knowledge_article_history",
+      "ops_knowledge_history_time",
+      "ops_manual_records_by_actor",
+      "ops_manual_records_by_module_time",
+      "ops_manual_records_by_update",
+      "ops_review_one_running",
+      "ops_review_runs_time",
+      "state_by_assignee"
+    ],
+    "verified": 18,
+    "rowsWritten": 0,
+    "migrationRequired": false,
+    "articleHistoryPlan": "SEARCH ops_knowledge_events USING INDEX ops_knowledge_article_history (article_id=?)"
+  },
+  "preservedConfiguration": {
+    "bindings": [
+      {
+        "name": "AI",
+        "type": "ai"
+      },
+      {
+        "name": "AI_QUEUE",
+        "type": "queue",
+        "queue_name": "auapw-admin-ai"
+      },
+      {
+        "name": "OPS",
+        "type": "d1",
+        "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+      },
+      {
+        "name": "READ",
+        "type": "d1",
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+      },
+      {
+        "name": "STAGING",
+        "type": "service",
+        "service": "auapw-staging",
+        "environment": "production"
+      }
+    ],
+    "observability": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "redact_query_string": true,
+      "logs": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "persist": true,
+        "invocation_logs": true
+      },
+      "traces": {
+        "enabled": true,
+        "persist": true,
+        "head_sampling_rate": 1
+      }
+    },
+    "schedules": [
+      {
+        "cron": "*/15 * * * *",
+        "created_on": "2026-11-28T12:45:12.531989Z",
+        "modified_on": "2026-11-28T12:45:12.531989Z"
+      }
+    ],
+    "secretNames": [],
+    "queue": {
+      "queue_id": "d18d736382684f64a9355e0faa2d18d6",
+      "queue_name": "auapw-admin-ai",
+      "settings": {
+        "delivery_delay": 0,
+        "message_retention_period": 345600
+      },
+      "created_on": "2026-11-28T12:42:20.710602Z",
+      "modified_on": "2026-11-28T12:42:20.710602Z",
+      "producers_total_count": 1,
+      "producers": [
+        {
+          "script": "auapw-admin-preview",
+          "type": "worker"
+        }
+      ],
+      "consumers_total_count": 1,
+      "consumers": [
+        {
+          "script": "auapw-admin-preview",
+          "settings": {
+            "batch_size": 1,
+            "max_retries": 3,
+            "max_wait_time_ms": 1000,
+            "max_concurrency": 2,
+            "retry_delay": 60
+          },
+          "consumer_id": "64bcb7c64a0548c3ab5ea63a33d09604",
+          "type": "worker"
+        }
+      ]
+    },
+    "deployment": {
+      "id": "a4d4301f-8c6b-4c78-9397-67ec78f3417e",
+      "source": "api",
+      "strategy": "percentage",
+      "author_email": "info@auapw.com",
+      "annotations": {
+        "workers/message": "AUAPW indexing and configuration review: indexe...",
+        "workers/triggered_by": "upload"
+      },
+      "versions": [
+        {
+          "version_id": "a6561113-3a67-453c-a4cb-d6253c3c27d9",
+          "percentage": 100
+        }
+      ],
+      "created_on": "2026-11-28T18:20:28.846186Z"
+    }
+  },
+  "vercel": {
+    "sourceCommit": "136cc30637711cf922265ddec4d783b1b99f9bd8",
+    "target": "production",
+    "status": 402,
+    "code": "resource_creation_blocked",
+    "message": "Vercel API request failed (402: resource_creation_blocked). Your account has been suspended. To reactivate your subscription, add a valid payment method.",
+    "requestId": "iad1:bom1:iad1:sfo1::pm7pb-1795891385947-b78ee564d331",
+    "cliFallbackAvailable": false,
+    "deploymentCreated": false,
+    "commitChecks": [
+      {
+        "context": "Vercel – allusedautopartwarehouse-com",
+        "state": "failure",
+        "description": "Account is blocked."
+      },
+      {
+        "context": "Vercel – allusedautopartswarehouse.com",
+        "state": "failure",
+        "description": "Account is blocked."
+      },
+      {
+        "context": "Vercel – auapw-pr207-build",
+        "state": "failure",
+        "description": "Account is blocked."
+      },
+      {
+        "context": "Vercel Deployments – AUAPW",
+        "state": "success",
+        "description": "No required projects to validate"
+      }
+    ],
+    "team": "teamauapw",
+    "project": "allusedautopartswarehouse.com",
+    "requiredOwnerAction": "Reactivate the existing Vercel team subscription by adding or updating a valid payment method, then retry deployment of the verified source.",
+    "publicHttpChecks": [
+      {
+        "url": "https://www.allusedautopartswarehouse.com/",
+        "status": 402,
+        "headers": {
+          "content-type": "text/plain; charset=utf-8",
+          "x-vercel-error": "DEPLOYMENT_DISABLED"
+        },
+        "observedByUtc": "2026-11-28T18:17:30Z"
+      },
+      {
+        "url": "https://www.allusedautopartswarehouse.com/robots.txt",
+        "status": 402,
+        "headers": {
+          "content-type": "text/plain; charset=utf-8",
+          "x-vercel-error": "DEPLOYMENT_DISABLED"
+        },
+        "observedByUtc": "2026-11-28T18:17:30Z"
+      },
+      {
+        "url": "https://www.allusedautopartswarehouse.com/sitemap.xml",
+        "status": 402,
+        "headers": {
+          "content-type": "text/plain; charset=utf-8",
+          "x-vercel-error": "DEPLOYMENT_DISABLED"
+        },
+        "observedByUtc": "2026-11-28T18:17:30Z"
+      },
+      {
+        "url": "https://admin.allusedautopartswarehouse.com/robots.txt",
+        "status": 402,
+        "headers": {
+          "content-type": "text/plain; charset=utf-8",
+          "x-vercel-error": "DEPLOYMENT_DISABLED"
+        },
+        "observedByUtc": "2026-11-28T18:17:30Z"
+      },
+      {
+        "url": "https://allusedautopartswarehouse.com/",
+        "status": 402,
+        "headers": {
+          "x-vercel-error": "DEPLOYMENT_DISABLED",
+          "location": null
+        },
+        "redirectFollowing": false,
+        "responseDateUtc": "2026-11-28T18:17:38Z"
+      },
+      {
+        "url": "https://admin.allusedautopartswarehouse.com/",
+        "status": 402,
+        "headers": {
+          "x-vercel-error": "DEPLOYMENT_DISABLED",
+          "location": null
+        },
+        "redirectFollowing": false,
+        "responseDateUtc": "2026-11-28T18:17:46Z"
+      }
+    ]
+  },
+  "boundaries": {
+    "customerRecordsCreated": 0,
+    "customerMessagesSent": 0,
+    "modelRequests": 0,
+    "providerReviewRequests": 0,
+    "authenticatedBusinessMutationsVerifiedLive": false,
+    "privateKnowledgePubliclyExposed": false,
+    "providerCredentialsConfigured": false,
+    "publicSearchIndexSubmissionPerformed": false,
+    "billingChanged": false,
+    "domainsChanged": false,
+    "repositoryMerged": false,
+    "notes": [
+      "Counters describe verification actions, not all existing portal automation.",
+      "Worker binding presence does not establish successful inference or provider delivery.",
+      "Runtime used ephemeral child-process-only authentication fixtures; no fixture secret was printed or stored.",
+      "Live Next.js database, authenticated accounts and catalog contents remain unverified because deployment is blocked and no local database was supplied.",
+      "PR #310 remains separate from PR #309."
+    ]
+  }
+}

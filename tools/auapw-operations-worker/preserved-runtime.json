@@ -1,0 +1,46 @@
+{
+  "worker": "auapw-admin-preview",
+  "accountId": "c4c262e54ea8804038c2144e003ce0ea",
+  "authenticationService": "auapw-staging",
+  "previousVersion": "7a1278d6-5cf4-4078-98e0-fc754e7b4b78",
+  "queue": "auapw-admin-ai",
+  "consumer": {
+    "script": "auapw-admin-preview",
+    "settings": {
+      "batch_size": 1,
+      "max_retries": 3,
+      "max_wait_time_ms": 1000,
+      "max_concurrency": 2,
+      "retry_delay": 60
+    },
+    "type": "worker",
+    "queue_name": "auapw-admin-ai",
+    "queue_id": "d18d736382684f64a9355e0faa2d18d6",
+    "consumer_id": "64bcb7c64a0548c3ab5ea63a33d09604",
+    "created_on": "2026-11-28T12:45:11.203488Z"
+  },
+  "schedules": [
+    {
+      "cron": "*/15 * * * *"
+    }
+  ],
+  "sourceDatabase": {
+    "binding": "READ",
+    "id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b",
+    "name": "auapw-staging-db",
+    "applicationWrites": false
+  },
+  "operationsDatabase": {
+    "binding": "OPS",
+    "id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977",
+    "name": "auapw-admin-ops"
+  },
+  "identityDatabase": {
+    "binding": "IDENTITY",
+    "id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b",
+    "name": "auapw-staging-db",
+    "createOnlyTeamUsers": true,
+    "existingAccountsMutable": false,
+    "insertTables": ["users", "audit_log", "portal_user_creation_requests"]
+  }
+}

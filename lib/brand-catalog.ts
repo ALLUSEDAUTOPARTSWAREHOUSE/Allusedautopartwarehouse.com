@@ -26,9 +26,12 @@ export interface BrandProduct {
   price: number
   tiers?: { low: number; medium: number; high: number }
   imageUrl?: string
+  /** Explicit public image gallery saved through the product editor. */
+  images?: string[]
   productUrl?: string
   stockQuantity?: number
   availability?: string
+  condition?: string
   category: string
   partNumber: string
   mpn: string
@@ -361,9 +364,16 @@ function isUsablePhotoUrl(url: string | undefined): boolean {
  */
 export function getProductDisplayImage(
   brand: string,
-  product: Pick<BrandProduct, "imageUrl" | "canonicalSlug" | "category" | "name">,
+  product: Pick<BrandProduct, "imageUrl" | "images" | "canonicalSlug" | "category" | "name">,
 ): ProductDisplayImage {
   const generatedSrc = `/api/product-image/${brand}/${product.canonicalSlug}?v=2`
+  // A reviewed gallery is authoritative, including images reused for a matching part.
+  // Rendering remains unoptimized: no server fetch of these administrator-supplied URLs.
+  if (product.images?.length && product.imageUrl) return {
+    src: product.imageUrl,
+    generatedSrc,
+    illustrative: product.imageUrl.startsWith('/product-images/') || product.imageUrl.includes('/api/product-image/'),
+  }
   const usable = isUsablePhotoUrl(product.imageUrl)
   const unique = usable && !getSharedImageUrls(brand).has(product.imageUrl!)
 

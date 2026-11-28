@@ -5,6 +5,7 @@ import { getAdminSession } from '@/lib/admin-auth'
 import { OperationsCenter } from '@/components/admin/operations-center'
 import { checkEnvironment } from '@/lib/admin-health'
 import { AdminDashboardClient } from '@/components/admin/admin-dashboard-client'
+import { AnalyticsInsights } from '@/components/admin/analytics-insights'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,6 +19,7 @@ export default async function AdminDashboardPage() {
   return (
     <div className="flex flex-col gap-6">
       <CatalogCommandCenter />
+      <AnalyticsInsights />
       <OperationsCenter checks={checkEnvironment()} />
       <AdminDashboardClient />
       <Link href="/admin/ai-chat" className="mx-auto w-full max-w-[1600px] rounded-lg border border-border bg-card p-5">

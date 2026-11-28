@@ -76,7 +76,7 @@ export async function GET(request: Request) {
   try {
     overrides = await getAllOverrides()
   } catch {
-    overrides = new Map()
+    return new Response('Current feed publication settings are temporarily unavailable.', { status: 503, headers: { 'cache-control': 'no-store' } })
   }
 
   after(() => logFeedFetch(request.headers.get("user-agent"), brandFilter))
@@ -114,8 +114,9 @@ export async function GET(request: Request) {
         if (!isFeedEligible(effective)) continue
 
         const partType = getPartType(product)
-        const partLabel = partType === "engine" ? "Engine" : "Transmission"
-        const productType = `Used ${partLabel}s > ${brand.label}${product.model ? ` > ${product.model}` : ""}`
+        const coreCategory = /engine|transmission/i.test(product.category)
+        const partLabel = coreCategory ? partType === "engine" ? "Engine" : "Transmission" : product.category || 'Vehicle Part'
+        const productType = `${partLabel} > ${brand.label}${product.model ? ` > ${product.model}` : ""}`
         const price = effective.price!
         const yearBand = feedYearBand(product.year)
         chunk.push(
@@ -125,17 +126,18 @@ export async function GET(request: Request) {
             `<description>${xml(collapseSheetQuotes(effective.description).slice(0, 5000))}</description>` +
             `<link>${xml(effective.url)}</link>` +
             `<g:image_link>${xml(effective.imageUrl)}</g:image_link>` +
-            `<g:condition>used</g:condition>` +
+            (effective.additionalImageUrls || []).map(image => `<g:additional_image_link>${xml(image)}</g:additional_image_link>`).join('') +
+            `<g:condition>${effective.condition || 'used'}</g:condition>` +
             `<g:availability>${effective.availability}</g:availability>` +
             `<g:price>${price.toFixed(2)} USD</g:price>` +
             `<g:brand>${xml(brand.label)}</g:brand>` +
             `<g:identifier_exists>no</g:identifier_exists>` +
-            `<g:google_product_category>${xml(CATEGORY[partType])}</g:google_product_category>` +
+            `<g:google_product_category>${xml(coreCategory ? CATEGORY[partType] : 'Vehicles & Parts > Vehicle Parts & Accessories > Motor Vehicle Parts')}</g:google_product_category>` +
             `<g:product_type>${xml(productType)}</g:product_type>` +
             HIGHLIGHTS_XML +
             SHIPPING_XML +
             `<g:custom_label_0>${xml(brand.label)}</g:custom_label_0>` +
-            `<g:custom_label_1>${partType}</g:custom_label_1>` +
+            `<g:custom_label_1>${xml(coreCategory ? partType : product.category || 'part')}</g:custom_label_1>` +
             `<g:custom_label_2>${feedPriceBand(price)}</g:custom_label_2>` +
             (yearBand ? `<g:custom_label_3>${yearBand}</g:custom_label_3>` : "") +
             `<g:custom_label_4>${effective.imageIsIllustrative ? "generated_image" : "photo"}</g:custom_label_4>` +
