@@ -46,6 +46,9 @@
     }
   },
   "annotations": {
-    "workers/message": "AUAPW unified portal: native knowledge, exact-text uploads and history; supplied company logo, steel/cyan design and motion controls."
-  }
+    "workers/message": "AUAPW portal: durable manual leads and unpaid orders; verified customer review links and provider setup; role-scoped forms and audited retries."
+  },
+  "keep_bindings": [
+    "secret_text"
+  ]
 }

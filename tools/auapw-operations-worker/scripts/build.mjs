@@ -12,12 +12,17 @@ const knowledgeUi=await readFile(path.join(root,'src/knowledge-ui.js'),'utf8');
 if(!html.includes('__KNOWLEDGE_UI_CODE__'))throw new Error('Knowledge workspace insertion point missing');
 if(/<\/script/i.test(knowledgeUi))throw new Error('Knowledge UI contains an unsafe script terminator.');
 html=html.replace('__KNOWLEDGE_UI_CODE__',knowledgeUi);
+const reviewsUi=await readFile(path.join(root,'src/reviews-ui.js'),'utf8');
+if(!html.includes('__REVIEWS_UI_CODE__'))throw new Error('Reviews workspace insertion point missing');
+if(/<\/script/i.test(reviewsUi))throw new Error('Reviews UI contains an unsafe script terminator.');
+html=html.replace('__REVIEWS_UI_CODE__',reviewsUi);
+if(/__(?:KNOWLEDGE|REVIEWS)_UI_CODE__/.test(html))throw new Error('A workspace script was not packaged.');
 const inlineScript=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];
 if(!inlineScript)throw new Error('Portal script is missing.');
 new Function(inlineScript);
 await writeFile(path.join(root,'src/ui.js'),'export const UI_HTML = '+JSON.stringify(html)+';\n');
 await mkdir(path.join(root,'dist'),{recursive:true});
-const files=['worker.js','ui.js','data.js','schema.js','staging-auth.js','ai.js','knowledge.js','knowledge-data.js'];
+const files=['worker.js','ui.js','data.js','schema.js','staging-auth.js','ai.js','knowledge.js','knowledge-data.js','manual-records.js','reviews.js','reviews-providers.js','review-links-page.js'];
 const manifest=[];
 for(const file of files){await copyFile(path.join(root,'src',file),path.join(root,'dist',file));const b=await readFile(path.join(root,'dist',file));manifest.push({file,bytes:b.length,sha256:createHash('sha256').update(b).digest('hex')});}
 const worker=await readFile(path.join(root,'src/worker.js'),'utf8');

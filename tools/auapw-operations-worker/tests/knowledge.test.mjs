@@ -350,3 +350,16 @@ test('merged route errors disclose unavailable storage without leaking private d
   }
   assert.equal(f.count('ops_knowledge_events'),0);assert.equal(f.sourceCalls(),0);
 });
+
+test('long and multibyte knowledge searches remain literal without D1 LIKE pattern limits',async()=>{
+  const f=fixture();
+  try{
+    const needle='引擎傳動系統的完整記錄與處理指示'.repeat(3)+' 100%_literal';
+    assert.ok(Buffer.byteLength(needle)>50&&needle.length<=120);
+    const result=await published(f,value({title:'Long query fixture',content:needle+'\nComplete source evidence.'}));
+    const listed=await searchKnowledge(f.env,sales,{q:needle});
+    assert.deepEqual(listed.articles.map(article=>article.id),[result.document.id]);
+    const documents=await listKnowledgeDocuments(f.env,admin,{q:needle});
+    assert.equal(documents.articles.length,1);assert.equal(documents.articles[0].id,result.document.id);
+  }finally{f.close();}
+});

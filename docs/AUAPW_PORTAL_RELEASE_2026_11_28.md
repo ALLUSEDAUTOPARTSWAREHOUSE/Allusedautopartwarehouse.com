@@ -3,11 +3,13 @@
 ## Release outcome
 
 The existing AUAPW Cloudflare operations Worker now includes the native knowledge
-workspace and the updated company design inside the same portal. The deployed
-build is **`2026.11.28-unified.2`**. Existing staging sign-in, source-record access,
+workspace, durable manual lead/order entry, review connections and the updated company design inside the same portal. The deployed
+build is **`2026.11.28-unified.3`**. Existing staging sign-in, source-record access,
 operations storage, assistant queue, and scheduled processing remain connected.
 
-Live portal: <https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin>
+Live portal: <https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin#/admin/dashboard>
+
+Customer review page: <https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/reviews>
 
 Live health endpoint: <https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/health>
 
@@ -21,17 +23,17 @@ review Site uses synthetic fixtures and is a separate review surface.
 | Item | Verified value |
 | --- | --- |
 | Worker | `auapw-admin-preview` |
-| Build | `2026.11.28-unified.2` |
-| Deployment time | `2026-11-28T16:05:18.815979Z` |
-| Worker version | `a4ef8eac-c425-48c7-9c44-e5ae09fd97f4` |
-| Deployment ID | `c4d170f2-6d95-42be-a82c-b0cf2d8aac5c` |
+| Build | `2026.11.28-unified.3` |
+| Deployment time | `2026-11-28T16:38:13.484059Z` (22:08 IST) |
+| Worker version | `ec6b8f5b-58b5-4918-a561-17303a8dd78a` |
+| Deployment ID | `3a615006-d0c8-4703-8db9-0bfc3ceb7cbe` |
 | Traffic allocation | 100% to this deployment |
 | Health result | Deployed build reported with 127 knowledge articles |
 | Existing bindings | Preserved after deployment |
 | Queue consumer and settings | Preserved after deployment |
 | Scheduled trigger | Existing `*/15 * * * *` schedule preserved |
 
-The rollout applied the reviewed additive knowledge migration to the operations
+The initial unification rollout applied the reviewed additive knowledge migration to the operations
 D1 database only. All **six statements succeeded**. Immediately after migration,
 the managed knowledge article and revision counts were both **zero**. The rollout
 did not seed live customer records or publish managed articles. The 127 built-in
@@ -58,6 +60,27 @@ The private review browser also verified exact FAQ opening, copying into a priva
 The live browser check verifies the deployed sign-in surface and its controls. It does
 not claim that a real administrator's authenticated session or every private
 business-record flow was exercised in the live browser.
+
+## Final manual-entry and reviews rollout
+
+The follow-up release applied **12 successful additive statements** to OPS: manual records and indexes, review configuration/history/read/cache tables, and the idempotent recovered Trustpilot link. Verification returned zero manually entered customer records, one recovered review connection, one recovery audit and zero cached review feeds. No customer fixture or rating was seeded. READ was not mutated.
+
+**Create lead manually** and **Create order manually** are available on the dashboard and their respective indexes. Saved entries appear in the ordinary queues, search, columns and record drawers, with exact entered lines, staff ownership, immutable creation receipts and audit events. Limited staff see assigned manual records; managers/admins can assign active staff. Orders start New/Unpaid, and totals are computed in integer cents. These are operations records; storefront checkout, stock reservation, payment collection and customer-portal order creation are separate integrations.
+
+Final review fixed current-assignment access for retained assistant outputs, long literal search and Unicode query failures, D1 parameter limits on 100-row pages, multibyte order request sizes, malformed save receipts, initial review-history versions, CSP style nonces, zero-review provider results, late configuration/read races and stale review display after expiry.
+
+Reviews has separate All, Google Maps, Trustpilot, BBB and Connections & links views. The public branded `/reviews` page exposes confirmed, enabled official customer links only. The existing Trustpilot listing, review link and public business identifier were recovered from the previous deployed source and checked against its official page. The seed records Existing source recovery, leaves API retrieval disabled and does not overwrite later settings.
+
+| Channel | Deployed state | Remaining setup |
+| --- | --- | --- |
+| Trustpilot customer links | Restored and verified on live `/reviews` | None for the existing review/profile links |
+| Trustpilot review feed | Adapter and UI deployed; no provider read made | Authorized server API key and eligible API access; enable and check connection |
+| Google Maps | Adapter, configuration, attribution and live-only display deployed | Exact business Place ID/listing and authorized server API key |
+| BBB | Official-link configuration deployed | Confirm which company profile to publish; automated review retrieval is not implemented |
+
+The final browser checks verified the live health build, safe public review-link JSON, rendered customer review page, exact supplied logo and existing admin sign-in. The manual forms, $2,530.41 order calculation, review settings and recovery history were also checked in a local browser using explicit synthetic fixtures. No live administrator credentials, provider API requests, real customer creates or external messages were used in verification.
+
+Details: [manual/reviews deployment receipt](../tools/auapw-operations-worker/release-20261128-manual-reviews.json) and [review configuration runbook](../tools/auapw-operations-worker/REVIEWS.md). The prior unification receipt is retained separately in `release-20261128.json` for rollback evidence.
 
 ## Native knowledge workspace
 
@@ -105,7 +128,7 @@ from a previous signed-in identity.
 
 | Surface | Identity and data | Release boundary |
 | --- | --- | --- |
-| Live native Worker portal | Existing staging Worker authentication; source business reads through `READ`; workflow and knowledge persistence through `OPS` | Knowledge and company design are deployed here. Workflow outcomes remain distinct from source-system status. |
+| Live native Worker portal | Existing staging Worker authentication; source business reads through `READ`; workflow and knowledge persistence through `OPS` | Knowledge, company design, manual lead/order entry and reviews are deployed here. Workflow outcomes remain distinct from source-system status. |
 | Next.js application in PR310 | Its existing owner/staff identity and PostgreSQL services | Source changes are tested but PR310 remains open and unmerged. Its separate Vercel deployment blocker was not changed by this rollout. |
 | Private review Site | Explicitly synthetic records and in-memory fixture behavior | A design and workflow review surface, not a live customer-data or administrator-authentication bridge. |
 
@@ -125,12 +148,13 @@ verification.
 
 | Gate | Result |
 | --- | --- |
-| Worker regression suite | **95/95 passed** |
+| Worker regression suite | **194/194 passed** |
+| Final Worker syntax/build checks | Passed; 12 modules, 858,664 bytes |
+| Final Worker ESLint | **0 errors; 0 warnings** |
 | Next.js regression suite | **737/737 passed** |
 | Next.js type checking | Passed |
 | Eve plus Next.js production build | Passed |
-| Repository ESLint | **0 errors; 32 warnings** |
-| ESLint warning breakdown | 31 existing warnings plus one new anonymous-default-export warning in the copied Worker |
+| Initial repository ESLint | **0 errors; 32 warnings**; the added Worker warning was subsequently fixed and final Worker lint is clean |
 | Production runtime smoke | **66/66 passed** against the locally built production server; anonymous requests, no model requests |
 
 The tests include authentication and required-security denial, role boundaries,

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
-import {sanitizeAIContext,validateAIOutput,enqueueJob,processJobs,getJob,listJobs,getAIHealth} from '../src/ai.js';
+import {sanitizeAIContext,validateAIOutput,enqueueJob,processJobs,getJob,listJobs,getAIHealth,MANUAL_JOB_SCOPE_SQL} from '../src/ai.js';
 
 function ops() {
   const sql=new DatabaseSync(':memory:');
@@ -118,4 +118,40 @@ test('saved automation daily limit is enforced and cannot exceed the environment
   await processJobs(env,{limit:5});assert.equal(calls,1);assert.equal((await getAIHealth(env)).dailyLimit,1);
   env.OPS.sql.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({maxPerDay:200,enabled:true}));
   assert.equal((await getAIHealth(env)).dailyLimit,5);
+});
+
+test('manual-job assignment scope filters before count and pagination without a new-table dependency or provider call',async t=>{
+  let providerCalls=0;const env={OPS:ops(),AI:{async run(){providerCalls++;throw Error('Inference is not part of this authorization test');}}};t.after(()=>env.OPS.sql.close());
+  env.OPS.sql.exec('CREATE TABLE record_state(module TEXT,record_id TEXT,assigned_to TEXT,PRIMARY KEY(module,record_id))');
+  const cases=[
+    {recordId:'lead-source',assigned:undefined},
+    {recordId:'manual-lead:owned',assigned:user.id},
+    {recordId:'manual-lead:reassigned',assigned:'other-agent'},
+    {recordId:'manual-order:unassigned',assigned:''},
+    {recordId:'manual-lead:missing-state',assigned:undefined},
+    {recordId:'manual-lead:wrong-module',assigned:user.id,stateModule:'orders'},
+  ],jobs=[];
+  for(const [index,entry] of cases.entries()){
+    const module=entry.recordId.startsWith('manual-order:')?'orders':'leads',team=module==='orders'?'orders':'sales';
+    const {job}=await enqueueJob(env,{...base,team,module,recordId:entry.recordId});jobs.push(job);
+    env.OPS.sql.prepare('UPDATE ai_jobs SET created_at=? WHERE id=?').run(`2026-11-28T10:00:0${index}.000Z`,job.id);
+    if(entry.assigned!==undefined)env.OPS.sql.prepare('INSERT INTO record_state VALUES(?,?,?)').run(entry.stateModule||module,entry.recordId,entry.assigned);
+  }
+  const filters={ownerId:user.id,allowedModules:['leads','orders'],manualScopeUserId:user.id,pageSize:1};
+  const first=await listJobs(env,filters),second=await listJobs(env,{...filters,page:2});
+  assert.equal(first.total,2);assert.equal(first.rows.length,1);assert.equal(first.rows[0].id,jobs[1].id);assert.equal(second.rows[0].id,jobs[0].id);
+  assert.equal(env.OPS.sql.prepare(`SELECT count(*) AS n FROM ai_jobs WHERE owner_id=? AND ${MANUAL_JOB_SCOPE_SQL}`).get(user.id,user.id).n,first.total);
+  assert.equal((await listJobs(env,{ownerId:user.id,allowedModules:['leads','orders']})).total,6);
+  env.OPS.sql.prepare('UPDATE record_state SET assigned_to=? WHERE record_id=?').run('other-agent','manual-lead:owned');
+  const after=await listJobs(env,filters);assert.equal(after.total,1);assert.equal(after.rows[0].id,jobs[0].id);
+  assert.equal(providerCalls,0);assert.equal(env.OPS.sql.prepare("SELECT name FROM sqlite_master WHERE name='ops_manual_records'").get(),undefined);
+});
+
+test('manual-job scope cannot be disabled with a blank identity or widened using an owner argument',async t=>{
+  const env={OPS:ops()};t.after(()=>env.OPS.sql.close());env.OPS.sql.exec('CREATE TABLE record_state(module TEXT,record_id TEXT,assigned_to TEXT,PRIMARY KEY(module,record_id))');
+  await enqueueJob(env,{...base,recordId:'manual-lead:private'});
+  env.OPS.sql.prepare('INSERT INTO record_state VALUES(?,?,?)').run('leads','manual-lead:private','someone-else');
+  assert.equal((await listJobs(env,{ownerId:user.id,manualScopeUserId:user.id})).total,0);
+  await assert.rejects(listJobs(env,{ownerId:user.id,manualScopeUserId:''}),error=>error.status===403);
+  assert.equal((await listJobs(env,{manualScopeUserId:user.id,allowedModules:[]})).total,0);
 });

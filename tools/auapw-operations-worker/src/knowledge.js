@@ -97,8 +97,8 @@ function queryInput(params={}) {
   return {q:q.trim(),brand,category,partType,collection,page};
 }
 function conditions(input,column) {
-  const pattern=input.q?'%'+input.q.replace(/[\\%_]/g,'\\$&')+'%':null;
-  return {sql:`(? IS NULL OR json_extract(${column},'$.title') LIKE ? ESCAPE '\\' OR json_extract(${column},'$.summary') LIKE ? ESCAPE '\\' OR json_extract(${column},'$.content') LIKE ? ESCAPE '\\')
+  const pattern=input.q||null;
+  return {sql:`(? IS NULL OR instr(lower(json_extract(${column},'$.title')),lower(?))>0 OR instr(lower(json_extract(${column},'$.summary')),lower(?))>0 OR instr(lower(json_extract(${column},'$.content')),lower(?))>0)
     AND (? IS NULL OR json_extract(${column},'$.brand') IS NULL OR json_extract(${column},'$.brand')=?)
     AND (? IS NULL OR json_extract(${column},'$.category')=?) AND (? IS NULL OR json_extract(${column},'$.partType')=?)
     AND (?='all' OR (?='faq' AND lower(json_extract(${column},'$.title')) LIKE 'faq:%') OR (?='rebuttal' AND json_extract(${column},'$.category')='sales_objections') OR (?='history' AND json_extract(${column},'$.category') IN ('part_history','customer_history')))`,

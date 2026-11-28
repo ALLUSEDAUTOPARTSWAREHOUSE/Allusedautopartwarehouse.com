@@ -184,11 +184,20 @@ export async function enqueueJob(env,{team,module,recordId,user,record,activity=
 
 export async function getJob(env,id){requireOps(env);return normalizeJob(await env.OPS.prepare('SELECT * FROM ai_jobs WHERE id=?').bind(String(id)).first());}
 
-export async function listJobs(env,{team,status,module,recordId,ownerId,allowedModules,page=1,pageSize=50}={}) {
+// A former manual-record assignee must not retain access to saved job output.
+// This condition is applied before count and pagination. It depends only on the
+// existing workflow state table and takes exactly one current-user parameter.
+export const MANUAL_JOB_SCOPE_SQL="((ai_jobs.record_id NOT LIKE 'manual-lead:%' AND ai_jobs.record_id NOT LIKE 'manual-order:%') OR EXISTS (SELECT 1 FROM record_state manual_scope WHERE manual_scope.module=ai_jobs.module AND manual_scope.record_id=ai_jobs.record_id AND manual_scope.assigned_to=?))";
+
+export async function listJobs(env,{team,status,module,recordId,ownerId,allowedModules,manualScopeUserId,page=1,pageSize=50}={}) {
   requireOps(env);
   page=limitValue(page,1,1,100000);pageSize=limitValue(pageSize,50,1,100);
   const where=[],params=[];
   for(const [key,value] of [['team',team],['status',status],['module',module],['record_id',recordId],['owner_id',ownerId]]) if(value!==undefined&&value!==null&&value!==''){where.push(`${key}=?`);params.push(String(value));}
+  if(manualScopeUserId!==undefined){
+    if(typeof manualScopeUserId!=='string'||!manualScopeUserId||manualScopeUserId.length>200)throw new AIError('A valid current account is required for manual-record job scope.',403,'AI_FORBIDDEN');
+    where.push(MANUAL_JOB_SCOPE_SQL);params.push(manualScopeUserId);
+  }
   if(Array.isArray(allowedModules)){
     if(!allowedModules.length)return {rows:[],total:0,page,pageSize};
     where.push(`module IN (${allowedModules.map(()=>'?').join(',')})`);params.push(...allowedModules.map(String));

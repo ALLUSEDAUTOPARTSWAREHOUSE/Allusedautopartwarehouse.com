@@ -90,7 +90,7 @@ function fixture(user = USERS.admin, extraSession = {}) {
     if (!['GET','HEAD'].includes(method)) {
       if (origin !== null) h.set('origin',origin);
       if (csrf) h.set('x-csrf-token',TOKEN);
-      h.set('content-type','application/json');
+      if(!h.has('content-type'))h.set('content-type','application/json');
     }
     const request = new Request(ORIGIN + path,{method,headers:h,body:body===undefined?undefined:JSON.stringify(body)});
     const response = await worker.fetch(request,env,ctx);
@@ -261,4 +261,82 @@ test('durable AI queue completes once, deduplicates delivery and defers work at 
   const deferred=f.ops.prepare('SELECT status,attempts,error_code FROM ai_jobs WHERE id=?').get(sent[1].jobId);
   assert.equal(deferred.status,'queued');assert.equal(deferred.attempts,0);assert.equal(deferred.error_code,'AI_DAILY_LIMIT');
   assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='ai_completed'").get().n,1);
+});
+
+test('manual create routes save durable records, expose exact receipt and keep source commerce untouched',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());
+  f.ops.exec(readFileSync(new URL('../manual-records-schema.sql',import.meta.url),'utf8'));
+  const requestId=crypto.randomUUID(),body={requestId,values:{name:'Manual Fixture Customer',email:'manual@example.invalid',phone:'',partDescription:'Used engine',make:'Honda',model:'Civic',year:'2018'}};
+  assert.equal((await f.call('/api/records/leads/create',{method:'GET'})).response.status,405);
+  assert.equal((await f.call('/api/records/leads/create',{method:'POST',body,csrf:false})).response.status,403);
+  assert.equal((await f.call('/api/records/leads/create',{method:'POST',body,headers:{'content-type':'text/plain'}})).response.status,415);
+  const saved=await f.call('/api/records/leads/create',{method:'POST',body});
+  assert.equal(saved.response.status,200);assert.equal(saved.data.ok,true);assert.match(saved.data.recordId,/^manual-lead:/);
+  const repeated=await f.call('/api/records/leads/create',{method:'POST',body});
+  assert.equal(repeated.data.recordId,saved.data.recordId);assert.equal(repeated.data.duplicate,true);
+  const receipt=await f.call('/api/manual-records/requests/'+requestId);assert.equal(receipt.data.recordId,saved.data.recordId);
+  const detail=await f.call('/api/records/leads/'+encodeURIComponent(saved.data.recordId)+'?track=0');
+  assert.equal(detail.response.status,200);assert.equal(detail.data.source,'AUAPW manual entry');assert.equal(detail.data.record.origin,'manual');assert.equal(detail.data.tracked,false);
+  const listed=await f.call('/api/records/leads?search=manual%40example.invalid');assert.equal(listed.data.total,1);assert.equal(listed.data.rows[0].id,saved.data.recordId);
+  const meta=(await f.call('/api/meta')).data;assert.equal(meta.modules.find(item=>item.key==='leads').canCreate,true);assert.equal(meta.capabilities.manualOrderCreation,true);
+  assert.equal(f.ops.prepare('SELECT count(*) n FROM ops_manual_records').get().n,1);
+  assert.equal(f.ops.prepare("SELECT count(*) n FROM events WHERE action='manual_record_created'").get().n,1);
+  assert.equal(f.source.prepare('SELECT count(*) n FROM parts_requests').get().n,2);
+  assert.ok(f.env.READ.queries.every(query=>/^\s*SELECT\b/i.test(query.query)));
+  f.setSession({user:USERS.staff});assert.equal((await f.call('/api/records/leads/'+encodeURIComponent(saved.data.recordId)+'?track=0')).response.status,404);
+});
+
+test('manual order endpoint computes cents and never reports unpaid entries as commerce sales',async t=>{
+  const f=fixture(USERS.admin);t.after(()=>f.close());
+  f.ops.exec(readFileSync(new URL('../manual-records-schema.sql',import.meta.url),'utf8'));
+  const body={requestId:crypto.randomUUID(),values:{customerName:'Fixture Buyer',email:'buyer@example.invalid',items:[{name:'Engine assembly',sku:'FIX-ENGINE',quantity:2,unitPrice:'1200.10'}],shippingAmount:'120.20',taxAmount:'10.01'}};
+  const saved=await f.call('/api/records/orders/create',{method:'POST',body});
+  assert.equal(saved.response.status,200);assert.equal(saved.data.record.total_cents,253041);assert.equal(saved.data.record.status,'new');assert.equal(saved.data.record.payment_status,'unpaid');
+  const detail=await f.call('/api/records/orders/'+encodeURIComponent(saved.data.recordId)+'?track=0');assert.equal(detail.data.related[0].rows[0].line_cents,240020);
+  assert.equal(f.source.prepare('SELECT count(*) n FROM orders').get().n,1);
+  assert.equal(f.ops.prepare('SELECT count(*) n FROM ai_jobs').get().n,0);
+});
+
+test('reviews routes protect configuration and expose only opted-in public links without staff data or provider calls',async t=>{
+  const f=fixture(USERS.admin);t.after(()=>f.close());
+  f.ops.exec(readFileSync(new URL('../reviews-schema.sql',import.meta.url),'utf8'));
+  const config=await f.call('/api/admin/reviews');assert.equal(config.response.status,200);assert.equal(config.data.connections.length,3);
+  const current=config.data.connections.find(item=>item.provider==='trustpilot');
+  const body={intent:'configure',requestId:crypto.randomUUID(),provider:'trustpilot',expectedVersion:current.version,values:{listingUrl:'https://www.trustpilot.com/review/example.invalid',reviewUrl:'https://www.trustpilot.com/evaluate/example.invalid',businessUnitId:'111111111111111111111111',placeId:null,listingConfirmed:true,publicEnabled:true,apiEnabled:false}};
+  assert.equal((await f.call('/api/admin/reviews',{method:'POST',body,csrf:false})).response.status,403);
+  assert.equal((await f.call('/api/admin/reviews',{method:'POST',body,headers:{'content-type':'text/plain'}})).response.status,415);
+  assert.equal((await f.call('/api/admin/reviews',{method:'POST',body})).response.status,200);
+  f.setSession({user:USERS.sales});assert.equal((await f.call('/api/admin/reviews')).response.status,403);
+  assert.equal((await f.call('/api/admin/reviews',{method:'POST',body})).response.status,403);
+  const view=await f.call('/api/reviews');assert.equal(view.response.status,200);assert.equal(view.data.feeds.length,0);assert.equal(view.data.connections.find(item=>item.provider==='trustpilot').state,'link_only');
+  f.setSession({user:null});const callsBefore=f.calls.length;
+  const publicLinks=await f.call('/api/review-links');assert.equal(publicLinks.response.status,200);assert.equal(publicLinks.data.links.length,1);assert.equal(publicLinks.data.links[0].provider,'trustpilot');assert.equal(f.calls.length,callsBefore);
+  assert.doesNotMatch(JSON.stringify(publicLinks.data),/actor_|payload_hash|API_KEY|businessUnitId|lastMessage/);
+  assert.equal((await f.call('/api/reviews')).response.status,401);
+  assert.equal((await f.call('/api/records/orders/create',{method:'POST',body:{requestId:crypto.randomUUID(),values:{}}})).response.status,401);
+});
+
+test('valid twenty-line Unicode manual orders fit the bounded UTF-8 request envelope',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());f.ops.exec(readFileSync(new URL('../manual-records-schema.sql',import.meta.url),'utf8'));
+  const body={requestId:crypto.randomUUID(),values:{customerName:'測試買家',email:'unicode@example.invalid',items:Array.from({length:20},()=>({name:'引擎'.repeat(100),sku:'零件'.repeat(40),quantity:1,unitPrice:'1.00'})),shippingAmount:'0.00',taxAmount:'0.00',note:'記錄'.repeat(1000)}};
+  const bytes=Buffer.byteLength(JSON.stringify(body));assert.ok(bytes>20000&&bytes<65536);
+  const saved=await f.call('/api/records/orders/create',{method:'POST',body});assert.equal(saved.response.status,200);assert.equal(saved.data.record.total_cents,2000);
+  const oversized={requestId:crypto.randomUUID(),values:{...body.values,note:'大'.repeat(22000)}};
+  assert.equal((await f.call('/api/records/orders/create',{method:'POST',body:oversized})).response.status,413);
+  assert.equal(f.ops.prepare('SELECT count(*) n FROM ops_manual_records').get().n,1);
+});
+
+test('manual reassignment revokes prior owner assistant output, run access, queue rows and counts',async t=>{
+  const f=fixture(USERS.sales);t.after(()=>f.close());f.ops.exec(readFileSync(new URL('../manual-records-schema.sql',import.meta.url),'utf8'));
+  const saved=(await f.call('/api/records/leads/create',{method:'POST',body:{requestId:crypto.randomUUID(),values:{name:'Scoped Fixture',email:'scoped@example.invalid',partDescription:'Engine'}}})).data;
+  f.ops.prepare('INSERT INTO ai_jobs(id,team,module,record_id,owner_id,owner_name,owner_role,status,dedup_key,input_json,result_json,model,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run('scoped-job','sales','leads',saved.recordId,USERS.sales.id,USERS.sales.name,'sales','completed','scoped-dedup','{}',JSON.stringify({summary:'Fixture private manual recommendation'}),'fixture-model','2026-11-28T10:00:00Z');
+  assert.equal((await f.call('/api/ai/jobs/scoped-job')).response.status,200);assert.equal((await f.call('/api/ai/jobs')).data.total,1);
+  f.setSession({user:USERS.manager});assert.equal((await f.call('/api/records/leads/'+encodeURIComponent(saved.recordId)+'/action',{method:'POST',body:{action:'assign',assignedTo:USERS.staff.id}})).response.status,200);
+  f.ops.prepare("UPDATE settings SET value=? WHERE key='automation'").run(JSON.stringify({enabled:true,onOpen:false,maxPerRun:1,maxPerDay:1}));
+  f.setSession({user:USERS.sales});
+  assert.equal((await f.call('/api/ai/jobs/scoped-job')).response.status,404);
+  assert.equal((await f.call('/api/ai/run',{method:'POST',body:{jobId:'scoped-job'}})).response.status,404);
+  const list=(await f.call('/api/ai/jobs')).data;assert.equal(list.total,0);assert.equal(list.rows.length,0);
+  assert.equal((await f.call('/api/overview')).data.ai.completed,0);
+  f.setSession({user:USERS.admin});assert.equal((await f.call('/api/ai/jobs/scoped-job')).response.status,200);
 });

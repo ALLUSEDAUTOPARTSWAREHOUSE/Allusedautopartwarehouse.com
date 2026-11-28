@@ -239,6 +239,9 @@ test('audit event cells and per-person report cells are inspectable without muta
   const { ui } = harness();
   const row = ui.activityTableRow({ id: 'event-1', actor_name: 'Fixture Agent', action: 'record_opened', module: 'tickets', record_id: 'ticket-1', outcome: 'opened', created_at: '2026-11-28T09:00:00Z' }, 0);
   assert.equal((row.match(/data-activity-index="0"/g) || []).length, 8);
+  const assistantRow = ui.activityTableRow({ id: 'event-2', action: 'ai_job_created', module: 'leads', record_id: 'lead-1' }, 1);
+  assert.match(assistantRow, /Assistant Job Created/);
+  assert.doesNotMatch(assistantRow, /\bAi\b|\bAI\b/);
   const report = ui.reportHTML({ summary: {}, byAgent: [{ name: 'Fixture Agent', opened: 2, confirmed: 1, unable: 0, follow_up: 1, observed_duration_ms: 120000 }], byOutcome: [] });
   assert.equal((report.match(/data-report-agent="0"/g) || []).length, 6);
   assert.match(report, /2m/);

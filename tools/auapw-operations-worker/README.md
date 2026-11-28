@@ -184,3 +184,40 @@ Each archived module matches its original manifest. The archive contains no
 database exports, runtime logs, or environment files. A code rollback can leave
 the additive knowledge tables in place, preserving saved work for a corrected
 release.
+
+## Manual leads and orders
+
+Build `2026.11.28-unified.3` adds **Create lead manually** and **Create order manually** on the dashboard and matching record indexes. Apply `manual-records-schema.sql` to the existing **OPS** database before releasing. It is an additive migration; do not run it against READ.
+
+Staff entries are durable operations records mixed into the normal search, columns, pagination, detail drawer, related order lines and dashboard totals. Every creation has a server-authenticated actor, immutable request receipt and audit event. The same request UUID and exact normalized values replay the original receipt instead of creating a duplicate. Staff may access manual records currently assigned to them; managers and admins may see all manual records and assign active staff. Permission and assignment checks happen on the server.
+
+Manual orders start **New / Unpaid** in USD. The server validates line items and calculates all totals in cents. These entries do not execute the storefront's customer checkout, reserve stock, collect payment or create a storefront customer-portal order. Workflow outcomes, notes and assignment remain separate from the original business fields. Missing manual storage is reported as incomplete totals, never silently represented as an empty queue.
+
+## Reviews and customer links
+
+Apply `reviews-schema.sql`, then the idempotent `reviews-seed.sql`, to **OPS**. The seed restores only the Trustpilot listing, review link and public business identifier recovered from the previous deployed source. It records `system:source-recovery`, does not impersonate an owner confirmation and never overwrites a saved provider configuration. No review bodies or invented ratings are seeded.
+
+- Admin review settings: `/admin#/reviews/settings`.
+- Staff review workspace: `/admin#/reviews/all`.
+- Shareable, AUAPW-branded customer review page: `/reviews`.
+- Public, safe listing metadata: `GET /api/review-links`.
+
+Google Maps and Trustpilot adapters make only explicit, bounded, authenticated provider reads. No customer message or review invitation is sent. Provider API keys belong in server secrets, never in browser forms, repository files, logs or query strings:
+
+| Setting | Purpose |
+| --- | --- |
+| `GOOGLE_PLACES_API_KEY` | Optional secret for Google Places API (New), with the API enabled and access authorized. Configure the exact AUAPW Place ID and official profile link in Reviews. |
+| `TRUSTPILOT_API_KEY` | Optional secret for the Trustpilot Business Units API. The account must have the appropriate API entitlement. |
+| `REVIEW_DAILY_BUDGET` | Optional server variable; defaults to 100 explicit read operations per UTC day and is capped at 200. |
+
+Saving settings does not call either provider. Enabling retrieval also requires confirmed listing identity and the correct provider identifier; credentials present is distinct from a successful provider response. The deployment metadata preserves existing `secret_text` bindings on later uploads.
+
+Google Maps reviews are live view content only: at most five provider-selected reviews with author/source attribution and relevance disclosure. Google review bodies, author profiles, ratings and provider counts are not persisted. Trustpilot shows a bounded latest-20 sample with source/author attribution, no rating filter, an explicit sample label and cache expiry within 24 hours. A new successful page replaces the entire cached page; expired content is hidden and removed by the existing scheduled worker. BBB supports an exact administrator-confirmed official listing link; this release does not scrape BBB or claim accreditation or a connected BBB review feed.
+
+Review configuration writes use a version check, actor-bound request UUID and atomic audit. Provider reads have a lease, bounded request/response sizes, fixed hosts, a timeout, a daily limit and no automatic retry. Losing a Google response does not secretly cache it or reissue a paid request. Public `/reviews` and `/api/review-links` expose only explicitly enabled confirmed URLs, and never fetch providers or disclose staff records or secrets.
+
+### Final runtime corrections
+
+Long literal searches in records, activity and managed knowledge use bound `INSTR` matching, avoiding D1’s 50-byte `LIKE` pattern limit without treating customer input as SQL. A 100-record page splits workflow lookups into at most 99 record IDs plus the module binding to stay within D1’s 100-parameter limit. Manual requests accept at most 65,536 streamed bytes so a valid 20-line order with multibyte text fits the validated field limits.
+
+Reassigning a manual record revokes the former owner’s record and assistant-job access. Queue filtering and counts apply current assignment before pagination; direct job lookup and execution also recheck the current record scope. Existing source job behavior and bounded assistant processing remain unchanged.
