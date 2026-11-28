@@ -43,6 +43,11 @@ for(const [name,label] of [['availability','AVAILABILITY'],['crm','CRM'],['colla
  html=html.replace(`__${label}_UI_CODE__`,()=>code).replace(`__${label}_UI_STYLES__`,()=>css);
 }
 if(/__(?:KNOWLEDGE|REVIEWS|USERS|CHAT|DASHBOARD|AVAILABILITY|CRM|COLLABORATION)_UI_(?:CODE|STYLES)__/.test(html))throw new Error('A workspace asset was not packaged.');
+const requirementsDocument=await readFile(path.resolve(root,'../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md'),'utf8');
+const requirements=requirementsDocument.split(/\r?\n/).filter(line=>/^\| [A-Z]+-\d+ \|/.test(line)).map(line=>line.split('|').slice(1,3).map(value=>value.trim()));
+if(requirements.length<31||new Set(requirements.map(row=>row[0])).size!==requirements.length||requirements.some(row=>!row[1]))throw new Error('Master requirements index is incomplete or contains duplicate IDs.');
+if(html.split('__MASTER_REQUIREMENTS_DATA__').length!==2)throw new Error('Master requirements insertion point missing or duplicated.');
+html=html.replace('__MASTER_REQUIREMENTS_DATA__',()=>JSON.stringify(requirements).replace(/</g,'\\u003c'));
 const inlineScript=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];
 if(!inlineScript)throw new Error('Portal script is missing.');
 new Function(inlineScript);

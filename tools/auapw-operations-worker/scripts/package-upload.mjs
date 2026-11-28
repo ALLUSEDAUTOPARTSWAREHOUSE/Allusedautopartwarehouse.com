@@ -24,7 +24,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/crm-ui.js', 'src/crm-ui.css', 'crm-schema.sql',
   'src/collaboration-ui.js', 'src/collaboration-ui.css', 'collaboration-schema.sql',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
-  'scripts/build.mjs', 'scripts/generate-knowledge.mjs',
+  'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',
 ]);
 
 function requirePackage(condition, message) {
