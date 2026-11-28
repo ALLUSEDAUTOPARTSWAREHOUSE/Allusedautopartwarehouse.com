@@ -94,7 +94,10 @@ function trimLargestArray(value) {
 }
 export function sanitizeAIContext({record,activity=[],recordId,instruction=''}) {
   const omissions={count:0};
-  const cleaned=safeObject(record,omissions);
+  // View/edit decorations change as staff inspect a record. They are not new
+  // business facts and must not create another automatic analysis on each open.
+  const facts=Object.fromEntries(Object.entries(record||{}).filter(([key])=>!key.startsWith('activity_')));
+  const cleaned=safeObject(facts,omissions);
   cleaned.id=String(recordId);
   const recent=(Array.isArray(activity)?activity:[])
     .filter(e=>e && !/^ai[_.-]|(?:^|[._-])(?:open|opened|view|viewed)$/.test(String(e.action||'')))
@@ -233,7 +236,7 @@ export async function listJobs(env,{team,status,module,recordId,ownerId,allowedM
   return {rows:jobs,total:Number(count?.n||0),page,pageSize};
 }
 
-async function reserveBudget(env) {
+export async function reserveBudget(env) {
   const now=iso(),day=now.slice(0,10),max=await dailyLimit(env);
   await env.OPS.prepare('INSERT OR IGNORE INTO ai_daily_usage (day,attempts,updated_at) VALUES (?,0,?)').bind(day,now).run();
   return await env.OPS.prepare('UPDATE ai_daily_usage SET attempts=attempts+1,updated_at=? WHERE day=? AND attempts<? RETURNING attempts').bind(now,day,max).first();

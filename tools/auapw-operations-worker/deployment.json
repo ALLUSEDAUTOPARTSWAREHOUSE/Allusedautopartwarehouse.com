@@ -51,7 +51,7 @@
     }
   },
   "annotations": {
-    "workers/message": "AUAPW manual team users: administrator-only create form, atomic create-only identity provisioning, required password change, duplicate protection and safe receipt recovery."
+    "workers/message": "AUAPW staff CRM: Sales fixes; private AUAPW/OpenAI/Claude chat and record context; monthly charts and actual costs; availability routing and admin presence; marketing attribution; Buying/Support handoffs and internal conversations; dated activity; JustCall dialer and reviewed email drafts."
   },
   "keep_bindings": [
     "secret_text",

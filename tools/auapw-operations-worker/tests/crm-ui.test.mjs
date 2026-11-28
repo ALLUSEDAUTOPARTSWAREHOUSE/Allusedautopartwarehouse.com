@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+import {randomUUID} from 'node:crypto';
+
+const source=readFileSync(new URL('../src/crm-ui.js',import.meta.url),'utf8');
+const css=readFileSync(new URL('../src/crm-ui.css',import.meta.url),'utf8');
+const recordId='a395b3ee-f918-48f4-a470-273ec2801131',taskId='82514522-d554-4219-9046-39e31d1347b1';
+const plain=value=>JSON.parse(JSON.stringify(value));
+const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const flush=()=>new Promise(resolve=>setImmediate(resolve));
+function preferences(extra={}){return {emailClient:'system',displayName:'Fixture Agent',signature:'Fixture Agent\nAUAPW',justcallEmail:'agent@example.invalid',justcallLine:'Sales line',...extra};}
+function settings(extra={}){return {ok:true,storageReady:true,revision:0,preferences:preferences(),updatedAt:null,connections:{justcall:{dialerReady:true,apiConnected:false},email:{composeReady:true,inboxConnected:false}},officialLinks:{justcallDialer:'https://app.justcall.io/dialer',gmailInbox:'https://mail.google.com/mail/u/0/#inbox',outlookInbox:'https://outlook.office.com/mail/'},canManageTeam:false,...extra};}
+function followup(extra={}){return {id:taskId,module:'leads',recordId,kind:'call',title:'Call about fitment',note:'Confirm the vehicle details.',dueAt:'2026-11-29T12:30:00.000Z',status:'open',revision:1,createdAt:'2026-11-28T20:00:00.000Z',updatedAt:'2026-11-28T20:00:00.000Z',overdue:false,...extra};}
+function record(extra={}){return {id:recordId,name:'Fixture Customer',email:'customer@example.invalid',phone:'+15551234567',year:2018,make:'Fixture Make',model:'Fixture Model',part_description:'Engine',status:'new',origin:'staging',workflow_status:'in_progress',workflow_assigned_to:'fixture-sales',...extra};}
+function crmData(extra={}){return {ok:true,storageReady:true,scope:'assigned_to_you',asOf:'2026-11-28T20:00:00Z',period:{key:'all',dateField:'due_at'},followups:{rows:[followup()],total:1,page:1,pageSize:25},settings:settings(),...extra};}
+function taskReceipt(payload,extra={}){const row=followup({...Object.fromEntries(Object.entries(payload).filter(([key])=>['kind','title','note','dueAt','status'].includes(key))),revision:payload.expectedRevision+1});return {ok:true,requestId:payload.requestId,duplicate:false,followup:row,currentFollowup:row,...extra};}
+function settingsReceipt(payload,extra={}){const value=settings({revision:payload.expectedRevision+1,preferences:payload.preferences,updatedAt:'2026-11-28T20:01:00Z'});return {ok:true,requestId:payload.requestId,duplicate:false,settings:value,currentSettings:value,...extra};}
+function statusError(status,message='Fixture unavailable'){return Object.assign(new Error(message),{status});}
+function harness(responder){
+  const nodes=new Map(),calls=[],navigations=[],notices=[],copies=[];
+  const node=selector=>{if(!nodes.has(selector))nodes.set(selector,{innerHTML:'',textContent:'',value:'',dataset:{},remove(){this.removed=true;},focus(){this.focused=true;}});return nodes.get(selector);};
+  const S={user:{id:'fixture-sales',email:'agent@example.invalid',role:'sales'},request:1,meta:{identityMode:'individual account'}};
+  const defaultReply=call=>call.path==='/api/crm/settings'?settings():call.path.startsWith('/api/crm?')?crmData():call.path.includes('?')?{rows:[record()],total:1}:{record:record()};
+  let exported;
+  const context=vm.createContext({S,Map,Set,Object,Array,JSON,Intl,Date,Number,URLSearchParams,crypto:{randomUUID},console,$:node,esc:escape,icon:key=>'<svg data-icon="'+escape(key)+'"></svg>',companyText:String,
+    pageHeader:(title,description)=>'<h1>'+escape(title)+'</h1><p>'+escape(description)+'</p>',empty:(title,description)=>'<div class="empty">'+escape(title)+' '+escape(description)+'</div>',
+    showModal:(title,body,footer)=>{node('#modal-host').innerHTML='<h2>'+escape(title)+'</h2>'+body+(footer||'');},closeModal:()=>{exported.pauseCrmModal();node('#modal-host').innerHTML='';},
+    navigate:route=>navigations.push(route),toast:(message,isError)=>notices.push({message,isError}),navigator:{clipboard:{writeText:async text=>copies.push(text)}},
+    api:async(path,options={})=>{const call={path,method:options.method||'GET',body:options.body?plain(options.body):undefined};calls.push(call);return responder?responder(call,calls.length):defaultReply(call);},
+  });
+  vm.runInContext(source+'\nglobalThis.crm={CRM,S,renderCrmWorkspace,clearCrmSession,pauseCrmView,pauseCrmModal,crmRecordActions,handleCrmRecordAction,openCrmFollowup,crmSaveFollowup,crmQuickStatus,crmSaveSettings,crmCheckRequest,crmRetryRequest,crmReviewRejected,crmDueUtc,crmDueInput,crmPhone,crmDialerLink,crmMailto,crmEmailPreview,crmRenderEmail,crmReceipt,crmPreferences};',context);
+  exported=context.crm;return {...exported,node,calls,navigations,notices,copies};
+}
+function enterTask(h,values={title:'Email the fitment checklist',kind:'email',due:'2026-11-29T18:00',note:'Use confirmed vehicle information.',status:'open'}){for(const [key,value] of Object.entries(values))h.node('#crm-followup-'+key).value=value;}
+function enterSettings(h,prefs=preferences()){for(const [key,id] of [['emailClient','email-client'],['displayName','display-name'],['signature','signature'],['justcallEmail','justcall-email'],['justcallLine','justcall-line']])h.node('#crm-'+id).value=prefs[key];}
+
+test('My CRM loads actual assigned records and persisted follow-ups with explicit mine scope and no writes',async()=>{
+  const h=harness();await h.renderCrmWorkspace({view:'home',params:new URLSearchParams({period:'this_month',status:'open'}),requestId:1});
+  assert.equal(h.calls.length,3);assert.ok(h.calls.some(call=>call.path==='/api/records/leads?scope=mine&period=this_month&page=1&pageSize=25'));assert.ok(h.calls.some(call=>call.path==='/api/records/orders?scope=mine&period=this_month&page=1&pageSize=25'));
+  const html=h.node('#page').innerHTML;for(const text of ['My CRM','Your follow-ups','Call about fitment','Fixture Customer','Assigned leads','Overdue on this page','data-open-module="leads"','data-crm-action="call"','data-crm-action="followup"'])assert.ok(html.includes(text),text);
+  assert.equal(h.calls.filter(call=>call.method==='POST').length,0);assert.match(html,/Follow-ups are filtered by their due date, including upcoming dates/);assert.match(css,/@media\(max-width:480px\)/);
+});
+
+test('record cards escape contact details and exact-record links without leaking values into executable handlers',async()=>{
+  const hostile='<img src=x onerror=alert(1)>',h=harness(call=>call.path.startsWith('/api/crm?')?crmData():{rows:[record({name:hostile,email:'\"><svg onload=alert(1)>',phone:hostile})],total:1});
+  await h.renderCrmWorkspace({view:'home'});const html=h.node('#page').innerHTML;
+  assert.doesNotMatch(html,/<img|<svg onload/);assert.match(html,/&lt;img/);assert.match(html,new RegExp('data-open-id="'+recordId+'"'));assert.doesNotMatch(source,/localStorage|sessionStorage|on(?:click|submit)=['"]/);
+});
+
+test('India-time follow-up inputs convert to exact UTC and reject impossible calendar dates',()=>{
+  const h=harness();assert.equal(h.crmDueUtc('2026-11-29T18:00'),'2026-11-29T12:30:00.000Z');assert.equal(h.crmDueInput('2026-11-29T12:30:00.000Z'),'2026-11-29T18:00');assert.equal(h.crmDueUtc('2028-02-29T00:15'),'2028-02-28T18:45:00.000Z');
+  for(const value of ['2026-02-29T12:00','2026-04-31T12:00','2026-11-29T24:00','2026-11-29T12:60','2026-11-29','2026-11-29T12:00Z'])assert.throws(()=>h.crmDueUtc(value));
+});
+
+test('creating a follow-up performs one explicit persistent task request, with no provider call or email',async()=>{
+  const h=harness(call=>taskReceipt(call.body));h.openCrmFollowup('leads',recordId);enterTask(h);const modal=h.CRM.modal;await h.crmSaveFollowup(modal);
+  assert.equal(h.calls.length,1);const post=h.calls[0];assert.equal(post.path,'/api/crm/followups');assert.equal(post.method,'POST');assert.equal(post.body.action,'create');assert.equal(post.body.module,'leads');assert.equal(post.body.recordId,recordId);assert.equal(post.body.dueAt,'2026-11-29T12:30:00.000Z');assert.equal(post.body.expectedRevision,0);assert.equal(Object.hasOwn(post.body,'status'),false);assert.match(post.body.requestId,/^[a-f0-9-]{36}$/);
+  assert.equal(h.CRM.pending.size,0);assert.match(h.node('#modal-host').innerHTML,/Follow-up saved and verified/);assert.match(h.node('#modal-host').innerHTML,/No customer call or email was sent/);
+});
+
+test('explicit complete action updates only status at the current revision',async()=>{
+  const h=harness(call=>taskReceipt(call.body));await h.crmQuickStatus(followup(),'completed');
+  assert.equal(h.calls.length,1);assert.deepEqual({...h.calls[0].body,requestId:'uuid'},{action:'update',requestId:'uuid',id:taskId,expectedRevision:1,status:'completed'});assert.match(h.node('#modal-host').innerHTML,/completed/);
+});
+
+test('invalid follow-up fields do not create a request',async()=>{
+  const h=harness();h.openCrmFollowup('leads',recordId);enterTask(h,{title:'',kind:'email',due:'2026-11-29T18:00',note:''});await h.crmSaveFollowup(h.CRM.modal);assert.equal(h.calls.length,0);assert.match(h.node('#crm-followup-error').textContent,/title/);
+});
+
+test('interrupted follow-up creation preserves a frozen payload and recovers its receipt with GET only',async()=>{
+  let saved;
+  const h=harness(call=>{if(call.method==='POST'){saved=taskReceipt(call.body);throw new Error('Connection interrupted');}return {...saved,duplicate:true};});
+  h.openCrmFollowup('leads',recordId);enterTask(h);await h.crmSaveFollowup(h.CRM.modal);const pending=[...h.CRM.pending.values()][0];assert.equal(Object.isFrozen(pending.payload),true);assert.equal(pending.phase,'uncertain');
+  await h.crmCheckRequest(pending);assert.equal(h.calls.filter(call=>call.method==='POST').length,1);assert.equal(h.calls.at(-1).path,'/api/crm/requests/'+pending.payload.requestId);assert.equal(h.CRM.pending.size,0);assert.match(h.node('#modal-host').innerHTML,/No duplicate task was created/);
+});
+
+test('missing follow-up receipt enables only a deliberate same-request retry',async()=>{
+  let posts=0;
+  const h=harness(call=>{if(call.method==='GET')throw statusError(404);if(++posts===1)throw new Error('Interrupted');return taskReceipt(call.body);});
+  h.openCrmFollowup('leads',recordId);enterTask(h);await h.crmSaveFollowup(h.CRM.modal);const pending=[...h.CRM.pending.values()][0],original=plain(pending.payload);await h.crmCheckRequest(pending);assert.equal(posts,1);assert.equal(pending.canRetry,true);await h.crmRetryRequest(pending);
+  assert.deepEqual(h.calls.filter(call=>call.method==='POST').map(call=>call.body),[original,original]);assert.equal(h.CRM.pending.size,0);
+});
+
+test('a mismatched task or binding in a receipt is never reported as saved',async()=>{
+  const h=harness(call=>taskReceipt(call.body,{followup:followup({recordId:'different-record'})}));h.openCrmFollowup('leads',recordId);enterTask(h);await h.crmSaveFollowup(h.CRM.modal);
+  const pending=[...h.CRM.pending.values()][0];assert.equal(pending.phase,'uncertain');assert.doesNotMatch(h.node('#modal-host').innerHTML,/saved and verified/);
+});
+
+test('settings persist exactly the five supported preferences and report later canonical revisions',async()=>{
+  const h=harness(call=>call.method==='POST'?settingsReceipt(call.body,{currentSettings:settings({revision:2,preferences:preferences({displayName:'Newer saved name'})})}):settings());
+  await h.renderCrmWorkspace({view:'settings'});enterSettings(h,preferences({displayName:' Updated agent ',justcallEmail:' AGENT@EXAMPLE.INVALID '}));await h.crmSaveSettings(h.CRM.view);
+  const post=h.calls.find(call=>call.method==='POST');assert.equal(post.path,'/api/crm/settings');assert.equal(post.body.expectedRevision,0);assert.deepEqual(Object.keys(post.body.preferences),['emailClient','displayName','signature','justcallEmail','justcallLine']);assert.equal(post.body.preferences.displayName,'Updated agent');assert.equal(post.body.preferences.justcallEmail,'agent@example.invalid');
+  assert.equal(h.CRM.settings.revision,2);assert.equal(h.CRM.settingsDraft.displayName,'Newer saved name');assert.match(h.node('#page').innerHTML,/later saved revision is now current/);assert.match(h.node('#page').innerHTML,/API connection not configured/);assert.match(h.node('#page').innerHTML,/Inbox synchronization is not connected/);
+});
+
+test('rejected preference revision reloads current state while retaining proposed inputs for explicit review',async()=>{
+  let rejected=false;
+  const h=harness(call=>{if(call.method==='POST'){rejected=true;throw statusError(409,'Settings changed');}return settings({revision:rejected?3:0,preferences:preferences({displayName:rejected?'Other tab name':'Fixture Agent'})});});
+  await h.renderCrmWorkspace({view:'settings'});enterSettings(h,preferences({displayName:'My proposed name'}));await h.crmSaveSettings(h.CRM.view);const pending=h.CRM.pending.get('settings');assert.equal(pending.rejected,true);assert.equal(h.calls.filter(call=>call.method==='POST').length,1);
+  await h.crmReviewRejected(pending);assert.equal(h.CRM.settings.revision,3);assert.equal(h.CRM.settingsDraft.displayName,'My proposed name');assert.match(h.node('#page').innerHTML,/Other tab name/);assert.match(h.node('#page').innerHTML,/Compare the current saved preferences/);assert.equal(h.calls.filter(call=>call.method==='POST').length,1);
+});
+
+test('rejected task edits retain proposed fields and require a current task revision before another write',async()=>{
+  const h=harness(()=>{throw statusError(409,'Task changed');});h.openCrmFollowup('leads',recordId,followup());enterTask(h);await h.crmSaveFollowup(h.CRM.modal);const pending=h.CRM.pending.get('followup:'+taskId);assert.equal(pending.rejected,true);
+  await h.crmReviewRejected(pending);assert.equal(h.CRM.pending.size,0);assert.deepEqual(h.navigations,['crm/home?status=all&period=all&page=1']);
+  h.openCrmFollowup('leads',recordId,followup({revision:3,title:'Newer title'}));assert.equal(h.CRM.modal.followup.revision,3);assert.match(h.node('#modal-host').innerHTML,/Email the fitment checklist/);assert.match(h.node('#crm-followup-error').textContent,/current saved revision is 3/);assert.equal(h.calls.length,1);
+});
+
+test('JustCall accepts only validated international numbers and opens the official dialer without calling',async()=>{
+  const h=harness();assert.equal(h.crmPhone('+1 (555) 123-4567'),'+15551234567');assert.equal(h.crmDialerLink('+15551234567'),'https://app.justcall.io/dialer?numbers=%2B15551234567');
+  for(const value of ['5551234567','javascript:alert(1)','+012345678','+15551234567?autocall=1','+15551234567 ext 4','+1234567890123456'])assert.throws(()=>h.crmDialerLink(value));
+  await h.handleCrmRecordAction('call','leads',recordId);h.node('#crm-call-phone').value='+15551234567';h.node('#crm-preview-call').onclick();
+  const html=h.node('#modal-host').innerHTML;assert.match(html,/href="https:\/\/app.justcall.io\/dialer\?numbers=%2B15551234567"/);assert.match(html,/choose Call there/);assert.match(html,/No call is started by this portal/);assert.equal(h.calls.filter(call=>call.method==='POST').length,0);
+});
+
+test('email previews use the editable signature and recipient only in the local client',async()=>{
+  const h=harness();await h.handleCrmRecordAction('email','leads',recordId);assert.equal(h.CRM.modal.draft.body,'\n\nFixture Agent\nAUAPW');
+  h.node('#crm-draft-to').value='other@example.invalid';h.node('#crm-draft-subject').value='Confirmed fitment';h.node('#crm-draft-body').value='Please verify the details.\n\nEdited signature';h.node('#crm-preview-email').onclick();
+  const html=h.node('#modal-host').innerHTML;assert.match(html,/mailto:other%40example.invalid/);assert.match(html,/Edited signature/);assert.match(html,/choose Send yourself/);assert.equal(h.calls.filter(call=>call.method==='POST').length,0);assert.equal(h.calls.some(call=>JSON.stringify(call).includes('other@example.invalid')),false);
+});
+
+test('Gmail and Outlook preferences open official inboxes with copy instructions instead of fabricated OAuth or send links',async()=>{
+  for(const [client,url] of [['gmail','https://mail.google.com/mail/u/0/#inbox'],['outlook','https://outlook.office.com/mail/']]){
+    const h=harness(call=>call.path==='/api/crm/settings'?settings({preferences:preferences({emailClient:client})}):{record:record()});await h.handleCrmRecordAction('email','leads',recordId);
+    h.node('#crm-draft-to').value='customer@example.invalid';h.node('#crm-draft-subject').value='Subject';h.node('#crm-draft-body').value='Message';h.node('#crm-preview-email').onclick();const html=h.node('#modal-host').innerHTML;
+    assert.ok(html.includes('href="'+url+'"'));assert.match(html,/Copy the subject and message/);assert.doesNotMatch(html,/mailto:|oauth|sendMail|messages\/send/);assert.equal(h.calls.filter(call=>call.method==='POST').length,0);
+  }
+});
+
+test('email validation and mailto length limit preserve complete drafts and avoid header injection',()=>{
+  const h=harness(),draft={to:'person@example.invalid',subject:'Part #42 & shipping',body:'Hello\nDetails'};
+  assert.match(h.crmMailto(draft),/subject=Part%20%2342%20%26%20shipping/);assert.throws(()=>h.crmMailto({...draft,to:'one@example.invalid,two@example.invalid'}));assert.throws(()=>h.crmMailto({...draft,subject:'Subject\r\nBcc: other'}));assert.throws(()=>h.crmMailto({...draft,body:'X'.repeat(2500)}),/Copy the subject and message/);
+  const html=h.crmEmailPreview({draft:{...draft,body:'X'.repeat(2500)},preferences:preferences()});assert.ok(html.includes('X'.repeat(2500)));assert.match(html,/too long for a reliable/);assert.doesNotMatch(html,/href="mailto:/);
+});
+
+test('email text and recipient values are escaped, including closing textarea tags',async()=>{
+  const h=harness();await h.handleCrmRecordAction('email','leads',recordId);h.CRM.modal.draft={to:'\"><img src=x>',subject:'<script>x</script>',body:'</textarea><img src=x onerror=alert(1)>'};h.crmRenderEmail(h.CRM.modal);
+  const html=h.node('#modal-host').innerHTML;assert.doesNotMatch(html,/<img|<script>/);assert.match(html,/&lt;\/textarea&gt;/);
+});
+
+test('current assignment is rechecked before opening contact actions for limited users',async()=>{
+  const h=harness(call=>call.path==='/api/crm/settings'?settings():{record:record({workflow_assigned_to:'another-user'})});await h.handleCrmRecordAction('email','leads',recordId);
+  assert.equal(h.CRM.modal,null);assert.match(h.node('#modal-host').innerHTML,/no longer available to your account/);assert.doesNotMatch(h.node('#modal-host').innerHTML,/customer@example.invalid/);
+});
+
+test('closing a modal prevents a late record read from reopening it and does not disable the CRM page',async()=>{
+  let complete;
+  const h=harness(call=>call.path==='/api/crm/settings'?settings():call.path.startsWith('/api/crm?')?crmData():call.path.includes('?')?{rows:[record()],total:1}:new Promise(resolve=>{complete=resolve;}));
+  await h.renderCrmWorkspace({view:'home'});const view=h.CRM.view,waiting=h.handleCrmRecordAction('call','leads',recordId);h.pauseCrmModal();h.node('#modal-host').innerHTML='<p>Closed dialog</p>';complete({record:record()});await waiting;
+  assert.equal(h.CRM.view,view);assert.equal(h.node('#modal-host').innerHTML,'<p>Closed dialog</p>');h.node('#crm-filter-status').value='all';h.node('#crm-filter-period').value='last_month';h.node('#crm-filter-form').onsubmit({preventDefault(){}});assert.deepEqual(h.navigations,['crm/home?status=all&period=last_month&page=1']);
+});
+
+test('late task and settings responses cannot leak into another account or resurrect closed dialogs',async()=>{
+  let complete,payload;
+  const h=harness(call=>call.method==='POST'?new Promise(resolve=>{complete=resolve;payload=call.body;}):settings());
+  await h.renderCrmWorkspace({view:'settings'});enterSettings(h);const waiting=h.crmSaveSettings(h.CRM.view);h.S.user={id:'other',email:'other@example.invalid',role:'staff'};h.S.request++;await h.renderCrmWorkspace({view:'settings'});const owner=h.CRM.owner;
+  complete(settingsReceipt(payload));await waiting;assert.equal(h.CRM.owner,owner);assert.equal(h.CRM.settings.revision,0);assert.equal(h.CRM.pending.size,0);
+  h.clearCrmSession();assert.equal(h.CRM.settings,null);assert.equal(h.CRM.settingsDraft,null);assert.equal(h.CRM.rejected.size,0);
+});
+
+test('permission loss during receipt recovery clears customer details, drafts and pending requests',async()=>{
+  const h=harness(call=>call.method==='POST'?Promise.reject(new Error('Interrupted')):Promise.reject(statusError(403,'No longer assigned')));h.openCrmFollowup('leads',recordId);enterTask(h);await h.crmSaveFollowup(h.CRM.modal);const pending=[...h.CRM.pending.values()][0];await h.crmCheckRequest(pending);
+  assert.equal(h.CRM.pending.size,0);assert.equal(h.CRM.modal,null);assert.match(h.node('#modal-host').innerHTML,/No message was sent/);
+});
+
+test('switching to a different workspace ignores late CRM page results',async()=>{
+  let complete;
+  const h=harness(call=>call.path==='/api/crm/settings'?new Promise(resolve=>{complete=resolve;}):settings());const waiting=h.renderCrmWorkspace({view:'settings'});h.pauseCrmView();h.S.request++;h.node('#page').innerHTML='<h1>Orders</h1>';complete(settings());await waiting;await flush();assert.equal(h.node('#page').innerHTML,'<h1>Orders</h1>');
+});

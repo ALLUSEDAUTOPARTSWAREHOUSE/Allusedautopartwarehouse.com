@@ -121,7 +121,7 @@ test('one explicit submit uses the existing CSRF transport, clears credentials a
   assert.equal(raw.password, ''); assert.equal(node('#user-create-password').value, '');
   assert.equal(node('#user-create-password-confirm').value, '');
   assert.equal(ui.USER_CREATION.pending, null); assert.equal(ui.USER_CREATION.active, null);
-  assert.deepEqual(navigations, ['records/users?recordId=fixture-new-user']);
+  assert.deepEqual(navigations, ['records/users?scope=all&period=all&recordId=fixture-new-user']);
   assert.equal(storageWrites.length, 0);
 });
 
@@ -202,7 +202,7 @@ test('duplicate creation receipts clearly preserve the original password and exp
   assert.match(notices[0].message, /First sign in through AUAPW account sign-in, change that temporary password/);
   assert.doesNotMatch(notices[0].message, /^Team user created/);
   assert.equal(notices[0].message.includes(fields().password), false);
-  assert.deepEqual(navigations, ['records/users?recordId=fixture-new-user']);
+  assert.deepEqual(navigations, ['records/users?scope=all&period=all&recordId=fixture-new-user']);
 });
 
 test('invalid or mismatched success receipts remain uncertain', async () => {

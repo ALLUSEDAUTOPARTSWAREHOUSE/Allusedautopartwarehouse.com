@@ -86,6 +86,66 @@ test('opening and typing a lead form never creates a record; role-bound assignme
   assert.equal(calls.length, 0);
 });
 
+test('Sales submission reads current form values when browser autofill has not fired input events', async () => {
+  const { ui, calls, node, navigations } = harness((_path, init) => receipt('leads', JSON.parse(init.body)));
+  await ui.openManualForm('leads');
+  node('#manual-create-form').querySelectorAll = () => [
+    { dataset: { manualField: 'name' }, value: 'Autofilled Customer' },
+    { dataset: { manualField: 'email' }, value: 'AUTOFILL@example.invalid' },
+    { dataset: { manualField: 'partDescription' }, value: 'Requested replacement transmission' },
+    { dataset: { manualField: 'assignedTo' }, value: 'someone-else' },
+  ];
+  assert.equal(ui.MANUAL.active.values.name, '', 'autofill does not need to emit an input event');
+  await ui.submitManualForm(ui.MANUAL.active);
+  assert.equal(calls.length, 1);
+  const sent = JSON.parse(calls[0].body);
+  assert.equal(sent.values.name, 'Autofilled Customer');
+  assert.equal(sent.values.email, 'autofill@example.invalid');
+  assert.equal(sent.values.assignedTo, 'fixture-sales', 'current DOM values cannot widen Sales assignment');
+  assert.equal(navigations.length, 1);
+});
+
+test('adding an order line preserves current autofilled fields and expanded delivery details', async () => {
+  const { ui, node, calls } = harness();
+  await ui.openManualForm('orders');
+  const form = node('#manual-create-form');
+  form.querySelectorAll = () => [
+    { dataset: { manualField: 'customerName' }, value: 'Autofilled Customer' },
+    { dataset: { manualField: 'shipLine1' }, value: '123 Fixture Street' },
+    { dataset: { manualField: 'shippingAmount' }, value: '12.50' },
+    { dataset: { manualItem: '0', itemField: 'name' }, value: 'Original transmission' },
+    { dataset: { manualItem: '0', itemField: 'quantity' }, value: '2' },
+    { dataset: { manualItem: '0', itemField: 'unitPrice' }, value: '149.95' },
+  ];
+  form.querySelector = selector => selector === '.manual-address' ? { open: true } : null;
+  ui.changeManualItem('add');
+  assert.equal(ui.MANUAL.active.values.customerName, 'Autofilled Customer');
+  assert.equal(ui.MANUAL.active.values.shipLine1, '123 Fixture Street');
+  assert.equal(ui.MANUAL.active.values.items[0].name, 'Original transmission');
+  assert.equal(ui.MANUAL.active.values.items[0].quantity, '2');
+  assert.equal(ui.MANUAL.active.values.items[0].unitPrice, '149.95');
+  assert.equal(ui.MANUAL.active.values.items.length, 2);
+  assert.match(node('#modal-host').innerHTML, /<details class="manual-address" open>/);
+  assert.equal(calls.length, 0);
+});
+
+test('manager validation recovery preserves the selected owner while its temporary control is disabled', async () => {
+  const { ui, node, calls } = harness(path => path === '/api/team'
+    ? { rows: [{ id: 'active-owner', name: 'Active Owner', role: 'sales', is_active: 1 }] }
+    : { __status: 400, code: 'INVALID_MANUAL_RECORD', error: 'Please correct customer details.' });
+  ui.S.user = { id: 'fixture-manager', name: 'Fixture Manager', role: 'manager' };
+  ui.S.meta.modules[0].canAssignOthers = true;
+  node('#manual-create-form').querySelectorAll = () => [
+    { disabled: true, dataset: { manualField: 'assignedTo' }, value: '' },
+  ];
+  await ui.beginManualSave('leads', lead({ assignedTo: 'active-owner' }));
+  assert.equal(calls.length, 2);
+  assert.equal(JSON.parse(calls[0].body).values.assignedTo, 'active-owner');
+  assert.equal(ui.MANUAL.active.values.assignedTo, 'active-owner');
+  assert.equal(ui.MANUAL.active.teamLoading, false);
+  assert.match(node('#modal-host').innerHTML, /value="active-owner" selected/);
+});
+
 test('manual order amount fields start blank and the form makes unpaid/internal boundaries explicit', async () => {
   const { ui, node, calls } = harness();
   await ui.openManualForm('orders');
@@ -150,7 +210,7 @@ test('a valid receipt clears pending state and opens the exact newly created rec
   assert.equal(sent.values.email, 'customer@example.invalid');
   assert.equal(ui.MANUAL.pending, null);
   assert.equal(storage.size, 0);
-  assert.deepEqual(navigations, ['records/leads?recordId=' + encodeURIComponent('manual-lead:' + sent.requestId)]);
+  assert.deepEqual(navigations, ['records/leads?period=all&scope=all&recordId=' + encodeURIComponent('manual-lead:' + sent.requestId)]);
   assert.match(notices[0].message, /No payment or customer message was sent/);
 });
 

@@ -79,10 +79,12 @@ function missing(error){return /no such (?:table|column)|has no column named/i.t
 function storage(error){if(error?.manualRecord)throw error;issue(missing(error)?'Manual-entry storage is not ready. Apply the reviewed operations migration.':'Manual-entry storage could not be verified. Please retry after the connection is restored.',503,missing(error)?'MANUAL_STORAGE_UNAVAILABLE':'MANUAL_STORAGE_UNAVAILABLE');}
 function database(env){if(!env?.OPS)issue('Manual-entry storage is not connected.',503,'MANUAL_STORAGE_UNAVAILABLE');return env.OPS;}
 function scope(user){return rank(user)>=3?{sql:'1=1',params:[]}:{sql:'s.assigned_to=?',params:[user.id]};}
-function query(user,key,{search='',status=''}={}){
+function query(user,key,{search='',status='',from=null,to=null,onlyAssigned=false}={}){
  actor(user,key);const own=scope(user),m=moduleFor(key,user),clauses=['r.module=?',own.sql],params=[key,...own.params];
+ if(onlyAssigned&&rank(user)>=3){clauses.push('s.assigned_to=?');params.push(user.id);}
  if(search){const fields=[...m.search,'manual_reference','id'];clauses.push('('+fields.map(field=>`instr(lower(CAST(json_extract(r.record_json,'$.${field}') AS TEXT)),lower(?))>0`).join(' OR ')+')');params.push(...fields.map(()=>search));}
  if(status){clauses.push("json_extract(r.record_json,'$.status')=?");params.push(status);}
+ if(from&&to){clauses.push('julianday(r.created_at)>=julianday(?) AND julianday(r.created_at)<julianday(?)');params.push(from,to);}
  return {sql:clauses.join(' AND '),params};
 }
 function savedRecord(row,user){
@@ -110,8 +112,8 @@ export function manualSortExpression(key,sort){
  if(sort.endsWith('_at'))return `strftime('%Y-%m-%dT%H:%M:%fZ',${expression})`;
  return `CAST(${expression} AS ${/INT/.test(type)?'INTEGER':/REAL/.test(type)?'REAL':'TEXT'})`;
 }
-export async function sliceManualRecords(env,user,key,{search='',status='',sort='updated_at',direction='DESC',offset=0,limit=25,positionsOnly=false}={}){
- const filter=query(user,key,{search,status});
+export async function sliceManualRecords(env,user,key,{search='',status='',sort='updated_at',direction='DESC',offset=0,limit=25,positionsOnly=false,from=null,to=null,onlyAssigned=false}={}){
+ const filter=query(user,key,{search,status,from,to,onlyAssigned});
  if(!Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100||!['ASC','DESC'].includes(direction))issue('Invalid manual-record page bounds.');
  const sortSql=manualSortExpression(key,sort);
  try{

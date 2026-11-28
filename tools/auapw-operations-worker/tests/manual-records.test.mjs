@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {SOURCE_COLUMNS} from '../src/schema.js';
+import {reportingPeriods} from '../src/periods.js';
 import {createManualRecord,getManualRecordReceipt,manualCapabilities,countManualRecords} from '../src/manual-records.js';
 import {listRecords,readRecord,relatedRecords,applyAction,recordActivity,activityList,reports,overview,metaModules} from '../src/data.js';
 
@@ -55,6 +56,61 @@ function fixture({schema=true}={}){
   insertSource(table,record){const fields=Object.keys(record);source.prepare(`INSERT INTO "${table}"(${fields.map(field=>`"${field}"`).join(',')}) VALUES(${fields.map(()=>'?').join(',')})`).run(...Object.values(record));}};
 }
 function checkNewReceipt(receipt,key,user){assert.equal(receipt.ok,true);assert.equal(receipt.origin,'manual');assert.equal(receipt.storage,'operations');assert.equal(receipt.module,key);assert.equal(receipt.createdBy.id,user.id);assert.equal(receipt.record.id,receipt.recordId);assert.equal(receipt.record.origin,'manual');assert.equal(receipt.record.status,'new');assert.equal(receipt.record.workflow_status,'unreviewed');assert.ok(Number.isFinite(Date.parse(receipt.createdAt)));}
+
+test('calendar filters apply equally to source and manual leads while retaining Sales assignment scope',async t=>{
+ const f=fixture();t.after(()=>f.close());
+ const periods=reportingPeriods(),currentDate=new Date(Date.parse(periods.current.from)+1).toISOString(),previousDate=new Date(Date.parse(periods.previous.from)+86400000).toISOString();
+ f.insertSource('parts_requests',{id:'source-current-month',name:'Source Current',status:'new',created_at:currentDate,updated_at:currentDate});
+ f.insertSource('parts_requests',{id:'source-last-month',name:'Source Previous',status:'new',created_at:previousDate.replace('T',' ').replace('Z',''),updated_at:previousDate});
+ const current=await createManualRecord(f.env,users.sales,'leads',request(lead()));
+ const previous=await createManualRecord(f.env,users.sales,'leads',request(lead({name:'Previous manual'})));
+ for(const [id,date]of [[current.recordId,currentDate],[previous.recordId,previousDate]]){
+  f.ops.prepare("UPDATE ops_manual_records SET created_at=?,record_json=json_set(record_json,'$.created_at',?) WHERE id=?").run(date,date,id);
+ }
+ const ownCurrent=await listRecords(f.env,users.sales,'leads',params({period:'this_month'}));
+ assert.deepEqual(new Set(ownCurrent.rows.map(row=>row.id)),new Set(['source-current-month',current.recordId]));
+ assert.equal(ownCurrent.sourceCount,1);assert.equal(ownCurrent.manualCount,1);assert.equal(ownCurrent.period.timezone,'Asia/Kolkata');
+ const ownPrevious=await listRecords(f.env,users.sales,'leads',params({period:'last_month'}));
+ assert.deepEqual(new Set(ownPrevious.rows.map(row=>row.id)),new Set(['source-last-month',previous.recordId]));
+ assert.equal(ownPrevious.total,2);
+ f.ops.prepare("UPDATE record_state SET assigned_to=? WHERE module='leads' AND record_id=?").run('another-agent',previous.recordId);
+ const reassigned=await listRecords(f.env,users.sales,'leads',params({period:'last_month'}));
+ assert.deepEqual(reassigned.rows.map(row=>row.id),['source-last-month']);
+ assert.equal((await listRecords(f.env,users.sales,'leads',params({period:'all'}))).total,3);
+ await assert.rejects(listRecords(f.env,users.sales,'leads',params({period:'unknown'})),error=>error.status===400);
+});
+
+test('assigned-to-me filtering combines owned source and manual work and never broadens a limited user scope',async t=>{
+ const f=fixture();t.after(()=>f.close());const date=new Date().toISOString();
+ for(const id of ['owned-source','other-source','unassigned-source'])f.insertSource('parts_requests',{id,name:id,status:'new',created_at:date,updated_at:date});
+ await applyAction(f.env,users.manager,'leads','owned-source',{action:'assign',assignedTo:users.sales.id});
+ await applyAction(f.env,users.manager,'leads','other-source',{action:'assign',assignedTo:users.other.id});
+ const manual=await createManualRecord(f.env,users.sales,'leads',request(lead()));
+ await createManualRecord(f.env,users.other,'leads',request(lead()));
+ const own=await listRecords(f.env,users.sales,'leads',params({scope:'mine'}));
+ assert.equal(own.scope,'mine');assert.equal(own.total,2);assert.equal(own.sourceCount,1);assert.equal(own.manualCount,1);
+ assert.deepEqual(new Set(own.rows.map(row=>row.id)),new Set(['owned-source',manual.recordId]));
+ assert.equal((await listRecords(f.env,users.manager,'leads',params({scope:'mine'}))).total,0);
+ assert.equal((await listRecords(f.env,users.sales,'leads',params({scope:'all'}))).total,4);
+ await applyAction(f.env,users.manager,'leads','owned-source',{action:'assign',assignedTo:users.other.id});
+ assert.deepEqual((await listRecords(f.env,users.sales,'leads',params({scope:'mine'}))).rows.map(row=>row.id),[manual.recordId]);
+ await assert.rejects(listRecords(f.env,users.sales,'leads',params({scope:'someone-else'})),error=>error.status===400);
+ f.setOffline(true);await assert.rejects(listRecords(f.env,users.sales,'leads',params({scope:'mine'})),error=>error.status===503);
+});
+
+test('automatic assignment history is visible to its current recipient and revoked after reassignment',async t=>{
+ const f=fixture();t.after(()=>f.close());
+ f.insertSource('parts_requests',{id:'automatic-source',name:'Synthetic lead',status:'new'});
+ await applyAction(f.env,users.manager,'leads','automatic-source',{action:'assign',assignedTo:users.sales.id});
+ f.ops.prepare("INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail) VALUES('auto-fixture','availability-routing','Availability routing','system','record_auto_assigned','leads','automatic-source','assigned',?)").run(JSON.stringify({assignedTo:users.sales.id,assignedName:users.sales.name}));
+ assert.equal((await recordActivity(f.env,users.sales,'leads','automatic-source')).some(event=>event.id==='auto-fixture'),true);
+ assert.equal((await activityList(f.env,users.sales,params({}))).rows.some(event=>event.id==='auto-fixture'),true);
+ assert.equal((await activityList(f.env,users.other,params({}))).rows.some(event=>event.id==='auto-fixture'),false);
+ await applyAction(f.env,users.manager,'leads','automatic-source',{action:'assign',assignedTo:users.other.id});
+ assert.equal((await recordActivity(f.env,users.sales,'leads','automatic-source')).some(event=>event.id==='auto-fixture'),false);
+ assert.equal((await activityList(f.env,users.sales,params({}))).rows.some(event=>event.id==='auto-fixture'),false);
+ assert.equal((await activityList(f.env,users.manager,params({}))).rows.some(event=>event.id==='auto-fixture'),true);
+});
 
 test('manual metadata uses the existing eligible roles and exposes provenance without altering source permissions',()=>{
  for(const user of Object.values(users))for(const key of ['leads','orders']){

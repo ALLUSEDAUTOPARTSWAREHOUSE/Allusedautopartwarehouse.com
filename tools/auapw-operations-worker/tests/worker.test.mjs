@@ -319,7 +319,11 @@ test('scheduled scans retain all records sharing a timestamp across bounded batc
   await scheduledRun(f.env);await scheduledRun(f.env);
   const jobs=f.ops.prepare("SELECT record_id FROM ai_jobs WHERE team='sales' ORDER BY record_id").all();
   assert.deepEqual(jobs.map(j=>j.record_id),['lead-1','lead-2','lead-3','lead-4','lead-5']);
-  assert.equal(queued.length,5);assert.equal(new Set(queued.map(x=>x.jobId)).size,5);
+  const queuedJobs=queued.filter(message=>typeof message.jobId==='string');
+  assert.equal(queuedJobs.length,5);assert.equal(new Set(queuedJobs.map(message=>message.jobId)).size,5);
+  assert.equal(queued.filter(message=>message.kind==='work-routing').length,2);
+  assert.equal(queued.filter(message=>message.kind==='department-routing').length,2);
+  assert.equal(queued.length,queuedJobs.length+4);
   const checkpoint=JSON.parse(f.ops.prepare("SELECT cursor FROM scans WHERE team='sales'").get().cursor);
   assert.equal(checkpoint.time,'2026-11-28 10:00:00');assert.equal(checkpoint.id,'lead-5');
   assert.ok(f.env.READ.queries.every(q=>/^\s*SELECT\b/i.test(q.query)));

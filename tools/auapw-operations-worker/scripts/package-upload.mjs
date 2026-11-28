@@ -11,13 +11,18 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
-  'reviews-providers.js', 'review-links-page.js', 'team-users.js',
+  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only
 // the generated modules would miss edits made after the last build.
 export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/ui.html', 'src/knowledge-ui.js', 'src/reviews-ui.js', 'src/users-ui.js', 'users-schema.sql',
+  'src/chat-ui.js', 'src/chat-ui.css', 'chat-schema.sql',
+  'src/dashboard-ui.js', 'src/dashboard-ui.css', 'dashboard-schema.sql',
+  'src/availability-ui.js', 'src/availability-ui.css', 'routing-schema.sql',
+  'src/crm-ui.js', 'src/crm-ui.css', 'crm-schema.sql',
+  'src/collaboration-ui.js', 'src/collaboration-ui.css', 'collaboration-schema.sql',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs',
 ]);

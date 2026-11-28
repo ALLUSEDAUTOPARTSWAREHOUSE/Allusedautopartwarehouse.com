@@ -17,16 +17,32 @@ if(!html.includes('__CSP_NONCE__'))throw new Error('CSP nonce placeholder missin
 const knowledgeUi=await readFile(path.join(root,'src/knowledge-ui.js'),'utf8');
 if(!html.includes('__KNOWLEDGE_UI_CODE__'))throw new Error('Knowledge workspace insertion point missing');
 if(/<\/script/i.test(knowledgeUi))throw new Error('Knowledge UI contains an unsafe script terminator.');
-html=html.replace('__KNOWLEDGE_UI_CODE__',knowledgeUi);
+html=html.replace('__KNOWLEDGE_UI_CODE__',()=>knowledgeUi);
 const reviewsUi=await readFile(path.join(root,'src/reviews-ui.js'),'utf8');
 if(!html.includes('__REVIEWS_UI_CODE__'))throw new Error('Reviews workspace insertion point missing');
 if(/<\/script/i.test(reviewsUi))throw new Error('Reviews UI contains an unsafe script terminator.');
-html=html.replace('__REVIEWS_UI_CODE__',reviewsUi);
+html=html.replace('__REVIEWS_UI_CODE__',()=>reviewsUi);
 const usersUi=await readFile(path.join(root,'src/users-ui.js'),'utf8');
 if(!html.includes('__USERS_UI_CODE__'))throw new Error('User creation insertion point missing');
 if(/<\/script/i.test(usersUi))throw new Error('User creation UI contains an unsafe script terminator.');
-html=html.replace('__USERS_UI_CODE__',usersUi);
-if(/__(?:KNOWLEDGE|REVIEWS|USERS)_UI_CODE__/.test(html))throw new Error('A workspace script was not packaged.');
+html=html.replace('__USERS_UI_CODE__',()=>usersUi);
+const chatUi=await readFile(path.join(root,'src/chat-ui.js'),'utf8');
+const chatCss=await readFile(path.join(root,'src/chat-ui.css'),'utf8');
+if(!html.includes('__CHAT_UI_CODE__')||!html.includes('__CHAT_UI_STYLES__'))throw new Error('Chat workspace insertion point missing');
+if(/<\/script/i.test(chatUi)||/<\/style/i.test(chatCss))throw new Error('Chat workspace contains an unsafe HTML terminator.');
+html=html.replace('__CHAT_UI_CODE__',()=>chatUi).replace('__CHAT_UI_STYLES__',()=>chatCss);
+const dashboardUi=await readFile(path.join(root,'src/dashboard-ui.js'),'utf8');
+const dashboardCss=await readFile(path.join(root,'src/dashboard-ui.css'),'utf8');
+if(!html.includes('__DASHBOARD_UI_CODE__')||!html.includes('__DASHBOARD_UI_STYLES__'))throw new Error('Dashboard insertion point missing');
+if(/<\/script/i.test(dashboardUi)||/<\/style/i.test(dashboardCss))throw new Error('Dashboard contains an unsafe HTML terminator.');
+html=html.replace('__DASHBOARD_UI_CODE__',()=>dashboardUi).replace('__DASHBOARD_UI_STYLES__',()=>dashboardCss);
+for(const [name,label] of [['availability','AVAILABILITY'],['crm','CRM'],['collaboration','COLLABORATION']]){
+ const code=await readFile(path.join(root,`src/${name}-ui.js`),'utf8'),css=await readFile(path.join(root,`src/${name}-ui.css`),'utf8');
+ if(!html.includes(`__${label}_UI_CODE__`)||!html.includes(`__${label}_UI_STYLES__`))throw new Error(`${label} insertion point missing`);
+ if(/<\/script/i.test(code)||/<\/style/i.test(css))throw new Error(`${label} contains an unsafe HTML terminator.`);
+ html=html.replace(`__${label}_UI_CODE__`,()=>code).replace(`__${label}_UI_STYLES__`,()=>css);
+}
+if(/__(?:KNOWLEDGE|REVIEWS|USERS|CHAT|DASHBOARD|AVAILABILITY|CRM|COLLABORATION)_UI_(?:CODE|STYLES)__/.test(html))throw new Error('A workspace asset was not packaged.');
 const inlineScript=html.match(/<script[^>]*>([\s\S]*?)<\/script>/)?.[1];
 if(!inlineScript)throw new Error('Portal script is missing.');
 new Function(inlineScript);

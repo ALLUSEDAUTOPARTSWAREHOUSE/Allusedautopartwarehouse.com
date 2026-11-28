@@ -120,7 +120,7 @@ async function finishManualUserSave(receipt, pending) {
   toast(receipt.duplicate === true
     ? 'This user was already created. The password from the original submission is unchanged. First sign in through AUAPW account sign-in, change that temporary password, and complete any required authenticator setup.'
     : 'Team user created. First sign in through AUAPW account sign-in, change the temporary password, and complete any required authenticator setup. Share the sign-in details securely.');
-  await navigate('records/users?recordId=' + encodeURIComponent(id));
+  await navigate('records/users?scope=all&period=all&recordId=' + encodeURIComponent(id));
 }
 function manualUserSummary(pending) {
   return '<dl class="detail-grid">' + [['Name', pending.fields.name], ['Work email', pending.fields.email], ['Team role', human(pending.fields.role)]]

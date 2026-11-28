@@ -148,6 +148,21 @@ export async function getKnowledgeArticle(env,user,id) {
   } catch(error) { storageFailure(error); }
 }
 
+/** A chat reply can inherit several published dependencies. Return their exact
+ * canonical values in one bounded read so atomic publication guards do not
+ * require one D1 request per article. Publication and audience checks are the
+ * same as the single-article read above. */
+export async function getKnowledgeArticleBatch(env,user,ids) {
+  authorized(user);
+  if (!Array.isArray(ids)||ids.length>16||ids.some(id=>typeof id!=='string'||!UUID.test(id))) issue('Choose a bounded list of knowledge articles.');
+  const unique=[...new Set(ids)];if(!unique.length)return [];
+  try {
+    const records=await rows(database(env),`SELECT id,published_json,published_at FROM ops_knowledge_articles a WHERE a.id IN (${unique.map(()=>'?').join(',')}) AND a.status='published' AND a.published_json IS NOT NULL
+      AND (?=1 OR EXISTS(SELECT 1 FROM json_each(a.published_json,'$.audience') WHERE value=?))`,[...unique,rank(user)>=3?1:0,mappedRole(user)]);
+    return Promise.all(records.map(article));
+  } catch(error) { storageFailure(error); }
+}
+
 const ASSISTANT_CATEGORIES=Object.freeze({sales:['fitment','sales_objections','payments_quotes'],support:['customer_support','customer_history','returns_disputes'],buying:['sourcing','fitment','part_history'],orders:['shipping_orders','payments_quotes','policies'],disputes:['returns_disputes','policies','customer_history'],reputation:['customer_support','customer_history','marketing_content'],content:['marketing_content','parts_catalog','policies']});
 const SEARCH_STOP=new Set('a an the and or but for from with into that this these those what which when where how why who please help show tell give make model year customer customers record records request requested need needs want wants company auapw'.split(' '));
 function assistantTerms(context){

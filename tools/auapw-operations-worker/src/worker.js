@@ -1,6 +1,6 @@
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
-import { MODULES, ROLE_RANK, rank, requireRank, moduleFor, metaModules, listRecords, readRecord, relatedRecords, recordActivity, staffList, applyAction, event, eventStatement, rows, one, run, policy, activityList, reports, overview, fail } from './data.js';
+import { MODULES, ROLE_RANK, rank, requireRank, moduleFor, metaModules, listRecords, readRecord, assertManualSnapshot, relatedRecords, recordActivity, staffList, applyAction, event, eventStatement, rows, one, run, policy, activityList, reports, overview, fail } from './data.js';
 import { TEAMS, enqueueJob, processJobs, listJobs, getJob, getAIHealth, MANUAL_JOB_SCOPE_SQL } from './ai.js';
 import { searchKnowledge, getKnowledgeArticle, listKnowledgeDocuments, getKnowledgeDocument, getKnowledgeHistory, mutateKnowledge, knowledgeMeta } from './knowledge.js';
 import { createManualRecord, getManualRecordReceipt, isManualRecordId } from './manual-records.js';
@@ -8,8 +8,13 @@ import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews
 import { renderPublicReviewPage } from './review-links-page.js';
 import { SOURCE_COLUMNS } from './schema.js';
 import { createTeamUser, getUserCreationReceipt, userManagementMeta } from './team-users.js';
+import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessage } from './chat.js';
+import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } from './dashboard-metrics.js';
+import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
+import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
+import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 
-export const BUILD = '2026.11.29-cloudflare.2';
+export const BUILD = '2026.11.29-cloudflare.3';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',
@@ -29,6 +34,8 @@ async function body(request,maxBytes=20000){if(Number(request.headers.get('conte
 function teamFor(key,user){const t=TEAMS.find(x=>x.key===key);if(!t)fail('Assistant team not found.',404);const min=typeof t.minRole==='number'?t.minRole:(ROLE_RANK[t.minRole]||1);requireRank(user,min);return t;}
 function visibleJob(job,user){if(!job)return false;const m=MODULES.find(x=>x.key===job.module);if(!m||rank(user)<m.min)return false;return rank(user)>=3||job.owner_id===user.id||job.ownerId===user.id;}
 async function dispatchJob(env,id){if(env.AI_QUEUE){await env.AI_QUEUE.send({jobId:id},{contentType:'json'});return true;}return false;}
+async function dispatchWorkRouting(env,ctx,{limit=2}={}){const task=assignAvailableWork(env,{limit}).catch(()=>console.error(JSON.stringify({event:'work_routing_unavailable'})));if(typeof ctx?.waitUntil==='function')ctx.waitUntil(task);else await task;}
+async function dispatchDepartmentRouting(env){if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'department-routing'},{contentType:'json'});}
 async function visibleCurrentJob(env,job,user){
  if(!visibleJob(job,user))return false;
  const id=job.record_id||job.recordId;
@@ -45,18 +52,23 @@ async function queueForRecord(env,user,key,id,record,activity,instruction='',tea
 }
 async function probeSchema(db,tables){
  if(typeof db?.prepare!=='function')return {ready:false,state:'missing_binding'};
- const checks=await Promise.allSettled(Object.entries(tables).map(([table,fields])=>rows(db,`SELECT ${fields.map(field=>'"'+table+'"."'+field+'"').join(',')} FROM "${table}" LIMIT 0`)));
- return {ready:checks.every(check=>check.status==='fulfilled'),state:checks.every(check=>check.status==='fulfilled')?'ready':'storage_unavailable'};
+ const checks=Object.entries(tables).map(([table,fields],index)=>`EXISTS(SELECT ${fields.map(field=>'"'+table+'"."'+field+'"').join(',')} FROM "${table}" LIMIT 0) AS check_${index}`);
+ try{await rows(db,'SELECT '+checks.join(',')+' LIMIT 0');return {ready:true,state:'ready'};}catch{return {ready:false,state:'storage_unavailable'};}
 }
 async function settingsView(env,user){
  const checkedAt=new Date().toISOString();
  const sourceTables=Object.fromEntries(MODULES.map(module=>[module.table,SOURCE_COLUMNS[module.table].map(column=>column.key)]));
- const [history,automationRead,health,source,core,manual,knowledge,reviews]=await Promise.allSettled([
+ const [history,automationRead,health,source,core,manual,knowledge,reviews,chat,costs,routing,crm,collaboration]=await Promise.allSettled([
   rows(env.OPS,'SELECT id,status,details,created_at FROM deploy_checks ORDER BY created_at DESC LIMIT 10'),policy(env),getAIHealth(env),probeSchema(env.READ,sourceTables),
   probeSchema(env.OPS,{events:['id','actor_id','module','record_id','detail'],record_state:['module','record_id','status','assigned_to','updated_at'],settings:['key','value'],ai_jobs:['id','status','lease_token','lease_expires_at'],ai_daily_usage:['day','attempts']}),
   probeSchema(env.OPS,{ops_manual_records:['id','module','request_id','payload_hash','record_json','items_json','receipt_json']}),
   probeSchema(env.OPS,{ops_knowledge_articles:['id','draft_json','published_json','revision'],ops_knowledge_events:['id','article_id','response_json','next_version']}),
-  probeSchema(env.OPS,{ops_review_connections:['provider','revision','config_json'],ops_review_events:['id','next_version','response_json'],ops_review_runs:['id','status','config_revision'],ops_review_cache:['provider','config_revision','expires_at']})
+  probeSchema(env.OPS,{ops_review_connections:['provider','revision','config_json'],ops_review_events:['id','next_version','response_json'],ops_review_runs:['id','status','config_revision'],ops_review_cache:['provider','config_revision','expires_at']}),
+  probeSchema(env.OPS,{portal_chat_threads:['id','owner_id','owner_role','authentication_mode','provider','context_module','context_record_id'],portal_chat_turns:['request_id','thread_id','status','result_json','sources_json','context_version']}),
+  probeSchema(env.OPS,{ops_order_costs:['order_id','purchase_cents','shipping_cents','other_cents','revision'],ops_order_cost_events:['request_id','actor_id','payload_hash','receipt_json']}),
+  probeSchema(env.OPS,{ops_work_routing_config:['id','enabled','activated_at'],ops_work_availability:['user_id','available','revision','lease_expires_at'],ops_work_availability_requests:['request_id','actor_id','receipt_json'],ops_work_assignments:['id','record_id','assigned_to','sequence'],ops_work_routing_cursors:['stream','after_jd','after_id','revision','cycle_until'],ops_staff_presence:['user_id','user_role','heartbeat_at','lease_expires_at'],ops_department_members:['user_id','department']}),
+  probeSchema(env.OPS,{ops_crm_followups:['id','module','record_id','due_at','status','revision'],ops_communication_preferences:['user_id','preferences_json','revision'],ops_crm_requests:['request_id','actor_id','payload_hash','receipt_json']}),
+  probeSchema(env.OPS,{ops_department_config:['id','revision','last_sequence'],ops_department_members:['user_id','department','last_assigned_sequence'],ops_deal_handoffs:['id','module','record_id','department','assigned_to','revision'],ops_record_attribution:['module','record_id','platform','revision'],ops_record_messages:['id','module','record_id','body','request_id'],ops_collaboration_requests:['request_id','actor_id','kind','payload_hash','response_json']})
  ]);
  const ready=result=>result.status==='fulfilled'&&result.value.ready===true;
  const automation=automationRead.status==='fulfilled'?automationRead.value:{enabled:false,onOpen:false,maxPerRun:1,maxPerDay:1,configurationReady:false,intervalMinutes:15,externalActions:false};
@@ -72,9 +84,16 @@ async function settingsView(env,user){
    integration('Assistant queue',typeof env.AI_QUEUE?.send==='function','The durable queue binding is present. Delivery was not triggered by this check.','The durable queue binding is missing. Queue delivery has not been verified.'),
    integration('Manual entry storage',ready(core)&&ready(manual),'Manual lead/order storage and receipt fields are reachable.','Manual entry storage or its workflow dependencies are unavailable.'),
    integration('Knowledge storage',ready(knowledge),'Managed draft, published-content and revision fields are reachable.','Managed knowledge storage is unavailable. Apply or repair its reviewed operations schema.'),
+   integration('Personal assistant conversations',ready(chat),'Private conversation and request-recovery storage is ready.','Conversation storage is unavailable. Apply or repair its reviewed operations schema.'),
+   integration('Monthly order margin',ready(costs),'Actual order-cost and revision storage is ready. Unknown costs remain excluded from margin.','Actual-cost storage is unavailable. Revenue and order counts retain their separate availability.'),
+   integration('Work availability and assignment',ready(routing),'Availability, presence and assignment history storage is ready. Individual Sales and Staff can opt in from their dashboard.','Availability and automatic assignment storage is unavailable.'),
+   integration('CRM follow-ups and preferences',ready(crm),'Record-bound follow-ups and personal communication preferences are ready. Open My CRM or Calls & email.','CRM follow-up and communication preference storage is unavailable.'),
+   integration('Buying, Support & internal conversations',ready(collaboration),'Department queues, current membership, record messages and source-attribution storage are ready.','Team-work storage is unavailable. Apply or repair the reviewed collaboration schema.'),
+   {name:'JustCall dialer',status:'setup available',detail:'Calls & email opens the official JustCall dialer for a user-reviewed number. Sign in to JustCall to place the call. Call-history API sync is not connected.',lastChecked:checkedAt},
+   {name:'Email workspace',status:'setup available',detail:'Choose System email, Gmail or Outlook and save your signature in Calls & email. Drafting and app handoff are available; inbox sync and server-side sending are not connected.',lastChecked:checkedAt},
    {name:'Customer messaging',status:'not connected',detail:'No automatic external messages are sent.'},
    {name:'Public reviews',status:ready(reviews)?'setup available':'storage unavailable',detail:ready(reviews)?'Review configuration, history and cache tables are reachable. Open Reviews to check provider credentials and saved listing status.':'Review connection storage is unavailable. Apply or repair its reviewed operations schema.',lastChecked:checkedAt}
-  ],checks:rank(user)>=3&&history.status==='fulfilled'?history.value:[],configuration:{sourceReady:ready(source),operationsReady:ready(core),manualReady:ready(core)&&ready(manual),knowledgeReady:ready(knowledge),reviewsReady:ready(reviews),automationReady:automation.configurationReady,queueBinding:typeof env.AI_QUEUE?.send==='function'},sourceMutations:false,externalActions:false,identityMode:user.email==='break-glass@local'?'shared admin key':'individual account'};
+  ],checks:rank(user)>=3&&history.status==='fulfilled'?history.value:[],configuration:{sourceReady:ready(source),operationsReady:ready(core),manualReady:ready(core)&&ready(manual),knowledgeReady:ready(knowledge),reviewsReady:ready(reviews),chatReady:ready(chat),costsReady:ready(costs),routingReady:ready(routing),crmReady:ready(crm),collaborationReady:ready(collaboration),automationReady:automation.configurationReady,queueBinding:typeof env.AI_QUEUE?.send==='function'},sourceMutations:false,externalActions:false,identityMode:user.email==='break-glass@local'?'shared admin key':'individual account'};
 }
 async function handleApi(request,env,ctx,url){
  const path=url.pathname,headers=new Headers();
@@ -95,6 +114,86 @@ async function handleApi(request,env,ctx,url){
  }
  const auth=await authUser(env,request,headers);if(!auth.user)return json({error:auth.setupRequired?'Required security setup is incomplete.':'Your session has expired. Please sign in.',setupRequired:!!auth.setupRequired,setupUrl:auth.setupRequired?'https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security':undefined},auth.setupRequired?403:401,headers);
  const user=auth.user;if(!['GET','HEAD'].includes(request.method))checkMutation(request);
+ if(path==='/api/work/team-presence'){requireRank(user,4);if(request.method!=='GET')return json({error:'Team presence is read-only.'},405,headers);return json(await getTeamPresence(env,user),200,headers);}
+ if(path==='/api/work/availability'){
+  if(request.method==='GET')return json(await getWorkAvailability(env,user),200,headers);
+  if(request.method!=='POST')return json({error:'Use the availability switch to update your preference.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON availability request.',415);
+  const result=await setWorkAvailability(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)});
+  await dispatchWorkRouting(env,ctx);await dispatchDepartmentRouting(env);return json(result,200,headers);
+ }
+ const availabilityReceipt=path.match(/^\/api\/work\/availability\/requests\/([a-f0-9-]+)$/i);
+ if(availabilityReceipt){if(request.method!=='GET')return json({error:'Availability receipts are read-only.'},405,headers);return json(await getAvailabilityRequest(env,user,availabilityReceipt[1]),200,headers);}
+ if(path==='/api/work/heartbeat'){
+  if(request.method!=='POST')return json({error:'Presence updates require a signed-in session.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON presence update.',415);
+  const input=await body(request,1024);if(Object.keys(input).length)fail('Presence updates cannot change availability or account details.');
+  const result=await heartbeatWorkAvailability(env,user,{verifySession:liveSessionVerifier(env,request)});
+  if(result.available){await dispatchWorkRouting(env,ctx);await dispatchDepartmentRouting(env);}return json(result,200,headers);
+ }
+ if(path==='/api/collaboration/departments'){
+  requireRank(user,4);if(request.method==='GET')return json(await getDepartmentSettings(env,user),200,headers);
+  if(request.method!=='POST')return json({error:'Use department settings to save membership.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send JSON department settings.',415);
+  const result=await saveDepartmentSettings(env,user,await body(request,32768),{verifySession:liveSessionVerifier(env,request)});await dispatchDepartmentRouting(env);return json(result,200,headers);
+ }
+ if(path==='/api/collaboration/queues'&&request.method==='GET')return json(await listHandoffs(env,user,{department:url.searchParams.get('department')||'all',status:url.searchParams.get('status')||'queued',page:Number(url.searchParams.get('page'))||1}),200,headers);
+ const collaborationRecord=path.match(/^\/api\/collaboration\/records\/(leads|orders)\/([^/]+)$/);
+ if(collaborationRecord){
+  if(request.method!=='GET')return json({error:'Record collaboration reads use GET.'},405,headers);let id;try{id=decodeURIComponent(collaborationRecord[2]);}catch{fail('Choose a valid record reference.');}
+  const result=await getRecordCollaboration(env,user,collaborationRecord[1],id);await event(env,user,'record_opened',collaborationRecord[1],id,'opened','Opened internal record collaboration.');result.activity=await recordActivityInsights(env,user,collaborationRecord[1],id);await assertCollaborationAccess(env,user,collaborationRecord[1],id);return json(result,200,headers);
+ }
+ if(path==='/api/collaboration/actions'){
+  if(request.method!=='POST')return json({error:'Use a collaboration form to save this action.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON collaboration request.',415);
+  const result=await mutateRecordCollaboration(env,user,await body(request,16384),{verifySession:liveSessionVerifier(env,request)});if(result.kind==='close_deal')await dispatchDepartmentRouting(env);return json(result,200,headers);
+ }
+ const collaborationReceipt=path.match(/^\/api\/collaboration\/requests\/([a-f0-9-]+)$/i);
+ if(collaborationReceipt){if(request.method!=='GET')return json({error:'Collaboration receipts are read-only.'},405,headers);return json(await getCollaborationReceipt(env,user,collaborationReceipt[1]),200,headers);}
+ if(path==='/api/crm'&&request.method==='GET')return json(await getCrmWorkspace(env,user,{status:url.searchParams.get('status')||'open',period:url.searchParams.get('period')||'all',page:Number(url.searchParams.get('page'))||1}),200,headers);
+ if(path==='/api/crm/settings'){
+  if(request.method==='GET')return json(await getCommunicationSettings(env,user),200,headers);
+  if(request.method!=='POST')return json({error:'Use Calls & email to save your communication preferences.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send JSON communication preferences.',415);
+  return json(await saveCommunicationSettings(env,user,await body(request,16384),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ if(path==='/api/crm/followups'){
+  if(request.method!=='POST')return json({error:'Use the CRM follow-up form.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON follow-up request.',415);
+  return json(await mutateCrmFollowup(env,user,await body(request,16384),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ const crmReceipt=path.match(/^\/api\/crm\/requests\/([a-f0-9-]+)$/i);
+ if(crmReceipt){if(request.method!=='GET')return json({error:'CRM receipts are read-only.'},405,headers);return json(await getCrmRequest(env,user,crmReceipt[1]),200,headers);}
+ if(path==='/api/dashboard/metrics'&&request.method==='GET')return json(await getDashboardMetrics(env,user,{period:url.searchParams.get('period')||'this_month'}),200,headers);
+ const costPath=path.match(/^\/api\/dashboard\/order-costs\/([^/]+)$/);
+ if(costPath){
+  requireRank(user,3);let orderId;try{orderId=decodeURIComponent(costPath[1]);}catch{fail('Choose a valid order reference.');}
+  if(request.method==='GET')return json(await getOrderCosts(env,user,orderId),200,headers);
+  if(request.method!=='POST')return json({error:'Use the order-cost form to save actual costs.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON order-cost request.',415);
+  const input=await body(request,16384),current=await liveSessionVerifier(env,request)();
+  if(!current||current.id!==user.id||current.role!==user.role)fail('Your account changed before the cost save. Sign in again.',403);
+  return json(await saveOrderCosts(env,current,orderId,input,{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ const costReceiptPath=path.match(/^\/api\/dashboard\/cost-requests\/([a-f0-9-]+)$/i);
+ if(costReceiptPath&&request.method==='GET'){
+  requireRank(user,3);const receipt=await getCostRequest(env,user,costReceiptPath[1]);
+  return receipt?json(receipt,200,headers):json({error:'Cost request not found.',code:'COST_REQUEST_NOT_FOUND'},404,headers);
+ }
+ if(path==='/api/chat/threads'&&request.method==='GET')return json(await listChatThreads(env,user),200,headers);
+ if(path==='/api/chat/messages'){
+  if(request.method!=='POST')return json({error:'Use the assistant message form.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON assistant message.',415);
+  const result=await sendChatMessage(env,user,await body(request,65536),{verifySession:liveSessionVerifier(env,request)});
+  return json(result,result.status==='pending'?202:200,headers);
+ }
+ const chatRead=path.match(/^\/api\/chat\/(threads|requests)\/([a-f0-9-]+)$/i);
+ if(chatRead){
+  if(request.method!=='GET')return json({error:'This assistant resource is read-only.'},405,headers);
+  const result=chatRead[1]==='threads'?await getChatThread(env,user,chatRead[2]):await getChatReceipt(env,user,chatRead[2]);
+  if(!result)return json({error:'Assistant request not found.',code:'CHAT_NOT_FOUND'},404,headers);
+  return json(result,200,headers);
+ }
  if(path==='/api/admin/users'){
   requireRank(user,4);
   if(request.method!=='POST')return json({error:'Use the manual user form to create an account.'},405,headers);
@@ -156,25 +255,25 @@ async function handleApi(request,env,ctx,url){
  }
 
  if(path==='/api/logout'&&request.method==='POST'){const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');return json({ok:true},200,headers);}
- if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
+ if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
  if(path==='/api/team'&&request.method==='GET')return json({rows:await staffList(env)},200,headers);
  if(path==='/api/overview'&&request.method==='GET'){
   const result=await overview(env,user);const allowed=MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key);const counts=await rows(env.OPS,`SELECT status,count(*) AS n FROM ai_jobs WHERE module IN (${allowed.map(()=>'?').join(',')})${rank(user)<3?' AND owner_id=? AND '+MANUAL_JOB_SCOPE_SQL:''} GROUP BY status`,[...allowed,...(rank(user)<3?[user.id,user.id]:[])]);result.ai={queued:0,running:0,completed:0,failed:0,...Object.fromEntries(counts.map(x=>[x.status,Number(x.n)]))};result.teams=TEAMS;return json(result,200,headers);
  }
  const recordMatch=path.match(/^\/api\/records\/([a-z]+)(?:\/([^/]+))?(?:\/(action))?$/);
  if(recordMatch){const [,key,rawId,actionPath]=recordMatch;moduleFor(key,user);const id=rawId?decodeURIComponent(rawId):'';
-  if(!id&&request.method==='GET'){const result=await listRecords(env,user,key,url.searchParams);await event(env,user,'workspace_viewed',key,'','opened',`Viewed page ${result.page}; ${result.rows.length} records returned; ${result.total} matching records.`);return json(result,200,headers);}
+  if(!id&&request.method==='GET'){const result=await listRecords(env,user,key,url.searchParams);await event(env,user,'workspace_viewed',key,'','opened',`Viewed page ${result.page}; ${result.rows.length} records returned; ${result.total} matching records.`);await assertManualSnapshot(env,user,key,result.rows);return json(result,200,headers);}
   if(id&&!actionPath&&request.method==='GET'){
    const record=await readRecord(env,user,key,id);let viewId=null,openedAt=null;
-   if(url.searchParams.get('track')!=='0'){openedAt=new Date().toISOString();viewId=await event(env,user,'record_opened',key,id,'opened','Opened record details.');}
+   if(url.searchParams.get('track')!=='0'){openedAt=new Date().toISOString();viewId=await event(env,user,'record_opened',key,id,'opened','Opened record details.');record.activity_open_count=Number(record.activity_open_count||0)+1;record.activity_last_opened_at=openedAt;record.activity_last_opened_by=user.name||user.email||'Staff member';}
    const [activity,related]=await Promise.all([recordActivity(env,user,key,id),relatedRecords(env,user,key,id)]);
    const p=await policy(env);let automaticJob=null;
    // Leave time for lease cleanup inside the HTTP waitUntil 30-second window.
    if(viewId&&p.enabled&&p.onOpen){try{const q=await queueForRecord(env,user,key,id,{...record,related_records:related},activity);automaticJob=q.job;if(q.job.requiresLiveSession){if(typeof ctx?.waitUntil==='function'&&(q.created||(q.job.status==='queued'&&q.job.error_code==='AI_SESSION_REQUIRED')))ctx.waitUntil(processJobs(env,{limit:1,jobId:q.job.id,verifySession:liveSessionVerifier(env,request),inferenceTimeoutMs:20000}).catch(()=>console.error(JSON.stringify({event:'auto_session_processing_failed',module:key}))));}else if(q.created)await dispatchJob(env,q.job.id);}catch(e){console.error(JSON.stringify({event:'auto_queue_failed',module:key,code:e.status||'queue_error'}));}}
    const jobs=await listJobs(env,{...jobFilters(user),module:key,recordId:id,pageSize:100});const aiJobs=(jobs.rows||jobs||[]).filter(j=>j.module===key&&(j.record_id===id||j.recordId===id)&&visibleJob(j,user));
-   return json({record,activity,related,aiJobs,automaticJob,viewId,openedAt,tracked:!!viewId,source:record.origin==='manual'?'AUAPW manual entry':'AUAPW staging'},200,headers);
+   await assertManualSnapshot(env,user,key,[record]);return json({record,activity,related,aiJobs,automaticJob,viewId,openedAt,tracked:!!viewId,source:record.origin==='manual'?'AUAPW manual entry':'AUAPW staging'},200,headers);
   }
-  if(id&&actionPath&&request.method==='POST'){const result=await applyAction(env,user,key,id,await body(request));result.activity=await recordActivity(env,user,key,id);return json(result,200,headers);}
+  if(id&&actionPath&&request.method==='POST'){const result=await applyAction(env,user,key,id,await body(request));result.activity=await recordActivity(env,user,key,id);await assertManualSnapshot(env,user,key,[result.record]);return json(result,200,headers);}
  }
  if(path==='/api/activity'&&request.method==='GET')return json(await activityList(env,user,url.searchParams),200,headers);
  if(path==='/api/reports'&&request.method==='GET')return json(await reports(env,user,url.searchParams),200,headers);
@@ -210,11 +309,15 @@ async function handleApi(request,env,ctx,url){
 
 async function verifyRuntime(env){
  const previous=await one(env.OPS,"SELECT status FROM deploy_checks WHERE id='data-runtime'");if(previous?.status==='passed')return;
- const checks=[];for(const module of MODULES){try{const result=await listRecords(env,{id:'system',name:'Runtime verification',role:'admin'},module.key,new URLSearchParams('pageSize=1'));checks.push({module:module.key,ok:true,total:result.total});}catch(e){checks.push({module:module.key,ok:false});}}
+ const checks=[];for(const module of MODULES){try{const result=await listRecords(env,{id:'system',name:'Runtime verification',role:'admin'},module.key,new URLSearchParams('pageSize=1'),{insights:false});checks.push({module:module.key,ok:true,total:result.total});}catch(e){checks.push({module:module.key,ok:false});}}
  await run(env.OPS,"INSERT INTO deploy_checks(id,status,details) VALUES('data-runtime',?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,details=excluded.details,created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",[checks.every(c=>c.ok)?'passed':'failed',JSON.stringify({build:BUILD,modules:checks})]);
 }
 
 export async function scheduledRun(env){
+ // Give routing its own invocation and D1 budget. Presence heartbeats also
+ // dispatch bounded work directly; routing remains independent of AI policy.
+ if(typeof env.AI_QUEUE?.send==='function')await env.AI_QUEUE.send({kind:'work-routing'},{contentType:'json'});
+ await dispatchDepartmentRouting(env);
  await pruneReviewCache(env);
  await verifyRuntime(env);
  const p=await policy(env);if(!p.enabled)return {paused:true};
@@ -242,7 +345,7 @@ const worker = {
  async fetch(request,env,ctx){
   const url=new URL(request.url);
   try{
-   if(url.pathname==='/health'&&['GET','HEAD'].includes(request.method))return json({ok:true,app:'AUAPW Operations',build:BUILD,authenticationRequired:true,aiConfigured:!!env.AI,unifiedWorkspace:true,knowledgeArticles:127,assistantKnowledge:true,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,reviewConnections:true});
+   if(url.pathname==='/health'&&['GET','HEAD'].includes(request.method))return json({ok:true,app:'AUAPW Operations',build:BUILD,authenticationRequired:true,aiConfigured:!!env.AI,unifiedWorkspace:true,knowledgeArticles:127,assistantKnowledge:true,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true});
    if(url.pathname==='/reviews'&&['GET','HEAD'].includes(request.method)){
     const nonce=token(),headers=new Headers(SECURITY),links=await getPublicReviewLinks(env);
     headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'none'; style-src 'nonce-${nonce}'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`);
@@ -254,12 +357,22 @@ const worker = {
     const nonce=token(),headers=new Headers(SECURITY);headers.set('content-type','text/html; charset=utf-8');headers.set('content-security-policy',`default-src 'self'; script-src 'nonce-${nonce}'; style-src 'self' 'nonce-${nonce}'; style-src-attr 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'`);return new Response(UI_HTML.replaceAll('__CSP_NONCE__',nonce),{headers});
    }
    return json({error:'Not found.'},404);
-  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
+  }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
  async scheduled(controller,env,ctx){await scheduledRun(env);},
  async queue(batch,env,ctx){
-  if(!(await policy(env)).enabled){for(const message of batch.messages)message.ack();return;}
-  for(const message of batch.messages){
+  let aiEnabled;
+  for(const [index,message] of batch.messages.entries()){
+   if(index>0){message.retry({delaySeconds:60});continue;}
+   if(message.body?.kind==='department-routing'){
+    try{await assignAvailableHandoffs(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'department_routing_queue_retry'}));message.retry({delaySeconds:60});}
+    continue;
+   }
+   if(message.body?.kind==='work-routing'){
+    try{await assignAvailableWork(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'work_routing_queue_retry'}));message.retry({delaySeconds:60});}
+    continue;
+   }
+   aiEnabled??=(await policy(env)).enabled;if(!aiEnabled){message.ack();continue;}
    const id=message.body?.jobId;if(typeof id!=='string'||id.length>200){message.ack();continue;}
    try{if((await getJob(env,id))?.requiresLiveSession){message.ack();continue;}await processJobs(env,{limit:1,jobId:id});const job=await getJob(env,id);
     if(job?.module==='__verification__'&&['completed','failed'].includes(job.status)){await run(env.OPS,"INSERT INTO deploy_checks(id,status,details) VALUES('ai-runtime',?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,details=excluded.details,created_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')",[job.status==='completed'?'passed':'failed',JSON.stringify({model:job.model,jobId:job.id,finishedAt:job.finishedAt,error:job.error||null,synthetic:true})]);await verifyRuntime(env);}

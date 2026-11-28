@@ -1,4 +1,6 @@
 import { SOURCE_COLUMNS } from './schema.js';
+import { recordPeriod } from './periods.js';
+import { decorateRecordRows } from './record-collaboration.js';
 import { MANUAL_COLUMNS, manualCapabilities, isManualRecordId, countManualRecords, sliceManualRecords, readManualRecord, manualRelatedRecords, applyManualAction } from './manual-records.js';
 
 export const ROLE_RANK = Object.freeze({customer:0,sales:1,staff:2,manager:3,admin:4});
@@ -28,7 +30,7 @@ export function columnDefs(m,user){
  const columns=SOURCE_COLUMNS[m.table].filter(x=>!PRIVATE.test(x.key)&&!(rank(user)<3&&x.key==='cost_cents')).map(x=>({key:x.key,label:x.key==='status'?'Record status':title(x.key),type:x.key.endsWith('_cents')?'money':x.key.endsWith('_at')?'datetime':/INT|REAL/.test(x.sqlType)?'number':'text'}));
  return ['leads','orders'].includes(m.key)?[...columns,...MANUAL_COLUMNS]:columns;
 }
-export function metaModules(user){return MODULES.filter(m=>rank(user)>=m.min).map(m=>({key:m.key,label:m.label,team:m.team,minRole:m.min,writable:true,sourceWritable:false,...manualCapabilities(user,m.key),statuses:m.statuses||[],workflowStatuses:OUTCOMES,columns:[...columnDefs(m,user),{key:'workflow_status',label:'Workflow outcome'},{key:'workflow_assigned_name',label:'Workflow owner'},{key:'workflow_updated_at',label:'Workflow updated',type:'datetime'}]}));}
+export function metaModules(user){return MODULES.filter(m=>rank(user)>=m.min).map(m=>({key:m.key,label:m.label,team:m.team,minRole:m.min,writable:true,sourceWritable:false,...manualCapabilities(user,m.key),statuses:m.statuses||[],workflowStatuses:OUTCOMES,columns:[...columnDefs(m,user),...(['leads','orders'].includes(m.key)?[{key:'marketing_platform',label:'Marketing source'},{key:'marketing_campaign',label:'Marketing campaign'},{key:'marketing_attribution_origin',label:'Attribution evidence'}]:[]),{key:'workflow_status',label:'Workflow outcome'},{key:'workflow_assigned_name',label:'Workflow owner'},{key:'workflow_updated_at',label:'Workflow updated',type:'datetime'},{key:'activity_open_count',label:rank(user)>=3?'Recorded opens':'Your recorded opens',type:'number'},{key:'activity_last_opened_at',label:rank(user)>=3?'Last opened':'Your last open',type:'datetime'},{key:'activity_last_opened_by',label:'Last opening user'},{key:'activity_last_edited_at',label:rank(user)>=3?'Last edited':'Your last edit',type:'datetime'},{key:'activity_last_edited_by',label:'Last editing user'}]}));}
 const ident=s=>'"'+s.replace(/"/g,'""')+'"';
 const projection=(m,user)=>columnDefs(m,user).filter(x=>SOURCE_COLUMNS[m.table].some(c=>c.key===x.key)).map(x=>ident(x.key)).join(',');
 export async function rows(db,sql,params=[]){const result=await db.prepare(sql).bind(...params).all();return result.results||[];}
@@ -39,12 +41,21 @@ export function eventStatement(env,user,action,module='',recordId='',outcome='',
  return {id,statement:env.OPS.prepare('INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,duration_ms) VALUES(?,?,?,?,?,?,?,?,?,?)').bind(id,user?.id||'system',user?.name||'System',user?.role||'system',action,module,String(recordId),outcome,String(detail).slice(0,4000),duration)};
 }
 export async function event(env,user,action,module='',recordId='',outcome='',detail='',duration=null){const e=eventStatement(env,user,action,module,recordId,outcome,detail,duration);await e.statement.run();return e.id;}
-async function withWorkflow(env,module,data){
+export async function assertManualSnapshot(env,user,module,records){
+ if(rank(user)>=3)return;
+ const ids=[...new Set(records.map(record=>String(record.id)).filter(isManualRecordId))];if(!ids.length)return;
+ const current=await rows(env.OPS,'SELECT record_id FROM record_state WHERE module=? AND assigned_to=? AND record_id IN (SELECT value FROM json_each(?))',[module,user.id,JSON.stringify(ids)]);
+ const permitted=new Set(current.map(row=>row.record_id));
+ if(ids.some(id=>!permitted.has(id)))fail('A manual record was reassigned while this view loaded. Refresh your current work.',403);
+}
+async function withWorkflow(env,module,data,user,{insights=true}={}){
  if(!data.length)return data;
  const chunks=[];for(let offset=0;offset<data.length;offset+=99)chunks.push(data.slice(offset,offset+99));
  const states=(await Promise.all(chunks.map(chunk=>rows(env.OPS,`SELECT * FROM record_state WHERE module=? AND record_id IN (${chunk.map(()=>'?').join(',')})`,[module,...chunk.map(x=>String(x.id))])))).flat();
  const map=new Map(states.map(x=>[x.record_id,x]));
- return data.map(r=>{const s=map.get(String(r.id));return {...r,...(['leads','orders'].includes(module)?{origin:r.origin||'staging',storage:r.storage||'source',manual_reference:r.manual_reference||'',created_by_name:r.created_by_name||''}:{}),source_status:r.status??null,workflow_status:s?.status||'unreviewed',workflow_assigned_to:s?.assigned_to||'',workflow_assigned_name:s?.assigned_name||'',workflow_updated_at:s?.updated_at||null};});
+ const decorated=data.map(r=>{const s=map.get(String(r.id));return {...r,...(['leads','orders'].includes(module)?{origin:r.origin||'staging',storage:r.storage||'source',manual_reference:r.manual_reference||'',created_by_name:r.created_by_name||''}:{}),source_status:r.status??null,workflow_status:s?.status||'unreviewed',workflow_assigned_to:s?.assigned_to||'',workflow_assigned_name:s?.assigned_name||'',workflow_updated_at:s?.updated_at||null};});
+ const result=insights?await decorateRecordRows(env,user,module,decorated):decorated;
+ await assertManualSnapshot(env,user,module,result);return result;
 }
 function sourceSortExpression(m,sort){
  const column=SOURCE_COLUMNS[m.table].find(column=>column.key===sort);
@@ -85,31 +96,40 @@ async function mergedRecordPage(sourceFetch,manualFetch,sourceCount,manualCount,
  }
  return merged;
 }
-export async function listRecords(env,user,key,searchParams){
+export async function listRecords(env,user,key,searchParams,{insights=true}={}){
  const m=moduleFor(key,user);const page=Math.max(1,Math.min(10000,Math.floor(Number(searchParams.get('page'))||1)));const pageSize=Math.max(1,Math.min(100,Math.floor(Number(searchParams.get('pageSize'))||25)));
  const clauses=[m.where||'1=1'],params=[];const search=(searchParams.get('search')||'').trim().slice(0,160);
  if(search){const fields=[...new Set([...m.search,'id'])];clauses.push('('+fields.map(c=>`instr(lower(CAST(${ident(c)} AS TEXT)),lower(?))>0`).join(' OR ')+')');params.push(...fields.map(()=>search));}
  const status=searchParams.get('status');if(status&&m.statuses?.includes(status)){clauses.push('status=?');params.push(status);}
+ const period=recordPeriod(searchParams.get('period')||'all');
+ if(period.from){clauses.push('julianday(created_at)>=julianday(?) AND julianday(created_at)<julianday(?)');params.push(period.from,period.to);}
+ const scope=searchParams.get('scope')||'all';
+ if(!['all','mine'].includes(scope))fail('Choose all accessible records or records assigned to you.');
+ if(scope==='mine'){
+  let assigned;try{assigned=await rows(env.OPS,'SELECT record_id FROM record_state WHERE module=? AND assigned_to=? ORDER BY record_id LIMIT 10001',[key,user.id]);}catch{fail('Your current assignments could not be verified. Refresh after the connection is restored.',503);}
+  if(assigned.length>10000)fail('Your assignment list exceeds the supported reporting size. Ask a manager to review completed work.',503);
+  clauses.push('id IN (SELECT value FROM json_each(?))');params.push(JSON.stringify(assigned.map(row=>row.record_id)));
+ }
  const where=clauses.join(' AND '),cols=columnDefs(m,user).map(c=>c.key);
  const sort=cols.includes(searchParams.get('sort'))?searchParams.get('sort'):cols.includes('updated_at')?'updated_at':cols.includes('created_at')?'created_at':'id';
  const direction=searchParams.get('direction')==='asc'?'ASC':'DESC';
  if(['leads','orders'].includes(key)){
   const validStatus=m.statuses?.includes(status)?status:'',sortSql=sourceSortExpression(m,sort);
-  const [sourceCount,manual]=await Promise.all([one(env.READ,`SELECT count(*) AS n FROM ${ident(m.table)} WHERE ${where}`,params),countManualRecords(env,user,key,{search,status:validStatus})]);
+  const [sourceCount,manual]=await Promise.all([one(env.READ,`SELECT count(*) AS n FROM ${ident(m.table)} WHERE ${where}`,params),countManualRecords(env,user,key,{search,status:validStatus,from:period.from,to:period.to,onlyAssigned:scope==='mine'})]);
   const sourceTotal=Number(sourceCount?.n||0);
   const sourceFetch=(offset,limit,positionsOnly)=>rows(env.READ,`SELECT ${positionsOnly?'id':projection(m,user)},${sortSql} AS __sort FROM ${ident(m.table)} WHERE ${where} ORDER BY ${sortSql} ${direction},id ASC LIMIT ? OFFSET ?`,[...params,limit,offset]);
-  const manualFetch=(offset,limit,positionsOnly)=>sliceManualRecords(env,user,key,{search,status:validStatus,sort,direction,offset,limit,positionsOnly});
+  const manualFetch=(offset,limit,positionsOnly)=>sliceManualRecords(env,user,key,{search,status:validStatus,sort,direction,offset,limit,positionsOnly,from:period.from,to:period.to,onlyAssigned:scope==='mine'});
   const merged=await mergedRecordPage(sourceFetch,manualFetch,sourceTotal,manual.count,(page-1)*pageSize,pageSize,direction);
-  return {rows:await withWorkflow(env,key,merged),total:sourceTotal+manual.count,page,pageSize,columns:metaModules(user).find(x=>x.key===key).columns,source:manual.ready?'Staging and portal manual records':'Staging records; manual storage unavailable',manualStorageReady:manual.ready,totalsComplete:manual.ready,sourceCount:sourceTotal,manualCount:manual.count,manualScope:rank(user)>=3?'all_manual_records':'assigned_to_you',sort,direction:direction.toLowerCase(),asOf:new Date().toISOString()};
+  return {rows:await withWorkflow(env,key,merged,user,{insights}),total:sourceTotal+manual.count,page,pageSize,scope,period:{...period,dateField:'created_at'},columns:metaModules(user).find(x=>x.key===key).columns,source:manual.ready?'Staging and portal manual records':'Staging records; manual storage unavailable',manualStorageReady:manual.ready,totalsComplete:manual.ready,sourceCount:sourceTotal,manualCount:manual.count,manualScope:rank(user)>=3&&scope!=='mine'?'all_manual_records':'assigned_to_you',sort,direction:direction.toLowerCase(),asOf:new Date().toISOString()};
  }
  const result=await Promise.all([rows(env.READ,`SELECT ${projection(m,user)} FROM ${ident(m.table)} WHERE ${where} ORDER BY ${ident(sort)} ${direction},id ASC LIMIT ? OFFSET ?`,[...params,pageSize,(page-1)*pageSize]),one(env.READ,`SELECT count(*) AS n FROM ${ident(m.table)} WHERE ${where}`,params)]);
- return {rows:await withWorkflow(env,key,result[0]),total:Number(result[1]?.n||0),page,pageSize,columns:metaModules(user).find(x=>x.key===key).columns,source:'Cloudflare staging',asOf:new Date().toISOString()};
+ return {rows:await withWorkflow(env,key,result[0],user,{insights}),total:Number(result[1]?.n||0),page,pageSize,scope,period:{...period,dateField:'created_at'},columns:metaModules(user).find(x=>x.key===key).columns,source:'Cloudflare staging',asOf:new Date().toISOString()};
 }
 export async function readRecord(env,user,key,id){
- if(isManualRecordId(id))return (await withWorkflow(env,key,[await readManualRecord(env,user,key,id)]))[0];
+ if(isManualRecordId(id))return (await withWorkflow(env,key,[await readManualRecord(env,user,key,id)],user))[0];
  const m=moduleFor(key,user);const record=await one(env.READ,`SELECT ${projection(m,user)} FROM ${ident(m.table)} WHERE id=? AND (${m.where||'1=1'})`,[id]);
  if(!record)fail('Record not found.',404);
- return (await withWorkflow(env,key,[record]))[0];
+ return (await withWorkflow(env,key,[record],user))[0];
 }
 const relatedSpec={
  orders:[['Order items','order_items','order_id'],['Order events','order_events','order_id'],['Returns','returns','order_id'],['Refunds','refunds','order_id']],
@@ -118,10 +138,11 @@ const relatedSpec={
  chats:[['Messages','chat_messages','conversation_id']],customers:[['Saved vehicles','user_vehicles','user_id']],
 };
 export async function relatedRecords(env,user,key,id){if(isManualRecordId(id))return manualRelatedRecords(env,user,key,id);const specs=relatedSpec[key]||[];return Promise.all(specs.filter(s=>s[1]!=='refunds'||rank(user)>=3).map(async([label,table,fk])=>{const fields=SOURCE_COLUMNS[table].map(c=>c.key);const order=fields.includes('seq')?'seq DESC':fields.includes('created_at')?'created_at DESC,id DESC':'id ASC';const [records,count]=await Promise.all([rows(env.READ,`SELECT ${projection({table},user)} FROM ${ident(table)} WHERE ${ident(fk)}=? ORDER BY ${order} LIMIT 100`,[id]),one(env.READ,`SELECT count(*) AS n FROM ${ident(table)} WHERE ${ident(fk)}=?`,[id])]);return {label:label+(count?.n>100?' (latest 100 of '+count.n+')':''),module:table,rows:records,total:count?.n||0,hasMore:count?.n>100};}));}
+const OWN_EVENT_SQL="(actor_id=? OR (action LIKE 'ai_%' AND json_valid(detail) AND json_extract(detail,'$.requestedBy')=?) OR (action='record_auto_assigned' AND json_valid(detail) AND EXISTS(SELECT 1 FROM record_state current_owner WHERE current_owner.module=events.module AND current_owner.record_id=events.record_id AND current_owner.assigned_to=? AND current_owner.assigned_to=json_extract(events.detail,'$.assignedTo'))))";
 export async function recordActivity(env,user,key,id){
- moduleFor(key,user);const own=rank(user)<3?" AND (actor_id=? OR (action LIKE 'ai_%' AND json_valid(detail) AND json_extract(detail,'$.requestedBy')=?))":'';
+ moduleFor(key,user);const own=rank(user)<3?' AND '+OWN_EVENT_SQL:'';
  if(isManualRecordId(id))await readManualRecord(env,user,key,id);
- const ev=await rows(env.OPS,'SELECT * FROM events WHERE module=? AND record_id=?'+own+' ORDER BY created_at DESC LIMIT 100',[key,id,...(own?[user.id,user.id]:[])]);
+ const ev=await rows(env.OPS,'SELECT * FROM events WHERE module=? AND record_id=?'+own+' ORDER BY created_at DESC LIMIT 100',[key,id,...(own?[user.id,user.id,user.id]:[])]);
  return ev;
 }
 export async function staffList(env){return rows(env.READ,"SELECT id,name,role,is_active FROM users WHERE role IN ('sales','staff','manager','admin') ORDER BY name");}
@@ -155,10 +176,10 @@ export async function applyAction(env,user,key,id,data){
  try{await env.OPS.batch(statements);}catch(error){if(/events\.record_id/i.test(String(error?.message||'')))fail('This record changed while you were working. Reload its current assignment and outcome.',409);throw error;}
  return {ok:true,eventId,record:await readRecord(env,user,key,id)};
 }
-function eventWhere(user,sp){const clauses=['1=1'],params=[];const search=String(sp.get('search')||'').trim().slice(0,150);if(search){clauses.push('('+['actor_name','action','module','record_id','detail'].map(column=>`instr(lower(${column}),lower(?))>0`).join(' OR ')+')');params.push(...Array(5).fill(search));}if(rank(user)<3){clauses.push("(actor_id=? OR (action LIKE 'ai_%' AND json_valid(detail) AND json_extract(detail,'$.requestedBy')=?))");params.push(user.id,user.id);const allowed=['',...MODULES.filter(module=>rank(user)>=module.min).map(module=>module.key)];clauses.push(`module IN (${allowed.map(()=>'?').join(',')})`);params.push(...allowed);clauses.push("((record_id NOT LIKE 'manual-lead:%' AND record_id NOT LIKE 'manual-order:%') OR EXISTS(SELECT 1 FROM record_state scope WHERE scope.module=events.module AND scope.record_id=events.record_id AND scope.assigned_to=?))");params.push(user.id);}for(const [p,c] of [['module','module'],['action','action'],['outcome','outcome'],['actor','actor_id']]){const value=sp.get(p);if(value){clauses.push(`${c}=?`);params.push(value.slice(0,150));}}for(const [p,op] of [['from','>='],['to','<=']]){const value=sp.get(p);if(value&&/^\d{4}-\d\d-\d\d/.test(value)){clauses.push(`created_at ${op} ?`);params.push(value.slice(0,24)+(p==='to'&&value.length===10?'T23:59:59.999Z':''));}}return {where:clauses.join(' AND '),params};}
+function eventWhere(user,sp){const clauses=['1=1'],params=[];const search=String(sp.get('search')||'').trim().slice(0,150);if(search){clauses.push('('+['actor_name','action','module','record_id','detail'].map(column=>`instr(lower(${column}),lower(?))>0`).join(' OR ')+')');params.push(...Array(5).fill(search));}if(rank(user)<3){clauses.push(OWN_EVENT_SQL);params.push(user.id,user.id,user.id);const allowed=['',...MODULES.filter(module=>rank(user)>=module.min).map(module=>module.key)];clauses.push(`module IN (${allowed.map(()=>'?').join(',')})`);params.push(...allowed);clauses.push("((record_id NOT LIKE 'manual-lead:%' AND record_id NOT LIKE 'manual-order:%') OR EXISTS(SELECT 1 FROM record_state scope WHERE scope.module=events.module AND scope.record_id=events.record_id AND scope.assigned_to=?))");params.push(user.id);}for(const [p,c] of [['module','module'],['action','action'],['outcome','outcome'],['actor','actor_id']]){const value=sp.get(p);if(value){clauses.push(p==='outcome'?"CASE WHEN action='deal_closed_handoff' THEN 'confirmed' ELSE outcome END=?":`${c}=?`);params.push(value.slice(0,150));}}for(const [p,op] of [['from','>='],['to','<=']]){const value=sp.get(p);if(value&&/^\d{4}-\d\d-\d\d/.test(value)){clauses.push(`created_at ${op} ?`);params.push(value.slice(0,24)+(p==='to'&&value.length===10?'T23:59:59.999Z':''));}}return {where:clauses.join(' AND '),params};}
 export async function activityList(env,user,sp){const {where,params}=eventWhere(user,sp);const page=Math.max(1,Math.min(10000,Math.floor(Number(sp.get('page'))||1))),pageSize=Math.max(1,Math.min(200,Math.floor(Number(sp.get('pageSize'))||50)));const [data,count]=await Promise.all([rows(env.OPS,`SELECT * FROM events WHERE ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`,[...params,pageSize,(page-1)*pageSize]),one(env.OPS,`SELECT count(*) AS n FROM events WHERE ${where}`,params)]);return {rows:data,total:count?.n||0,page,pageSize,scope:rank(user)>=3?'all portal users':'your portal activity'};}
 export async function reports(env,user,sp){const {where,params}=eventWhere(user,sp);const [summary,byAgent,byOutcome,start]=await Promise.all([
- one(env.OPS,`SELECT count(*) AS total_events,sum(action='record_opened') AS record_views,sum(action IN ('workflow_status_changed','note_added','assignment_changed')) AS updates,sum(action='ai_completed') AS ai_completed,sum(action='ai_failed') AS ai_failed,sum(COALESCE(duration_ms,0)) AS observed_duration_ms FROM events WHERE ${where}`,params),
- rows(env.OPS,`SELECT actor_id AS id,actor_name AS name,sum(action='record_opened') AS opened,sum(action='workflow_status_changed' AND outcome='confirmed') AS confirmed,sum(action='workflow_status_changed' AND outcome='unable') AS unable,sum(action='workflow_status_changed' AND outcome='follow_up') AS follow_up,sum(COALESCE(duration_ms,0)) AS observed_duration_ms,max(created_at) AS last_activity FROM events WHERE ${where} GROUP BY actor_id,actor_name ORDER BY opened DESC LIMIT 200`,params),
- rows(env.OPS,`SELECT outcome,count(*) AS count FROM events WHERE ${where} AND action='workflow_status_changed' GROUP BY outcome ORDER BY count DESC`,params),one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'")]);return {summary,byAgent,byOutcome,measurementStartedAt:start?.value,scope:rank(user)>=3?'All activity in this portal':'Your activity in this portal',notes:['A record open is a view, not a confirmed lead or sale.','Workflow outcomes are explicitly selected by staff.','Observed duration measures time between drawer open and close, not attention.','Historical activity in other applications is not included.']};}
+ one(env.OPS,`SELECT count(*) AS total_events,sum(action='record_opened') AS record_views,sum(action IN ('workflow_status_changed','note_added','assignment_changed','manual_record_created','order_actual_costs_saved','crm_followup_created','crm_followup_updated','deal_closed_handoff','record_attribution_saved','record_message_added','department_handoff_updated')) AS updates,sum(action='ai_completed') AS ai_completed,sum(action='ai_failed') AS ai_failed,sum(COALESCE(duration_ms,0)) AS observed_duration_ms FROM events WHERE ${where}`,params),
+ rows(env.OPS,`SELECT actor_id AS id,actor_name AS name,sum(action='record_opened') AS opened,sum((action='workflow_status_changed' AND outcome='confirmed') OR action='deal_closed_handoff') AS confirmed,sum(action='workflow_status_changed' AND outcome='unable') AS unable,sum(action='workflow_status_changed' AND outcome='follow_up') AS follow_up,sum(COALESCE(duration_ms,0)) AS observed_duration_ms,max(created_at) AS last_activity FROM events WHERE ${where} GROUP BY actor_id,actor_name ORDER BY opened DESC LIMIT 200`,params),
+ rows(env.OPS,`SELECT CASE WHEN action='deal_closed_handoff' THEN 'confirmed' ELSE outcome END AS outcome,count(*) AS count FROM events WHERE ${where} AND action IN ('workflow_status_changed','deal_closed_handoff') GROUP BY CASE WHEN action='deal_closed_handoff' THEN 'confirmed' ELSE outcome END ORDER BY count DESC`,params),one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'")]);return {summary,byAgent,byOutcome,measurementStartedAt:start?.value,scope:rank(user)>=3?'All activity in this portal':'Your activity in this portal',notes:['A record open is a view, not a confirmed lead or sale.','Workflow outcomes are explicitly selected by staff.','Observed duration measures time between drawer open and close, not attention.','Historical activity in other applications is not included.']};}
 export async function overview(env,user){const modules=MODULES.filter(m=>rank(user)>=m.min);const entries=await Promise.all(modules.map(async m=>{const [source,manual]=await Promise.all([one(env.READ,`SELECT count(*) AS n FROM ${ident(m.table)} WHERE ${m.where||'1=1'}`),['leads','orders'].includes(m.key)?countManualRecords(env,user,m.key):{count:0,ready:true}]);return {key:m.key,count:Number(source?.n||0)+manual.count,manualReady:manual.ready};}));const activity=await activityList(env,user,new URLSearchParams('pageSize=10'));const report=await reports(env,user,new URLSearchParams());return {counts:Object.fromEntries(entries.map(entry=>[entry.key,entry.count])),manualStorageReady:entries.every(entry=>entry.manualReady),totalsComplete:entries.every(entry=>entry.manualReady),activity:activity.rows,report,asOf:new Date().toISOString(),source:'Staging records and permitted portal manual records'};}
