@@ -83,3 +83,12 @@ test('session loss during inference discards the answer and protected follow-up 
  const saved=await f.call('/api/chat/messages',{method:'POST',body:payload()});assert.equal(saved.response.status,200);assert.equal(saved.data.status,'failed');assert.doesNotMatch(JSON.stringify(saved.data),/PRIVATE_DISCARDED_REPLY/);
  assert.equal(f.sql.prepare('SELECT result_json FROM portal_chat_turns').get().result_json,null);assert.equal((await f.call('/api/chat/threads/'+saved.data.threadId)).response.status,401);
 });
+
+test('private lookup rejects unsigned, foreign-origin and malformed requests before source access',async t=>{
+ const f=fixture(t),body={module:'orders',query:'ORDER-100'};
+ assert.equal((await f.call('/api/chat/record-lookup')).response.status,405);
+ for(const options of [{origin:null},{origin:'https://foreign.example'},{csrf:false}])assert.equal((await f.call('/api/chat/record-lookup',{method:'POST',body,...options})).response.status,403);
+ for(const invalid of [{module:'users',query:'xxy'},{module:'orders',query:' '},{...body,scope:'all'},{...body,query:'x'.repeat(161)}])assert.equal((await f.call('/api/chat/record-lookup',{method:'POST',body:invalid})).response.status,400);
+ f.setSession({user:null});assert.equal((await f.call('/api/chat/record-lookup',{method:'POST',body})).response.status,401);
+ assert.equal(f.modelCalls,0);
+});

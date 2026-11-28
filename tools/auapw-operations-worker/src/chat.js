@@ -3,7 +3,8 @@
 import { reserveBudget } from './ai.js';
 import { retrieveAssistantKnowledge, assistantKnowledgeCurrent, preloadAssistantKnowledge, getKnowledgeArticleBatch } from './knowledge.js';
 import { chatProviders, chatProvider, chatDefaultProvider, runChatProvider } from './chat-providers.js';
-import { readCollaborativeRecord, collaborationAccessGuard } from './record-collaboration.js';
+import { readCollaborativeRecord, collaborationAccessGuard, assertCollaborationAccess } from './record-collaboration.js';
+import { listRecords } from './data.js';
 
 const ROLES = Object.freeze(['sales','staff','manager','admin']);
 const MODES = Object.freeze(['chat','email','rewrite','follow_up']);
@@ -110,6 +111,33 @@ async function verify(user,verifySession){
  if(current.id!==user.id||current.role!==user.role||authMode(current)!==authMode(user)||String(current.email||'')!==String(user.email||''))issue(ERROR_TEXT.CHAT_SESSION_CHANGED,403,'CHAT_SESSION_CHANGED');
  return current;
 }
+// A deterministic, read-only lookup; search text is not passed to inference or
+// stored in chat history. Sales and staff search their assigned records only.
+export async function searchChatRecords(env,user,input,{verifySession,list=listRecords,read=readCollaborativeRecord,check=assertCollaborationAccess}={}){
+ authorized(user);
+ if(!object(input)||Object.keys(input).some(key=>!['module','query'].includes(key))||!['leads','orders'].includes(input.module)||typeof input.query!=='string'||input.query.trim().length<2||input.query.length>160||/[\u0000-\u001f\u007f]/.test(input.query))issue('Choose leads or orders and enter a search of 2–160 characters.');
+ const module=input.module,query=input.query.trim(),scope=['manager','admin'].includes(user.role)?'all':'mine';
+ await verify(user,verifySession);
+ const result=await list(env,user,module,new URLSearchParams({search:query,scope,page:'1',pageSize:'5',period:'all'}),{insights:false});
+ if(!Array.isArray(result?.rows)||result.rows.length>5||!Number.isSafeInteger(result.total)||result.total<0)issue('The record search could not be verified.',503,'CHAT_CONTEXT_UNAVAILABLE');
+ const records=[];
+ async function add(id){
+  if(typeof id!=='string'||!id||id.length>200||/[\u0000-\u001f\u007f]/.test(id)||records.some(record=>record.id===id))return;
+  let row;try{row=await read(env,user,module,id);}catch(error){if([403,404].includes(error?.status))return;throw error;}
+  if(!row||String(row.id)!==id)issue('The record search could not be verified.',503,'CHAT_CONTEXT_UNAVAILABLE');
+  const field=key=>safeText(row[key],180);
+  records.push({id,reference:safeText(row.order_number||row.manual_reference||id,180),status:field('status'),paymentStatus:module==='orders'?field('payment_status'):'',workflowStatus:field('workflow_status'),vehicle:module==='leads'?[field('year'),field('make'),field('model')].filter(Boolean).join(' '):'',updatedAt:field('updated_at')});
+ }
+ for(const row of result.rows)await add(row.id);
+ // Staff with a department handoff can also look up its exact record ID.
+ if(user.role==='staff'&&!records.length&&!/^manual-/.test(query.replace(/^manual-(?:lead|order):/,''))){
+  if(!/^manual-/.test(query)||query.startsWith(module==='leads'?'manual-lead:':'manual-order:'))await add(query);
+ }
+ await verify(user,verifySession);
+ for(const row of records)await check(env,user,module,row.id);
+ return {module,scope,records,hasMore:result.total>5,totalsComplete:result.totalsComplete===true,asOf:iso()};
+}
+
 async function ready(env){
  const db=storage(env);
  await db.prepare('SELECT '+THREAD_FIELDS+' FROM portal_chat_threads LIMIT 0').all();

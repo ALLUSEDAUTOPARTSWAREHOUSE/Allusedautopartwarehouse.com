@@ -8,7 +8,7 @@ import { reviewsMeta, getReviewsWorkspace, getReviewConfiguration, mutateReviews
 import { renderPublicReviewPage } from './review-links-page.js';
 import { SOURCE_COLUMNS } from './schema.js';
 import { createTeamUser, getUserCreationReceipt, userManagementMeta } from './team-users.js';
-import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessage } from './chat.js';
+import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessage, searchChatRecords } from './chat.js';
 import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } from './dashboard-metrics.js';
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
@@ -179,6 +179,11 @@ async function handleApi(request,env,ctx,url){
  if(costReceiptPath&&request.method==='GET'){
   requireRank(user,3);const receipt=await getCostRequest(env,user,costReceiptPath[1]);
   return receipt?json(receipt,200,headers):json({error:'Cost request not found.',code:'COST_REQUEST_NOT_FOUND'},404,headers);
+ }
+ if(path==='/api/chat/record-lookup'){
+  if(request.method!=='POST')return json({error:'Use the private record lookup form.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON record lookup.',415);
+  return json(await searchChatRecords(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
  if(path==='/api/chat/threads'&&request.method==='GET')return json(await listChatThreads(env,user),200,headers);
  if(path==='/api/chat/messages'){

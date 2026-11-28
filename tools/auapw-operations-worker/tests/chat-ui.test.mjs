@@ -32,7 +32,7 @@ function harness(responder){
     navigate:route=>navigations.push(route),toast:(text,error)=>notices.push({text,error}),
     navigator:{clipboard:{writeText:async value=>copies.push(value)}},
   });
-  vm.runInContext(source+'\nglobalThis.chat={CHAT,S,renderChatWorkspace,pauseChatWorkspaceView,clearChatSession,chatSend,chatCheck,chatRetrySame,chatAction,chatPage,chatEmailLink,chatEmailPreview,chatMessageHTML,chatReceipt,chatSendAllowed,chatRecordAction,chatContextRoute};',context);
+  vm.runInContext(source+'\nglobalThis.chat={CHAT,S,renderChatWorkspace,pauseChatWorkspaceView,clearChatSession,chatSend,chatCheck,chatRetrySame,chatAction,chatPage,chatEmailLink,chatEmailPreview,chatMessageHTML,chatReceipt,chatSendAllowed,chatRecordAction,chatContextRoute,chatLookup,chatLookupState};',context);
   return {...context.chat,node,calls,navigations,notices,copies,context};
 }
 async function open(h,id){await h.renderChatWorkspace({params:id?new URLSearchParams({thread:id}):'',requestId:h.S.request});return h.CHAT.view;}
@@ -322,4 +322,24 @@ test('receipts with a different AI service or record context never expose unveri
     const h=harness(call=>call.method==='POST'?reply(call.body,override):{threads:[],storageReady:true});const view=await open(h);view.work.draft='Keep this prompt.';await h.chatSend(view);
     assert.equal(view.work.pending.phase,'uncertain');assert.equal(view.work.messages.length,0);assert.doesNotMatch(h.node('#page').innerHTML,/A factual fixture reply/);assert.equal(view.work.draft,'Keep this prompt.');
   }
+});
+
+test('record lookup uses a private POST, preserves drafts and opens only returned records',async()=>{
+ const record={id:'fixture-order',reference:'ORDER-100',status:'shipped',paymentStatus:'paid',workflowStatus:'confirmed',vehicle:'',updatedAt:'2026-11-28'};
+ const h=harness(call=>call.path==='/api/chat/threads'?{threads:[],storageReady:true}:{module:'orders',scope:'mine',records:[record],hasMore:false,totalsComplete:true});
+ const view=await open(h);view.work.draft='Keep my question.';h.chatLookupState(view).query='ORDER-100';
+ await h.chatLookup(view);
+ assert.deepEqual(h.calls.at(-1),{path:'/api/chat/record-lookup',method:'POST',body:{module:'orders',query:'ORDER-100'}});
+ assert.match(h.node('#page').innerHTML,/ORDER-100/);assert.match(h.node('#page').innerHTML,/shipped/);assert.match(h.node('#page').innerHTML,/FAQs/);
+ assert.doesNotMatch(h.node('#page').innerHTML,/Manage drafts/);
+ assert.equal(view.work.draft,'Keep my question.');
+ await h.chatAction(view,{chatAction:'lookup-open',recordId:'unreturned'});assert.equal(h.navigations.length,0);
+ await h.chatAction(view,{chatAction:'lookup-open',recordId:'fixture-order'});assert.equal(h.navigations.at(-1),'assistant/chat?module=orders&recordId=fixture-order');
+ assert.equal(h.calls.filter(call=>call.path==='/api/chat/messages').length,0);
+});
+test('late lookup results cannot populate a signed-out or changed workspace',async()=>{
+ let release;const h=harness(call=>call.path==='/api/chat/threads'?{threads:[],storageReady:true}:new Promise(resolve=>{release=resolve;}));
+ const view=await open(h);h.chatLookupState(view).query='ORDER-100';const running=h.chatLookup(view);
+ h.S.user=null;h.clearChatSession();release({module:'orders',scope:'mine',records:[{id:'private',reference:'PRIVATE_LOOKUP',status:'paid',paymentStatus:'paid',workflowStatus:'',vehicle:'',updatedAt:''}],hasMore:false,totalsComplete:true});
+ await running;assert.doesNotMatch(h.node('#page').innerHTML,/PRIVATE_LOOKUP/);
 });
