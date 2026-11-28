@@ -173,7 +173,7 @@ export function ChatPartsPanel({
               </Link>
               <button
                 type="button"
-                onClick={() => onQuote(/trans/i.test(hit.category) ? 'Transmission' : 'Engine')}
+                onClick={() => onQuote(/trans/i.test(hit.category) ? 'Transmission' : /engine|motor/i.test(hit.category) ? 'Engine' : '')}
                 className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold"
               >
                 Get a quote

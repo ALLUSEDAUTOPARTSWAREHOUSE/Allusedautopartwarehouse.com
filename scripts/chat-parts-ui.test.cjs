@@ -101,3 +101,12 @@ test('retry rechecks the current request and a successful response restores the 
   assert.match(text(ui.render()), /Current Acura engine/)
   assert.doesNotMatch(text(ui.render()), /could not be verified/)
 })
+
+test('quote buttons preserve engine/transmission categories and use the general form for other published parts', () => {
+  for (const [category, expected] of [['engine', 'Engine'], ['transmission', 'Transmission'], ['body', ''], ['', '']]) {
+    const ui = fixture()
+    ui.state.data = { ...data(), popular: [{ ...part, category }] }
+    ui.click('Get a quote')
+    assert.deepEqual(ui.quotes, [expected])
+  }
+})
