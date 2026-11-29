@@ -1,3 +1,4 @@
+import { isStorefrontProduct } from "@/lib/catalog-reset-policy"
 import "server-only"
 import { read, utils } from "xlsx"
 import { pool } from "@/lib/db"
@@ -15,6 +16,11 @@ export interface ManualProduct {
   model: string | null
   year: string | null
   source: "manual" | "upload"
+  images?: string[]
+  availability?: string
+  quantity?: number | null
+  condition?: string
+  publicationState?: string
   createdAt: string
   updatedAt: string
 }
@@ -31,6 +37,11 @@ interface ManualProductRow {
   model: string | null
   year: string | null
   source: string
+  gallery?: unknown
+  availability?: string | null
+  quantity?: number | null
+  condition?: string | null
+  publication_state?: string
   created_at: Date
   updated_at: Date
 }
@@ -48,12 +59,17 @@ function mapRow(r: ManualProductRow): ManualProduct {
     model: r.model,
     year: r.year,
     source: r.source === "upload" ? "upload" : "manual",
+    images: Array.isArray(r.gallery) ? r.gallery.filter((image): image is string => typeof image === 'string').slice(0, 8) : [],
+    availability: r.availability || undefined,
+    quantity: r.quantity ?? null,
+    condition: r.condition || undefined,
+    publicationState: r.publication_state || 'legacy',
     createdAt: r.created_at.toISOString(),
     updatedAt: r.updated_at.toISOString(),
   }
 }
 
-export function toBrandProduct(p: Pick<ManualProduct, "slug" | "name" | "price" | "imageUrl" | "category" | "model" | "year" | "description">): BrandProduct {
+export function toBrandProduct(p: Pick<ManualProduct, "slug" | "name" | "price" | "imageUrl" | "category" | "model" | "year" | "description" | "images" | "availability" | "quantity" | "condition">): BrandProduct {
   const price = p.price ?? 0
   return {
     id: `manual-${p.slug}`,
@@ -62,6 +78,10 @@ export function toBrandProduct(p: Pick<ManualProduct, "slug" | "name" | "price" 
     canonicalSlug: p.slug,
     price,
     imageUrl: p.imageUrl ?? undefined,
+    images: p.images,
+    availability: p.quantity === 0 ? 'out_of_stock' : p.availability,
+    stockQuantity: p.quantity ?? undefined,
+    condition: p.condition,
     category: p.category || "engine",
     partNumber: `MANUAL-${p.slug}`,
     mpn: `MANUAL-${p.slug}`,
@@ -70,6 +90,22 @@ export function toBrandProduct(p: Pick<ManualProduct, "slug" | "name" | "price" 
     year: p.year || "",
     salesMode: price > 0 ? "buy_now" : "quote",
   }
+}
+
+/** Checkout reads the source and override in one SQL snapshot, including a concurrent publish/unpublish. */
+export async function getLiveManualProduct(brand: string, slug: string): Promise<BrandProduct | null> {
+  const { rows } = await pool.query<ManualProductRow & { override_title: string | null; override_description: string | null; override_price: string | null; override_image: string | null; override_availability: string | null; hidden: boolean }>(
+    `SELECT m.*,o.title AS override_title,o.description AS override_description,o.price AS override_price,o.image_url AS override_image,o.availability AS override_availability,COALESCE(o.hidden,false) AS hidden
+     FROM manual_products m LEFT JOIN product_overrides o ON o.brand=m.brand AND o.slug=m.slug WHERE m.brand=$1 AND m.slug=$2`, [brand, slug],
+  )
+  const row = rows[0]
+  if (!row) return null
+  const manual = mapRow(row)
+  if (row.hidden || !isStorefrontProduct(manual)) return null
+  return toBrandProduct({ ...manual, name: row.override_title || manual.name, description: row.override_description || manual.description,
+    price: row.override_price === null || row.override_price === undefined ? manual.price : Number(row.override_price), imageUrl: row.override_image || manual.imageUrl,
+    availability: row.override_availability || manual.availability,
+  })
 }
 
 export function slugifyName(name: string): string {
@@ -100,6 +136,17 @@ export async function listManualProducts(brand?: string): Promise<ManualProduct[
       )
     : await pool.query<ManualProductRow>("SELECT * FROM manual_products ORDER BY created_at DESC")
   return rows.map(mapRow)
+}
+
+/** Bounded admin-only listing; storefront overlay retains its full data load. */
+export async function listManualProductsPage(brand: string | undefined, page: number) {
+  const limit = 50
+  const offset = (Math.max(1, page) - 1) * limit
+  const { rows } = await pool.query<ManualProductRow>(
+    "SELECT * FROM manual_products WHERE ($1::text IS NULL OR brand = $1) ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $3",
+    [brand ?? null, limit + 1, offset],
+  )
+  return { products: rows.slice(0, limit).map(mapRow), hasMore: rows.length > limit }
 }
 
 export interface ManualProductInput {
@@ -242,8 +289,20 @@ export async function importProductSheet(brand: string, buffer: Buffer, mode: "a
 export async function primeManualOverlay(brand: string): Promise<void> {
   try {
     const rows = await listManualProducts(brand)
-    setManualOverlay(brand, rows.map(toBrandProduct))
+    // Hide markers preserve source rows, so exclude them from listings and search too.
+    const { rows: hiddenRows } = await pool.query<{ slug: string }>(
+      "SELECT slug FROM product_overrides WHERE brand = $1 AND hidden = true",
+      [brand],
+    )
+    const hidden = new Set(hiddenRows.map(row => row.slug))
+    setManualOverlay(
+      brand,
+      rows
+        .filter(row => isStorefrontProduct(row) && !hidden.has(row.slug))
+        .map(toBrandProduct),
+    )
   } catch (error) {
+    setManualOverlay(brand, [])
     console.error("[manual-products] overlay priming failed:", (error as Error).message)
   }
 }

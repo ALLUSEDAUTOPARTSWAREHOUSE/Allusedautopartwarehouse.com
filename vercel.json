@@ -1,13 +1,33 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "framework": "nextjs",
-  "installCommand": "pnpm install",
+  "installCommand": "pnpm install --frozen-lockfile",
   "buildCommand": "pnpm run build",
   "outputDirectory": null,
   "crons": [
     {
       "path": "/api/cron/daily",
       "schedule": "5 13 * * *"
+    },
+    {
+      "path": "/api/cron/fulfillment",
+      "schedule": "20 13 * * *"
+    },
+    {
+      "path": "/api/cron/work-routing",
+      "schedule": "25 13 * * *"
+    },
+    {
+      "path": "/api/cron/order-operations-routing",
+      "schedule": "30 13 * * *"
+    },
+    {
+      "path": "/api/cron/marketing",
+      "schedule": "35 13 * * *"
+    },
+    {
+      "path": "/api/cron/crm-sync",
+      "schedule": "40 13 * * *"
     }
   ]
 }

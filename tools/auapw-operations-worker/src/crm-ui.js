@@ -1,0 +1,247 @@
+/* Staff CRM: current assignments, internal follow-ups and explicit app handoffs. */
+const CRM_UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const CRM_LINKS=Object.freeze({justcallDialer:'https://app.justcall.io/dialer',gmailInbox:'https://mail.google.com/mail/u/0/#inbox',outlookInbox:'https://outlook.office.com/mail/'});
+const CRM_PREF_DEFAULTS=Object.freeze({emailClient:'system',displayName:'',signature:'',justcallEmail:'',justcallLine:''});
+const CRM={owner:null,epoch:0,view:null,modalTurn:0,modal:null,settings:null,settingsDraft:null,settingsNotice:'',pending:new Map(),rejected:new Map()};
+function crmOwner(){return S.user?JSON.stringify([S.user.id||'',S.user.email||'',S.user.role||'',S.meta.identityMode||'']):null;}
+function crmAllowed(){return !!S.user&&['sales','staff','manager','admin'].includes(S.user.role)&&S.user.is_active!==0&&S.user.is_active!==false;}
+function crmLimited(){return ['sales','staff'].includes(S.user?.role);}
+function clearCrmSession(){CRM.owner=null;CRM.epoch++;CRM.view=null;CRM.modalTurn++;CRM.modal=null;CRM.settings=null;CRM.settingsDraft=null;CRM.settingsNotice='';CRM.pending.clear();CRM.rejected.clear();if($('#crm-workspace'))$('#page').innerHTML='';if($('#crm-modal-workspace'))$('#crm-modal-workspace').innerHTML='';}
+function pauseCrmView(){CRM.epoch++;CRM.view=null;pauseCrmModal();}
+function pauseCrmModal(){CRM.modalTurn++;CRM.modal=null;}
+function crmClaim(){const owner=crmOwner();if(CRM.owner!==owner){clearCrmSession();CRM.owner=owner;}return owner;}
+function crmCurrent(view){return !!view&&CRM.view===view&&view.owner===CRM.owner&&view.owner===crmOwner()&&view.epoch===CRM.epoch&&view.requestId===S.request&&crmAllowed();}
+function crmModalCurrent(modal){return !!modal&&CRM.modal===modal&&modal.turn===CRM.modalTurn&&modal.owner===CRM.owner&&modal.owner===crmOwner()&&crmAllowed();}
+function crmOwned(pending){return !!pending&&pending.owner===CRM.owner&&pending.owner===crmOwner()&&CRM.pending.get(pending.key)===pending&&crmAllowed();}
+function crmText(value,max,min=0){return typeof value==='string'&&value.length>=min&&value.length<=max&&!/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value);}
+function crmRecordId(value){return crmText(value,200,1)&&!/[\u0000-\u001f\u007f]/.test(value);}
+function crmMessage(error){return typeof error?.message==='string'?companyText(error.message):'The requested CRM result could not be verified.';}
+function crmAlert(message,error=false){return `<div class="crm-notice ${error?'is-error':''}" role="${error?'alert':'status'}">${esc(message)}</div>`;}
+function crmDate(value){if(typeof value!=='string'||!Number.isFinite(Date.parse(value)))return 'Date unavailable';return new Intl.DateTimeFormat('en-US',{timeZone:'Asia/Kolkata',month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit'}).format(new Date(value))+' IST';}
+function crmDueInput(value){const time=Date.parse(value);return Number.isFinite(time)?new Date(time+330*60000).toISOString().slice(0,16):'';}
+function crmDueUtc(value){
+  if(typeof value!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(value))throw new Error('Choose a follow-up date and time in India time (UTC+05:30).');
+  const [year,month,day,hour,minute]=value.match(/\d+/g).map(Number),leap=year%4===0&&(year%100!==0||year%400===0),days=[31,leap?29:28,31,30,31,30,31,31,30,31,30,31];
+  if(year<1||month<1||month>12||day<1||day>days[month-1]||hour>23||minute>59)throw new Error('Choose a real calendar date and time.');
+  const date=new Date(value+':00+05:30');if(!Number.isFinite(date.getTime()))throw new Error('Choose a valid follow-up date and time.');return date.toISOString();
+}
+function crmPreferences(raw){
+  if(!raw||!['system','gmail','outlook'].includes(raw.emailClient)||!crmText(raw.displayName,120)||!crmText(raw.signature,2000)||!crmText(raw.justcallEmail,254)||!crmText(raw.justcallLine,80))throw new Error('Your communication preferences could not be verified.');
+  const out={emailClient:raw.emailClient,displayName:raw.displayName.trim(),signature:raw.signature.trim(),justcallEmail:raw.justcallEmail.trim().toLowerCase(),justcallLine:raw.justcallLine.trim()};
+  if(out.justcallEmail&&!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(out.justcallEmail))throw new Error('Enter a valid JustCall account email or leave it blank.');
+  return out;
+}
+function crmSettings(raw){
+  if(!raw||raw.ok!==true||typeof raw.storageReady!=='boolean'||!Number.isSafeInteger(raw.revision)||raw.revision<0)throw new Error('The saved communication settings could not be verified.');
+  const preferences=crmPreferences(raw.preferences);return {...raw,preferences};
+}
+function crmFollowup(raw){
+  if(!raw||!CRM_UUID.test(raw.id)||!['leads','orders'].includes(raw.module)||!crmRecordId(raw.recordId)||!['call','email','task'].includes(raw.kind)||!['open','completed','cancelled'].includes(raw.status)||!crmText(raw.title,160,1)||!crmText(raw.note,2000)||!Number.isSafeInteger(raw.revision)||raw.revision<1||typeof raw.overdue!=='boolean'||!['dueAt','createdAt','updatedAt'].every(key=>typeof raw[key]==='string'&&Number.isFinite(Date.parse(raw[key]))))throw new Error('A follow-up could not be verified.');
+  return {...raw};
+}
+function crmRoute(view,values={}){const params=values instanceof URLSearchParams?values:new URLSearchParams(Object.entries(values).filter(([,value])=>value!==null&&value!==undefined&&value!==''));return 'crm/'+view+(params.size?'?'+params:'');}
+function crmNavigation(view){return `<nav class="crm-tabs" aria-label="CRM workspaces"><button type="button" class="btn ${view==='home'?'primary':''}" data-route="crm/home">${icon('leads')}My CRM</button><button type="button" class="btn ${view==='settings'?'primary':''}" data-route="crm/settings">${icon('settings')}Calls &amp; email</button><button type="button" class="btn" data-route="assistant/chat?mode=email">${icon('ai')}Draft with AUAPW Assistant</button></nav>`;}
+function crmPage(view,title,description,content){if(!crmCurrent(view))return;$('#page').innerHTML=pageHeader(title,description,'','AUAPW · CUSTOMER WORK')+crmNavigation(view.name)+`<div id="crm-workspace" class="crm-workspace">${content}</div>`;}
+function crmRecordName(row,module){return String(row?.customer_name||row?.name||row?.email||row?.order_number||(module==='leads'?'Lead':'Order')).slice(0,220);}
+function crmRecordActions(module,row){
+  if(!crmAllowed()||!['leads','orders'].includes(module)||!crmRecordId(row?.id))return '';
+  return `<div class="crm-record-actions">${[['call','Call'],['email','Email'],['followup','Follow-up']].map(([action,label])=>`<button type="button" class="btn small" data-crm-action="${action}" data-crm-module="${module}" data-crm-id="${esc(row.id)}">${label}</button>`).join('')}</div>`;
+}
+function crmRecordCard(module,row){
+  const title=crmRecordName(row,module),detail=module==='leads'?[row.year,row.make,row.model,row.part_description].filter(Boolean).join(' · '):row.order_number||'Source order details';
+  return `<article class="crm-record-card"><div class="crm-record-heading"><button type="button" class="link-button" data-open-module="${module}" data-open-id="${esc(row.id)}">${esc(title)}</button><span class="badge">${row.origin==='manual'?'Manual':'Source'}</span></div><p class="crm-record-description">${esc(String(detail).slice(0,320))}</p><div class="crm-record-contact"><span>${esc(row.phone||'Phone not recorded')}</span><span>${esc(row.email||'Email not recorded')}</span></div><div class="crm-record-badges">${row.status?`<span class="badge">${esc(row.status)}</span>`:''}${row.workflow_status?`<span class="badge">${esc(row.workflow_status.replaceAll('_',' '))}</span>`:''}</div>${crmRecordActions(module,row)}</article>`;
+}
+function crmRecords(raw){if(!raw||!Array.isArray(raw.rows)||raw.rows.length>25||!Number.isSafeInteger(raw.total)||raw.total<0||raw.rows.some(row=>!row||!crmRecordId(row.id)))throw new Error('Your assigned records could not be verified.');return raw;}
+function crmFollowupRow(row){
+  return `<article class="crm-followup ${row.overdue?'is-overdue':''}"><div class="crm-followup-type">${icon(row.kind==='call'?'support':row.kind==='email'?'note':'activity')}</div><div class="crm-followup-main"><div class="crm-followup-title"><strong>${esc(row.title)}</strong><span class="badge ${row.overdue?'warn':''}">${row.overdue?'Overdue':esc(row.status)}</span></div><p>${esc(crmDate(row.dueAt))} · ${esc(row.kind)} · ${row.module==='leads'?'Lead':'Order'}</p>${row.note?`<p class="crm-followup-note">${esc(row.note)}</p>`:''}<button type="button" class="link-button" data-open-module="${row.module}" data-open-id="${esc(row.recordId)}">Open linked ${row.module==='leads'?'lead':'order'} ${icon('arrow')}</button></div><div class="crm-followup-actions"><button type="button" class="btn small" data-crm-task-action="edit" data-crm-followup="${row.id}">Edit</button>${row.status==='open'?`<button type="button" class="btn small" data-crm-task-action="completed" data-crm-followup="${row.id}">Complete</button><button type="button" class="btn small" data-crm-task-action="cancelled" data-crm-followup="${row.id}">Cancel</button>`:''}</div></article>`;
+}
+function crmHomeMarkup(view){
+  const {data,leads,orders}=view,followups=data.followups,overdue=followups.rows.filter(row=>row.overdue).length;
+  const counts=[['Assigned leads',leads?leads.total:'—'],['Assigned orders',orders?orders.total:'—'],['Follow-ups in view',followups.total],['Overdue on this page',overdue]];
+  const records=(module,label,result)=>`<section class="crm-panel"><div class="crm-panel-heading"><div><p class="eyebrow">CURRENTLY ASSIGNED TO YOU</p><h2>${label}</h2></div><button type="button" class="link-button" data-route="${esc('records/'+module+'?'+new URLSearchParams({scope:'mine',period:view.period}))}">Open full list ${icon('arrow')}</button></div>${result?result.rows.length?`<div class="crm-record-grid">${result.rows.slice(0,6).map(row=>crmRecordCard(module,row)).join('')}</div><p class="crm-small">Showing ${Math.min(6,result.rows.length)} of ${result.total} assigned records. Open the full list to search or browse more.</p>`:empty('No assigned '+label.toLowerCase(),'Your currently assigned records appear here.','leads'):crmAlert('Your assigned '+label.toLowerCase()+' could not be loaded. Open the full list to check its current state.',true)}</section>`;
+  return `<div class="crm-stats">${counts.map(([label,value])=>`<article><span>${label}</span><strong>${esc(typeof value==='number'?new Intl.NumberFormat('en-US').format(value):value)}</strong></article>`).join('')}</div><section class="crm-panel"><div class="crm-panel-heading"><div><p class="eyebrow">FOLLOW THROUGH</p><h2>${data.scope==='business'?'Team follow-ups':'Your follow-ups'}</h2></div><span class="crm-small">Due dates shown in India time</span></div><form id="crm-filter-form" class="crm-filters"><label>Status<select id="crm-filter-status">${[['open','Open'],['completed','Completed'],['cancelled','Cancelled'],['all','All statuses']].map(([key,label])=>`<option value="${key}" ${view.status===key?'selected':''}>${label}</option>`).join('')}</select></label><label>Period<select id="crm-filter-period">${[['all','All dates'],['this_month','This month'],['last_month','Last month']].map(([key,label])=>`<option value="${key}" ${view.period===key?'selected':''}>${label}</option>`).join('')}</select></label><button type="submit" class="btn">Apply filters</button></form><p class="crm-small">Follow-ups are filtered by their due date, including upcoming dates. Lead and order lists use the record creation period. Add a follow-up from a record card or its details.</p><div class="crm-followups">${followups.rows.length?followups.rows.map(crmFollowupRow).join(''):empty('No follow-ups in this view','Choose another filter or add a follow-up to an assigned lead or order.','activity')}</div><div class="crm-pagination"><span>Page ${followups.page} · ${followups.total} follow-ups</span><div><button type="button" class="btn small" data-route="${esc(crmRoute('home',{status:view.status,period:view.period,page:view.page-1}))}" ${view.page<=1?'disabled':''}>Previous</button><button type="button" class="btn small" data-route="${esc(crmRoute('home',{status:view.status,period:view.period,page:view.page+1}))}" ${view.page*25>=followups.total?'disabled':''}>Next</button></div></div></section>${records('leads','Leads',leads)}${records('orders','Orders',orders)}<p class="crm-small">Calls and emails open your chosen provider app for review. This CRM does not automatically call or send messages.</p>`;
+}
+function crmBindHome(view){
+  $('#crm-filter-form').onsubmit=event=>{event.preventDefault();if(crmCurrent(view))navigate(crmRoute('home',{status:$('#crm-filter-status').value,period:$('#crm-filter-period').value,page:1}));};
+  $('#crm-workspace').onclick=event=>{const button=event.target.closest?.('[data-crm-task-action]');if(!button||!crmCurrent(view))return;const row=view.data.followups.rows.find(item=>item.id===button.dataset.crmFollowup);if(!row)return;event.preventDefault();if(button.dataset.crmTaskAction==='edit')openCrmFollowup(row.module,row.recordId,row);else if(['completed','cancelled'].includes(button.dataset.crmTaskAction))void crmQuickStatus(row,button.dataset.crmTaskAction);};
+}
+function crmSettingsMarkup(view){
+  const settings=CRM.settings,prefs=CRM.settingsDraft||settings.preferences,pending=CRM.pending.get('settings');
+  if(pending)return `<section class="crm-panel"><h2>Communication preferences</h2>${crmPendingMarkup(pending)}<p class="crm-small">The exact submitted preferences and revision are retained until this update is verified.</p></section>`;
+  return `${CRM.settingsNotice?crmAlert(CRM.settingsNotice):''}<div class="crm-provider-grid"><section class="crm-panel"><div class="crm-panel-heading"><h2>JustCall</h2><span class="badge">App handoff</span></div><p class="crm-small">Open the official dialer from a lead or order after checking the phone number. The portal does not start calls or sync call history.</p><a class="btn" href="${CRM_LINKS.justcallDialer}" target="_blank" rel="noopener noreferrer">Open JustCall ${icon('arrow')}</a><p class="crm-connection-note">API connection not configured</p></section><section class="crm-panel"><div class="crm-panel-heading"><h2>Email</h2><span class="badge">Draft &amp; review</span></div><p class="crm-small">Create a draft with your saved signature. Use your email app, or copy it into Gmail or Outlook. Inbox synchronization is not connected.</p><div class="crm-provider-links"><a class="btn" href="${CRM_LINKS.gmailInbox}" target="_blank" rel="noopener noreferrer">Open Gmail</a><a class="btn" href="${CRM_LINKS.outlookInbox}" target="_blank" rel="noopener noreferrer">Open Outlook</a></div></section></div><section class="crm-panel"><div class="crm-panel-heading"><div><p class="eyebrow">YOUR COMMUNICATION PREFERENCES</p><h2>Calls &amp; email settings</h2></div><span class="badge">Revision ${settings.revision}</span></div>${JSON.stringify(prefs)!==JSON.stringify(settings.preferences)?crmSavedPreferences(settings):''}<form id="crm-settings-form" class="stack" autocomplete="off"><div class="form-grid"><label>Email app<select id="crm-email-client">${[['system','My device email app'],['gmail','Gmail inbox + copy draft'],['outlook','Outlook inbox + copy draft']].map(([key,label])=>`<option value="${key}" ${prefs.emailClient===key?'selected':''}>${label}</option>`).join('')}</select></label><label>Your display name<input id="crm-display-name" maxlength="120" value="${esc(prefs.displayName)}"></label><label class="full">Email signature<textarea id="crm-signature" maxlength="2000" rows="5" placeholder="Your name, role and contact details">${esc(prefs.signature)}</textarea><span class="label-help">Added to new drafts. You can edit it before opening your email app.</span></label><label>JustCall account email<input id="crm-justcall-email" type="email" maxlength="254" value="${esc(prefs.justcallEmail)}" placeholder="Optional account reference"></label><label>Preferred JustCall line<input id="crm-justcall-line" maxlength="80" value="${esc(prefs.justcallLine)}" placeholder="Optional line name or reference"></label></div><div class="crm-notice">These are personal app preferences. They do not connect an inbox, store provider passwords, or change the active line in JustCall.</div><div id="crm-settings-error" role="alert"></div><div class="crm-settings-footer"><p class="crm-small">Saved for your AUAPW account only.</p><button type="submit" class="btn primary" ${!settings.storageReady?'disabled':''}>Save preferences</button></div></form></section>`;
+}
+function crmSavedPreferences(settings){return `<details class="crm-saved-preferences"><summary>Compare the current saved preferences · revision ${settings.revision}</summary><dl>${[['emailClient','Email app'],['displayName','Display name'],['signature','Signature'],['justcallEmail','JustCall email'],['justcallLine','JustCall line']].map(([key,label])=>`<div><dt>${label}</dt><dd class="crm-preserve">${esc(settings.preferences[key]||'Not set')}</dd></div>`).join('')}</dl></details>`;}
+function crmRenderSettings(view){
+  if(!crmCurrent(view)||view.name!=='settings'||!CRM.settings)return;
+  crmPage(view,'Calls & email','Set your personal preferences and open official communication apps with a reviewed draft.',crmSettingsMarkup(view));
+  const pending=CRM.pending.get('settings');if(pending){crmBindPending(pending);return;}
+  const form=$('#crm-settings-form');form.oninput=()=>{if(crmCurrent(view))CRM.settingsDraft=crmReadPreferenceInputs();};
+  form.onsubmit=event=>{event.preventDefault();if(crmCurrent(view))void crmSaveSettings(view);};
+}
+function crmReadPreferenceInputs(){return {emailClient:$('#crm-email-client').value,displayName:$('#crm-display-name').value,signature:$('#crm-signature').value,justcallEmail:$('#crm-justcall-email').value,justcallLine:$('#crm-justcall-line').value};}
+function crmPendingMarkup(pending){const busy=['saving','checking'].includes(pending.phase);return `<div class="crm-pending" role="status">${busy?'<span class="spinner"></span>':''}<div><strong>${pending.phase==='saving'?'Saving your CRM update…':pending.phase==='checking'?'Reading the saved state…':pending.rejected?'This update was not accepted.':'This update has not been confirmed.'}</strong>${pending.message?`<p>${esc(pending.message)}</p>`:''}<p class="crm-small">Request reference: <span class="mono">${esc(pending.payload.requestId)}</span></p>${!busy&&!pending.rejected?'<button type="button" class="btn small" id="crm-check-request">Check saved result</button>':''}${pending.canRetry?'<button type="button" class="btn small" id="crm-retry-request">Retry same request</button>':''}${!busy&&pending.rejected?`<button type="button" class="btn small" id="crm-review-rejected">${pending.kind==='settings'?'Review latest preferences':pending.payload.action==='create'?'Review the follow-up form':'Reload current follow-ups'}</button>`:''}</div></div>`;}
+function crmBindPending(pending){if(!['saving','checking'].includes(pending.phase)){if(pending.rejected)$('#crm-review-rejected').onclick=()=>void crmReviewRejected(pending);else $('#crm-check-request').onclick=()=>void crmCheckRequest(pending);}if(pending.canRetry)$('#crm-retry-request').onclick=()=>void crmRetryRequest(pending);}
+function crmPendingModal(pending){
+  const modal=CRM.modal;if(!modal||modal.pendingKey!==pending.key||!crmModalCurrent(modal))return;
+  showModal('Saving follow-up','<div id="crm-modal-workspace">'+crmPendingMarkup(pending)+'</div>','<button type="button" class="btn" data-action="close-modal">Close</button>');crmBindPending(pending);
+}
+function crmRenderPending(pending){if(pending.key==='settings'){if(CRM.view?.name==='settings')crmRenderSettings(CRM.view);}else crmPendingModal(pending);}
+function crmDeny(error,owner){
+  if(![401,403].includes(error?.status))return false;
+  if(owner!==crmOwner())return true;
+  const page=crmCurrent(CRM.view),modal=crmModalCurrent(CRM.modal);clearCrmSession();
+  if(page)$('#page').innerHTML=pageHeader('CRM access changed','Refresh the portal to check your current assignments.')+crmAlert('Private CRM drafts and record details have been cleared.',true);
+  if(modal)showModal('Record access changed',crmAlert('This record or action is no longer available to your account. No message was sent.',true),'<button type="button" class="btn" data-action="close-modal">Close</button>');
+  return true;
+}
+async function renderCrmWorkspace(input={}){
+  const owner=crmClaim(),name=input.view==='settings'?'settings':'home',params=new URLSearchParams(input.params||''),status=params.get('status')||'open',period=params.get('period')||'all',page=Number(params.get('page')||1);
+  const view={owner,name,params,status,period,page,requestId:input.requestId??S.request,epoch:++CRM.epoch,data:null,leads:null,orders:null};CRM.view=view;
+  if(!owner||!crmAllowed())return;
+  if(!['open','completed','cancelled','all'].includes(status)||!['all','this_month','last_month'].includes(period)||!Number.isSafeInteger(page)||page<1||page>10000){crmPage(view,'My CRM','Choose a valid work queue filter.',crmAlert('The requested CRM filters are not valid.',true));return;}
+  crmPage(view,name==='settings'?'Calls & email':'My CRM','Loading your current work…','<div class="loading"><span class="spinner"></span>Opening your CRM workspace</div>');
+  try{
+    if(name==='settings'){
+      const settings=crmSettings(await api('/api/crm/settings'));if(!crmCurrent(view))return;CRM.settings=settings;if(!CRM.settingsDraft||!CRM.pending.has('settings'))CRM.settingsDraft={...settings.preferences};crmRenderSettings(view);return;
+    }
+    const query=new URLSearchParams({status,period,page}),recordsQuery=new URLSearchParams({scope:'mine',period,page:1,pageSize:25});
+    const results=await Promise.allSettled([api('/api/crm?'+query),api('/api/records/leads?'+recordsQuery),api('/api/records/orders?'+recordsQuery)]);
+    if(!crmCurrent(view))return;if(results[0].status==='rejected')throw results[0].reason;
+    const data=results[0].value;
+    if(!data||data.ok!==true||typeof data.storageReady!=='boolean'||!['assigned_to_you','business'].includes(data.scope)||!data.followups||!Array.isArray(data.followups.rows)||data.followups.rows.length>25||!Number.isSafeInteger(data.followups.total)||data.followups.total<0||data.followups.page!==page||data.followups.pageSize!==25)throw new Error('Your follow-up list could not be verified.');
+    view.data={...data,followups:{...data.followups,rows:data.followups.rows.map(crmFollowup)}};CRM.settings=crmSettings(data.settings);
+    for(const [index,key] of [[1,'leads'],[2,'orders']]){if(results[index].status==='fulfilled'){try{view[key]=crmRecords(results[index].value);}catch{view[key]=null;}}else if([401,403].includes(results[index].reason?.status))throw results[index].reason;}
+    crmPage(view,'My CRM','Your assigned leads and orders, with internal follow-ups that stay linked to the record.',crmHomeMarkup(view));crmBindHome(view);
+  }catch(error){if(crmDeny(error,owner)||!crmCurrent(view))return;crmPage(view,name==='settings'?'Calls & email unavailable':'CRM unavailable','No work change or customer communication is claimed.',crmAlert(crmMessage(error),true)+'<button type="button" class="btn" id="crm-read-retry">Retry this read</button>');$('#crm-read-retry').onclick=()=>void renderCrmWorkspace({...input,requestId:S.request});}
+}
+function crmFollowupValues(modal){
+  const title=$('#crm-followup-title').value.trim(),note=$('#crm-followup-note').value.trim(),kind=$('#crm-followup-kind').value,status=modal.followup?$('#crm-followup-status').value:'open',dueAt=crmDueUtc($('#crm-followup-due').value);
+  if(!crmText(title,160,1)||!crmText(note,2000)||!['call','email','task'].includes(kind)||!['open','completed','cancelled'].includes(status))throw new Error('Enter a title (1–160 characters), note up to 2,000 characters, and a valid follow-up type and status.');
+  return {title,note,kind,status,dueAt};
+}
+function openCrmFollowup(module,recordId,followup=null){
+  const owner=crmClaim();if(!owner||!crmAllowed()||!['leads','orders'].includes(module)||!crmRecordId(recordId))return;
+  const key=followup?'followup:'+followup.id:'create:'+module+':'+recordId,modal={owner,turn:++CRM.modalTurn,type:'followup',module,recordId,followup,pendingKey:key};CRM.modal=modal;
+  if(CRM.pending.has(key)){crmPendingModal(CRM.pending.get(key));return;}
+  const proposed=CRM.rejected.get(key),row={...(followup||{kind:'call',title:'',note:'',dueAt:'',status:'open'}),...Object.fromEntries(Object.entries(proposed||{}).filter(([field])=>['kind','title','note','dueAt','status'].includes(field)))};
+  showModal(followup?'Edit follow-up':'Create follow-up',`<div id="crm-modal-workspace"><p class="crm-small">Linked ${module==='leads'?'lead':'order'}: <span class="mono">${esc(recordId)}</span>. This saves an internal task; it does not contact the customer.</p><form id="crm-followup-form" class="stack"><div class="form-grid"><label class="full">Title<input id="crm-followup-title" required maxlength="160" value="${esc(row.title)}" placeholder="What needs to happen next?"></label><label>Follow-up type<select id="crm-followup-kind">${[['call','Call'],['email','Email'],['task','Internal task']].map(([key,label])=>`<option value="${key}" ${row.kind===key?'selected':''}>${label}</option>`).join('')}</select></label><label>Due · India time (UTC+05:30)<input id="crm-followup-due" type="datetime-local" required value="${esc(crmDueInput(row.dueAt))}"><span class="label-help">This field always uses India time, regardless of your device timezone.</span></label>${followup?`<label class="full">Status<select id="crm-followup-status">${[['open','Open'],['completed','Completed'],['cancelled','Cancelled']].map(([key,label])=>`<option value="${key}" ${row.status===key?'selected':''}>${label}</option>`).join('')}</select></label>`:''}<label class="full">Notes<textarea id="crm-followup-note" maxlength="2000" rows="4">${esc(row.note)}</textarea></label></div><div id="crm-followup-error" role="alert"></div></form></div>`,'<button type="button" class="btn" data-action="close-modal">Close</button><button type="submit" form="crm-followup-form" class="btn primary">Save follow-up</button>');
+  $('#crm-followup-form').onsubmit=event=>{event.preventDefault();if(crmModalCurrent(modal))void crmSaveFollowup(modal);};
+  if(proposed)$('#crm-followup-error').textContent=followup?'Your previous inputs are retained. The current saved revision is '+followup.revision+'; current title: '+followup.title+'; due: '+crmDate(followup.dueAt)+'; status: '+followup.status+'. Review before saving a new revision.':'Your previous inputs are retained. Review and correct them before submitting a new request.';
+}
+async function crmSaveFollowup(modal){
+  if(!crmModalCurrent(modal)||CRM.pending.has(modal.pendingKey))return;
+  try{const values=crmFollowupValues(modal),payload=Object.freeze(modal.followup?{action:'update',requestId:crypto.randomUUID(),id:modal.followup.id,expectedRevision:modal.followup.revision,...values}:{action:'create',requestId:crypto.randomUUID(),module:modal.module,recordId:modal.recordId,kind:values.kind,title:values.title,note:values.note,dueAt:values.dueAt,expectedRevision:0});const pending={key:modal.pendingKey,owner:modal.owner,kind:'followup',payload,phase:'saving',message:'',canRetry:false,module:modal.module,recordId:modal.recordId};CRM.pending.set(pending.key,pending);crmRenderPending(pending);await crmSendRequest(pending);}
+  catch(error){if(crmModalCurrent(modal)&&!CRM.pending.has(modal.pendingKey))$('#crm-followup-error').textContent=crmMessage(error);}
+}
+async function crmQuickStatus(row,status){
+  const owner=crmClaim(),key='followup:'+row.id;if(CRM.pending.has(key)){openCrmFollowup(row.module,row.recordId,row);return;}
+  const modal={owner,turn:++CRM.modalTurn,type:'followup',module:row.module,recordId:row.recordId,followup:row,pendingKey:key};CRM.modal=modal;
+  const payload=Object.freeze({action:'update',requestId:crypto.randomUUID(),id:row.id,expectedRevision:row.revision,status}),pending={key,owner,kind:'followup',payload,phase:'saving',message:'',canRetry:false,module:row.module,recordId:row.recordId};CRM.pending.set(key,pending);crmRenderPending(pending);await crmSendRequest(pending);
+}
+async function crmSaveSettings(view){
+  if(!crmCurrent(view)||CRM.pending.has('settings')||!CRM.settings?.storageReady)return;
+  try{const preferences=crmPreferences(crmReadPreferenceInputs());CRM.settingsDraft={...preferences};const payload=Object.freeze({requestId:crypto.randomUUID(),expectedRevision:CRM.settings.revision,preferences:Object.freeze(preferences)}),pending={key:'settings',owner:CRM.owner,kind:'settings',payload,phase:'saving',message:'',canRetry:false};CRM.pending.set('settings',pending);crmRenderPending(pending);await crmSendRequest(pending);}
+  catch(error){if(crmCurrent(view)&&!CRM.pending.has('settings'))$('#crm-settings-error').textContent=crmMessage(error);}
+}
+function crmReceipt(raw,pending){
+  if(!raw||raw.ok!==true||raw.requestId!==pending.payload.requestId||typeof raw.duplicate!=='boolean')throw new Error('The saved receipt does not match this exact CRM request.');
+  if(pending.kind==='settings'){
+    const saved=crmSettings(raw.settings),current=crmSettings(raw.currentSettings);
+    if(saved.revision!==pending.payload.expectedRevision+1||current.revision<saved.revision||JSON.stringify(saved.preferences)!==JSON.stringify(pending.payload.preferences))throw new Error('The receipt does not confirm the submitted preferences and revision.');
+    return {...raw,settings:saved,currentSettings:current};
+  }
+  const saved=crmFollowup(raw.followup),current=crmFollowup(raw.currentFollowup),payload=pending.payload;
+  if(saved.module!==pending.module||saved.recordId!==pending.recordId||current.id!==saved.id||current.module!==saved.module||current.recordId!==saved.recordId||saved.revision!==payload.expectedRevision+1||current.revision<saved.revision||(payload.id&&saved.id!==payload.id)||['kind','title','note','dueAt','status'].some(key=>Object.hasOwn(payload,key)&&saved[key]!==payload[key])||(payload.action==='create'&&saved.status!=='open'))throw new Error('The receipt does not confirm this follow-up, its fields and revision.');
+  return {...raw,followup:saved,currentFollowup:current};
+}
+function crmApplyReceipt(raw,pending){
+  if(!crmOwned(pending))return;
+  const receipt=crmReceipt(raw,pending);CRM.pending.delete(pending.key);CRM.rejected.delete(pending.key);
+  if(pending.kind==='settings'){
+    CRM.settings=receipt.currentSettings;CRM.settingsDraft={...CRM.settings.preferences};CRM.settingsNotice=receipt.currentSettings.revision>receipt.settings.revision?'Your original preferences update was verified. A later saved revision is now current and is shown here.':receipt.duplicate?'Your original saved preferences were verified. No second update was created.':'Your personal communication preferences were saved and verified.';
+    if(CRM.view?.name==='settings')crmRenderSettings(CRM.view);return;
+  }
+  const modal=CRM.modal;
+  if(modal?.pendingKey===pending.key&&crmModalCurrent(modal)){
+    const current=receipt.currentFollowup,notice=current.revision>receipt.followup.revision?'Your saved update was verified. A later revision is now current.':receipt.duplicate?'The original saved follow-up was verified. No duplicate task was created.':'Follow-up saved and verified.';
+    showModal('Follow-up saved',`<div id="crm-modal-workspace">${crmAlert(notice)}<h3 class="crm-saved-title">${esc(current.title)}</h3><p class="crm-small">${esc(crmDate(current.dueAt))} · ${esc(current.kind)} · ${esc(current.status)} · Revision ${current.revision}</p>${current.note?`<p class="crm-preserve">${esc(current.note)}</p>`:''}<p class="crm-small">This is an internal follow-up. No customer call or email was sent.</p></div>`,'<button type="button" class="btn primary" data-action="close-modal">Done</button>');
+  }
+  const view=CRM.view;if(view?.name==='home'&&crmCurrent(view))void renderCrmWorkspace({view:'home',params:view.params,requestId:view.requestId});
+}
+async function crmSendRequest(pending){
+  try{const receipt=await api(pending.kind==='settings'?'/api/crm/settings':'/api/crm/followups',{method:'POST',body:pending.payload});crmApplyReceipt(receipt,pending);}
+  catch(error){
+    if(crmDeny(error,pending.owner)||!crmOwned(pending))return;
+    pending.phase='uncertain';pending.canRetry=false;pending.rejected=[400,404,409].includes(error?.status);pending.message=crmMessage(error)+(pending.rejected?' Your entered values are retained. Review the latest state before submitting a corrected request.':' Check the saved result before sending another request.');crmRenderPending(pending);
+  }
+}
+async function crmCheckRequest(pending){
+  if(!crmOwned(pending)||['saving','checking'].includes(pending.phase))return;
+  pending.phase='checking';pending.message='';pending.canRetry=false;crmRenderPending(pending);
+  try{const receipt=await api('/api/crm/requests/'+encodeURIComponent(pending.payload.requestId));crmApplyReceipt(receipt,pending);}
+  catch(error){if(crmDeny(error,pending.owner)||!crmOwned(pending))return;pending.phase='uncertain';pending.canRetry=error?.status===404;pending.message=error?.status===404?'No saved receipt was found. The exact fields and request reference are retained. Check again or explicitly retry the same request.':crmMessage(error);crmRenderPending(pending);}
+}
+async function crmRetryRequest(pending){if(!crmOwned(pending)||!pending.canRetry||['saving','checking'].includes(pending.phase))return;pending.phase='saving';pending.message='';pending.canRetry=false;crmRenderPending(pending);await crmSendRequest(pending);}
+async function crmReviewRejected(pending){
+  if(!crmOwned(pending)||!pending.rejected||['saving','checking'].includes(pending.phase))return;
+  if(pending.kind==='settings'){
+    pending.phase='checking';crmRenderPending(pending);
+    try{const current=crmSettings(await api('/api/crm/settings'));if(!crmOwned(pending))return;CRM.pending.delete(pending.key);CRM.settings=current;CRM.settingsDraft={...pending.payload.preferences};CRM.settingsNotice='The latest saved revision '+current.revision+' has been loaded. Your previous inputs are retained below. Compare and review them before choosing Save preferences.';if(CRM.view?.name==='settings')crmRenderSettings(CRM.view);}
+    catch(error){if(crmDeny(error,pending.owner)||!crmOwned(pending))return;pending.phase='uncertain';pending.message=crmMessage(error);crmRenderPending(pending);}return;
+  }
+  CRM.rejected.set(pending.key,{...pending.payload});CRM.pending.delete(pending.key);
+  if(pending.payload.action==='create'){await handleCrmRecordAction('followup',pending.module,pending.recordId);return;}
+  closeModal();navigate(crmRoute('home',{status:'all',period:'all',page:1}));toast('Open the current follow-up to review its latest revision. Your previous inputs are retained for that task.');
+}
+
+function crmPhone(value){const phone=String(value||'').trim().replace(/[\s().-]/g,'');if(!/^\+[1-9]\d{7,14}$/.test(phone))throw new Error('Enter a full international phone number with + and country code, such as +15551234567.');return phone;}
+function crmDialerLink(value){return CRM_LINKS.justcallDialer+'?numbers='+encodeURIComponent(crmPhone(value));}
+function crmEmailAddress(value){const email=String(value||'').trim();if(email.length>254||!/^[^\s@,;<>\r\n]+@[^\s@,;<>\r\n]+\.[^\s@,;<>\r\n]+$/.test(email))throw new Error('Enter one valid recipient email address.');return email;}
+function crmEmailValues(raw){const to=crmEmailAddress(raw.to),subject=String(raw.subject||'').trim(),body=String(raw.body||'');if(!subject||subject.length>200||/[\r\n]/.test(subject))throw new Error('Enter a single-line subject containing 1–200 characters.');if(!crmText(body,12000,1)||!body.trim())throw new Error('Enter an email message containing up to 12,000 characters.');return {to,subject,body};}
+function crmMailto(raw){const draft=crmEmailValues(raw),url='mailto:'+encodeURIComponent(draft.to)+'?subject='+encodeURIComponent(draft.subject)+'&body='+encodeURIComponent(draft.body);if(url.length>1800)throw new Error('This email is too long for a reliable email-app link. Copy the subject and message into your email app.');return url;}
+async function crmCopy(modal,text,label){if(!crmModalCurrent(modal))return;try{await navigator.clipboard.writeText(text);if(crmModalCurrent(modal))toast(label+' copied.');}catch{if(crmModalCurrent(modal))toast('Copy is unavailable. Select and copy the visible text directly.',true);}}
+async function handleCrmRecordAction(action,module,recordId){
+  if(!['call','email','followup'].includes(action)||!['leads','orders'].includes(module)||!crmRecordId(recordId)||!crmAllowed())return;
+  const owner=crmClaim(),modal={owner,turn:++CRM.modalTurn,type:'loading',module,recordId};CRM.modal=modal;
+  showModal('Open customer action','<div id="crm-modal-workspace" class="loading"><span class="spinner"></span>Checking the current record and your preferences…</div>','<button type="button" class="btn" data-action="close-modal">Close</button>');
+  const results=await Promise.allSettled([api('/api/records/'+module+'/'+encodeURIComponent(recordId)),api('/api/crm/settings')]);
+  if(!crmModalCurrent(modal))return;
+  try{
+    if(results[0].status==='rejected')throw results[0].reason;
+    const row=results[0].value?.record;if(!row||row.id!==recordId)throw new Error('This exact customer record could not be verified.');
+    if(crmLimited()&&row.workflow_assigned_to!==S.user.id)throw Object.assign(new Error('This record is no longer assigned to your account.'),{status:403});
+    let preferences={...CRM_PREF_DEFAULTS},settingsNotice='';
+    if(results[1].status==='fulfilled'){const settings=crmSettings(results[1].value);CRM.settings=settings;preferences=settings.preferences;}
+    else{if([401,403].includes(results[1].reason?.status))throw results[1].reason;settingsNotice='Saved preferences could not be loaded. This local draft uses the device email app and no saved signature.';}
+    if(action==='followup'){openCrmFollowup(module,recordId);return;}
+    modal.type=action;modal.record={id:row.id,module,name:crmRecordName(row,module),phone:String(row.phone||''),email:String(row.email||'')};modal.preferences=preferences;modal.notice=settingsNotice;
+    if(action==='call'){modal.phone=modal.record.phone;modal.preview=false;modal.error='';crmRenderCall(modal);}
+    else{modal.draft={to:modal.record.email,subject:module==='orders'?'Your AUAPW order':'Your AUAPW parts request',body:preferences.signature?'\n\n'+preferences.signature:''};modal.preview=false;modal.error='';crmRenderEmail(modal);}
+  }catch(error){if(crmDeny(error,owner)||!crmModalCurrent(modal))return;showModal('Customer action unavailable','<div id="crm-modal-workspace">'+crmAlert(crmMessage(error),true)+'</div>','<button type="button" class="btn" data-action="close-modal">Close</button>');}
+}
+function crmRenderCall(modal){
+  if(!crmModalCurrent(modal))return;
+  let preview='';if(modal.preview){try{const link=crmDialerLink(modal.phone);preview=`<div class="crm-communication-preview"><h3>Check the number</h3><strong class="crm-phone-preview">${esc(crmPhone(modal.phone))}</strong><p class="crm-small">This opens the official JustCall dialer. Review the number and choose Call there. No call is started by this portal.</p><a class="btn primary" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open JustCall dialer ${icon('arrow')}</a></div>`;}catch(error){modal.error=error.message;}}
+  showModal('Call · '+modal.record.name,`<div id="crm-modal-workspace">${modal.notice?crmAlert(modal.notice):''}<p class="crm-small">Use the full international phone number. The saved record itself is not changed by this local entry.</p><label>Phone number<input id="crm-call-phone" type="tel" maxlength="30" value="${esc(modal.phone)}" placeholder="+15551234567" autocomplete="off"></label>${modal.preferences.justcallEmail?`<p class="crm-small">Saved JustCall account reference: ${esc(modal.preferences.justcallEmail)}</p>`:''}${modal.preferences.justcallLine?`<p class="crm-small">Preferred line reference: ${esc(modal.preferences.justcallLine)}</p>`:''}${modal.error?crmAlert(modal.error,true):''}${preview}</div>`,'<button type="button" class="btn" data-action="close-modal">Close</button><button type="button" class="btn" id="crm-copy-phone">Copy number</button><button type="button" class="btn primary" id="crm-preview-call">Review call number</button>');
+  $('#crm-call-phone').oninput=event=>{if(crmModalCurrent(modal)){modal.phone=event.target.value;modal.preview=false;const panel=$('#crm-modal-workspace .crm-communication-preview');if(panel)panel.remove();}};
+  $('#crm-preview-call').onclick=()=>{if(!crmModalCurrent(modal))return;modal.phone=$('#crm-call-phone').value;try{crmPhone(modal.phone);modal.error='';modal.preview=true;}catch(error){modal.error=error.message;modal.preview=false;}crmRenderCall(modal);};
+  $('#crm-copy-phone').onclick=()=>{if(!crmModalCurrent(modal))return;try{void crmCopy(modal,crmPhone($('#crm-call-phone').value),'Phone number');}catch(error){modal.error=error.message;crmRenderCall(modal);}};
+}
+function crmEmailPreview(modal){
+  const draft=crmEmailValues(modal.draft),client=modal.preferences.emailClient;
+  let action,notice='';
+  if(client==='system'){try{action=`<a class="btn primary" href="${esc(crmMailto(draft))}">Open email app ${icon('arrow')}</a>`;}catch(error){notice=crmAlert(error.message);action='';}}
+  else action=`<a class="btn primary" href="${client==='gmail'?CRM_LINKS.gmailInbox:CRM_LINKS.outlookInbox}" target="_blank" rel="noopener noreferrer">Open ${client==='gmail'?'Gmail':'Outlook'} inbox ${icon('arrow')}</a>`;
+  return `<section class="crm-communication-preview"><h3>Review your email</h3><dl><dt>To</dt><dd>${esc(draft.to)}</dd><dt>Subject</dt><dd>${esc(draft.subject)}</dd></dl><div class="crm-email-text crm-preserve">${esc(draft.body)}</div>${notice}<p class="crm-small">${client==='system'?'Your email app opens a draft. Review it there and choose Send yourself.':'Copy the subject and message, open your inbox, and paste them into a new email. Choose Send yourself.'} No email has been sent by this portal.</p>${action}</section>`;
+}
+function crmRenderEmail(modal){
+  if(!crmModalCurrent(modal))return;
+  let preview='';if(modal.preview){try{preview=crmEmailPreview(modal);}catch(error){modal.error=error.message;modal.preview=false;}}
+  const draft=modal.draft;
+  showModal('Email · '+modal.record.name,`<div id="crm-modal-workspace">${modal.notice?crmAlert(modal.notice):''}<p class="crm-small">Review and edit this local draft. Your saved signature is included when available. This draft is not posted to a customer or a provider.</p><div class="stack"><label>Recipient<input id="crm-draft-to" type="email" maxlength="254" autocomplete="off" value="${esc(draft.to)}"></label><label>Subject<input id="crm-draft-subject" maxlength="200" value="${esc(draft.subject)}"></label><label>Message<textarea id="crm-draft-body" maxlength="12000" rows="9">${esc(draft.body)}</textarea></label></div><div class="crm-draft-actions"><button type="button" class="btn small" id="crm-copy-subject">${icon('copy')}Copy subject</button><button type="button" class="btn small" id="crm-copy-body">${icon('copy')}Copy message</button><button type="button" class="btn small" id="crm-email-assistant">${icon('ai')}Open email assistant</button></div>${modal.error?crmAlert(modal.error,true):''}${preview}</div>`,'<button type="button" class="btn" data-action="close-modal">Close</button><button type="button" class="btn primary" id="crm-preview-email">Review email</button>');
+  const capture=()=>{if(!crmModalCurrent(modal))return false;modal.draft={to:$('#crm-draft-to').value,subject:$('#crm-draft-subject').value,body:$('#crm-draft-body').value};return true;};
+  for(const id of ['to','subject','body'])$('#crm-draft-'+id).oninput=()=>{if(capture()){modal.preview=false;const panel=$('#crm-modal-workspace .crm-communication-preview');if(panel)panel.remove();}};
+  $('#crm-preview-email').onclick=()=>{if(!capture())return;try{crmEmailValues(modal.draft);modal.error='';modal.preview=true;}catch(error){modal.error=error.message;modal.preview=false;}crmRenderEmail(modal);};
+  $('#crm-copy-subject').onclick=()=>{if(capture())void crmCopy(modal,modal.draft.subject,'Subject');};$('#crm-copy-body').onclick=()=>{if(capture())void crmCopy(modal,modal.draft.body,'Message');};
+  $('#crm-email-assistant').onclick=()=>{if(!crmModalCurrent(modal))return;closeModal();navigate('assistant/chat?mode=email');};
+}

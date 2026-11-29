@@ -5,14 +5,15 @@ import { CAR_MAKES, CAR_MODELS, YEARS } from "@/lib/data"
 import { Phone, AlertCircle, CheckCircle2, Mail, Loader2 } from "lucide-react"
 
 const CONTACT_EMAIL = "auapworld@gmail.com"
-const PHONE_DISPLAY = "(708) 896-2383"
+const PHONE_DISPLAY = "1-888-887-4199"
 
 interface QuoteFormProps {
   defaultPart?: "Engine" | "Transmission" | ""
   compact?: boolean
+  source?: string
 }
 
-export function QuoteForm({ defaultPart = "", compact = false }: QuoteFormProps) {
+export function QuoteForm({ defaultPart = "", compact = false, source }: QuoteFormProps) {
   const [part, setPart]       = useState(defaultPart)
   const [make, setMake]       = useState("")
   const [model, setModel]     = useState("")
@@ -55,7 +56,7 @@ export function QuoteForm({ defaultPart = "", compact = false }: QuoteFormProps)
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           part, make, model, year, option, name, phone, email, zip, message,
-          source: compact ? "quote-widget" : "quote-form",
+          source: source ?? (compact ? "quote-widget" : "quote-form"),
           pageUrl: window.location.pathname,
           website: honeypot ?? "",
         }),
@@ -96,7 +97,7 @@ export function QuoteForm({ defaultPart = "", compact = false }: QuoteFormProps)
         {customerEmailNotice ? <p role="status" className="max-w-xl text-xs text-muted-foreground">{customerEmailNotice}</p> : null}
         <div className="w-full bg-card/50 border border-border/30 rounded-lg p-4 flex flex-col sm:flex-row gap-3 justify-center">
           <p className="text-xs text-muted-foreground w-full text-center mb-1 sm:hidden">Need it faster? Contact us directly:</p>
-          <a href="tel:+17088962383" className="auapw-btn auapw-btn-green auapw-btn-sm">
+          <a href="tel:+18888874199" className="auapw-btn auapw-btn-green auapw-btn-sm">
             <Phone className="w-4 h-4" />
             {PHONE_DISPLAY}
           </a>
@@ -123,10 +124,14 @@ export function QuoteForm({ defaultPart = "", compact = false }: QuoteFormProps)
     >
       <div className={compact ? "p-4 flex flex-col h-full" : "p-5 sm:p-7 flex flex-col h-full"}>
 
-        {/* Header */}
-        <h3 className="text-xs font-black tracking-[0.25em] uppercase text-primary mb-5">
-          Fill Form to Get Quote
-        </h3>
+        <div className="mb-5 flex flex-col gap-1">
+          <h3 className="text-xs font-black tracking-[0.25em] uppercase text-primary">
+            Request a free quote
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            Tell us the vehicle and part. A specialist will call you within one business day — this is not a price until we confirm fitment.
+          </p>
+        </div>
 
         {error && (
           <div className="mb-4 flex items-center gap-2 text-xs text-red-400 bg-red-500/10 border border-red-500/20 rounded-lg px-3 py-2.5" role="alert">
@@ -258,20 +263,17 @@ export function QuoteForm({ defaultPart = "", compact = false }: QuoteFormProps)
             </div>
           </div>
 
-          {/* Row 6: Message (hidden in compact) */}
-          {!compact && (
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="qf-msg" className="text-[0.6rem] font-black tracking-[0.2em] uppercase text-muted-foreground">
-                Additional Details
-              </label>
-              <textarea
-                id="qf-msg" className={`${field} resize-none min-h-[70px]`}
-                placeholder="Any additional details about the part you need..."
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-              />
-            </div>
-          )}
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="qf-msg" className="text-[0.6rem] font-black tracking-[0.2em] uppercase text-muted-foreground">
+              Additional Details
+            </label>
+            <textarea
+              id="qf-msg" className={`${field} resize-none min-h-[70px]`}
+              placeholder="VIN, engine size, trim, or anything that helps us find the right part..."
+              value={message}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+          </div>
 
           {/* Submit */}
           <div className="mt-auto pt-1">

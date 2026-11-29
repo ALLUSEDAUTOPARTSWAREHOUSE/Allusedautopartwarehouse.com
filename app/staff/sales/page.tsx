@@ -1,9 +1,45 @@
-import { redirect } from 'next/navigation'
-import { getStaffSession } from '@/lib/staff-auth'
-export const dynamic = 'force-dynamic'
-export default async function SalesWorkspace() {
+import { redirect } from "next/navigation"
+import { getAssignedWorkspace } from "@/lib/staff-workspace"
+import { getStaffSession, staffHome } from "@/lib/staff-auth"
+import { AssistantPanel } from "@/components/admin/assistant-panel"
+import { SalesWorkspace } from "@/components/staff/sales-workspace"
+
+export const dynamic = "force-dynamic"
+export const metadata = { title: "Sales portal | AUAPW", robots: { index: false } }
+
+export default async function SalesWorkspacePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string | string[]; q?: string | string[]; page?: string | string[] }>
+}) {
   const staff = await getStaffSession()
-  if (!staff) redirect('/staff/login')
-  if (staff.role !== 'sales_agent') redirect(staff.role === 'support_team' ? '/staff/support' : '/staff/developer')
-  return <main className="mx-auto max-w-6xl px-5 py-10"><p className="text-sm text-muted-foreground">AUAPW · Sales workspace</p><h1 className="mt-2 text-3xl font-bold">Welcome, {staff.name}</h1><p className="mt-2 text-muted-foreground">Sales Agent · {staff.email}</p><section className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{[{title:'Quote requests',desc:'Sales work queue for customer part requests.'},{title:'Orders',desc:'Order follow-up and customer purchase workflow.'},{title:'Customer follow-ups',desc:'Customer contact and lead follow-up workflow.'}].map(item=><article key={item.title} className="rounded-2xl border border-border bg-card p-6"><h2 className="font-semibold">{item.title}</h2><p className="mt-2 text-sm text-muted-foreground">{item.desc}</p></article>)}</section><p className="mt-6 text-sm text-muted-foreground">Your staff session is separate from administrator and customer sessions.</p><form action={async()=>{'use server'; const {cookies}=await import('next/headers'); (await cookies()).delete('auapw_staff_session'); const {redirect}=await import('next/navigation'); redirect('/staff/login')}} className="mt-8"><button className="rounded-lg border border-border px-4 py-2 text-sm">Sign out</button></form></main>
+  if (!staff) redirect("/staff/login")
+  if (staff.accessLevel === 'all' || staff.role !== "sales_agent") redirect(staffHome(staff.role, staff.accessLevel))
+
+  const params = await searchParams
+  const tab = params.tab === "customers" || params.tab === "quotes" ? params.tab : "orders"
+  const query = typeof params.q === 'string' ? params.q.trim().slice(0, 100) || undefined : undefined
+
+  const requestedPage = typeof params.page === 'string' ? Number(params.page) : 1
+  const workspace = await getAssignedWorkspace(query, requestedPage).catch(() => null)
+  const { customers, orders, quotes } = workspace ?? { customers: [], orders: [], quotes: [] }
+
+  return (
+    <>
+    <SalesWorkspace
+      staffName={staff.name}
+      staffEmail={staff.email}
+      tab={tab}
+      query={query}
+      customers={customers}
+      orders={orders}
+      quotes={quotes}
+      counts={{ orders: orders.length, customers: customers.length, quotes: quotes.length }}
+      unavailable={!workspace}
+      page={workspace?.page ?? 1}
+      hasMore={workspace?.hasMore[tab] ?? false}
+    />
+    <section id="sales-ai" className="mx-auto max-w-6xl scroll-mt-6 px-5 pb-10" aria-label="Sales team AI"><AssistantPanel staffRole="sales_agent" layout="full" /></section>
+    </>
+  )
 }

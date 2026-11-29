@@ -1,22 +1,11 @@
 import type { Metadata, Viewport } from 'next'
-import { Roboto } from 'next/font/google'
-import { Analytics } from '@vercel/analytics/next'
-import { SpeedInsights } from '@vercel/speed-insights/next'
 import Script from 'next/script'
 import { ThemeProvider } from '@/components/theme-provider'
 import { AuthProvider } from '@/lib/auth-context'
-import { MobileThemeFab } from '@/components/mobile-theme-fab'
-import { IntercomProvider } from '@/components/intercom-provider'
+import { ClientWidgets } from '@/components/client-widgets'
 import { GoogleCustomerReviewsBadge } from '@/components/google-customer-reviews'
-import { LiveChatWidget } from '@/components/chat/live-chat-widget'
+import { PublicSiteOnly, PublicTelemetry } from '@/components/public-site-only'
 import './globals.css'
-
-const roboto = Roboto({
-  subsets: ["latin"],
-  weight: ["300", "400", "500", "700", "900"],
-  variable: "--font-sans",
-  display: "swap",
-})
 
 export const metadata: Metadata = {
   metadataBase: new URL('https://www.allusedautopartswarehouse.com'),
@@ -85,9 +74,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark bg-background" suppressHydrationWarning>
-      <body className={`${roboto.variable} font-sans antialiased bg-background text-foreground`}>
+      <body className="font-sans antialiased bg-background text-foreground">
         {/* Intercom messenger — loads after page is interactive */}
-        <Script 
+        <PublicSiteOnly><Script
           id="intercom-bootstrap"
           strategy="afterInteractive"
           dangerouslySetInnerHTML={{
@@ -95,18 +84,15 @@ export default function RootLayout({
               (function(){var w=window;var ic=w.Intercom;if(typeof ic==="function"){ic('reattach_activator');ic('update',w.intercomSettings);}else{var d=document;var i=function(){i.c(arguments);};i.q=[];i.c=function(args){i.q.push(args);};w.Intercom=i;var l=function(){var s=d.createElement('script');s.type='text/javascript';s.async=true;s.src='https://widget.intercom.io/widget/pldz9zi1';var x=d.getElementsByTagName('script')[0];x.parentNode.insertBefore(s,x);};if(d.readyState==='complete'){l();}else if(w.attachEvent){w.attachEvent('onload',l);}else{w.addEventListener('load',l,false);}}})();
             `,
           }}
-        />
+        /></PublicSiteOnly>
         <AuthProvider>
           <ThemeProvider>
             {children}
-            <MobileThemeFab />
-            <IntercomProvider />
-            <LiveChatWidget />
+            <PublicSiteOnly><ClientWidgets /></PublicSiteOnly>
           </ThemeProvider>
         </AuthProvider>
-        <GoogleCustomerReviewsBadge />
-        <Analytics />
-        <SpeedInsights />
+        <PublicSiteOnly><GoogleCustomerReviewsBadge /></PublicSiteOnly>
+        <PublicTelemetry />
       </body>
     </html>
   )

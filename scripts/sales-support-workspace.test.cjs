@@ -4,6 +4,20 @@ const { readFileSync } = require('node:fs')
 
 const read = (path) => readFileSync(path, 'utf8')
 
+test('operations empty state checks products for inventory and the matching collection for other tabs', () => {
+  const operations = read('components/admin/admin-operations-client.tsx')
+  const condition = operations.match(/\{(filtered\[.+?\]\.length === 0) &&/)
+  assert.ok(condition, 'Expected an empty-state collection check')
+  const isEmpty = new Function('filtered', 'tab', `return ${condition[1]}`)
+  const keys = { quotes: 'quotes', orders: 'orders', inventory: 'products', customers: 'customers' }
+  for (const [tab, key] of Object.entries(keys)) {
+    const filtered = { quotes: [], orders: [], products: [], customers: [] }
+    assert.equal(isEmpty(filtered, tab), true)
+    filtered[key] = [{}]
+    assert.equal(isEmpty(filtered, tab), false)
+  }
+})
+
 test('product-page quote CTA carries product name and canonical page into the quote form', () => {
   const actions = read('components/products/product-card-actions.tsx')
   const quotePage = read('app/quote/page.tsx')
@@ -53,7 +67,7 @@ test('only active sales/support roster members receive operations email; owner i
   assert.match(notify, /WHERE status = 'active' AND role IN \('sales_agent', 'support_team'\)/)
   assert.match(notify, /STAFF_EMAIL\.toLowerCase\(\)/)
   assert.match(notify, /sendToOperations\(/)
-  assert.match(notify, /Promise\.all\(recipients\.map/)
+  assert.match(notify, /Promise\.all\(\s*recipients\.map/)
   assert.match(notify, /sendCustomerQuoteAcknowledgement/)
   assert.match(notify, /customerEmailReady/)
 })
@@ -108,7 +122,7 @@ test("customer dashboard uses real sessions and scopes order and quote records t
   assert.ok(route.includes("WHERE userid = $1 AND userid <> $2"))
   assert.ok(route.includes("WHERE user_id = $1"))
   assert.ok(route.includes('"Cache-Control": "private, no-store"'))
-  assert.ok(route.includes("await ensureLeadProductColumns()"))
+  assert.match(route, /await Promise\.all\(\[ensureLeadProductColumns\(\), ensureOrderInvoiceColumns\(\)\]\)/)
   assert.ok(page.includes("Order history"))
   assert.ok(page.includes("My quotes"))
   assert.ok(login.includes("status: 410"))

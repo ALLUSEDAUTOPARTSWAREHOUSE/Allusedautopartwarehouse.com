@@ -1,7 +1,11 @@
 "use client"
 
+import Link from "next/link"
+import { productEditorPath } from "@/lib/product-editor-policy"
+
+import { LargeCatalogUpload } from "@/components/admin/merchant/large-catalog-upload"
 import { useActionState, useState, useRef } from "react"
-import { RefreshCw, Upload, PlusCircle, Trash2, ExternalLink } from "lucide-react"
+import { RefreshCw, Upload, PlusCircle, Trash2 } from "lucide-react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   bulkEditManualProducts,
@@ -27,6 +31,7 @@ export interface CatalogSyncPanelProps {
     category: string | null
     price: number | null
     source: "manual" | "upload"
+    publicationState?: string
     pagePath: string
     createdAt: string
   }[]
@@ -121,7 +126,7 @@ function ManualProductForm({ brands }: { brands: { slug: string; label: string }
   )
 }
 
-function UploadSheetForm({ brands }: { brands: { slug: string; label: string }[] }) {
+export function UploadSheetForm({ brands }: { brands: { slug: string; label: string }[] }) {
   const [state, action, pending] = useActionState(uploadProductSheet, initial)
 
   return (
@@ -185,21 +190,14 @@ function ManualProductRow({ product }: { product: CatalogSyncPanelProps["manualP
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2.5">
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-foreground">{product.name}</p>
+        <p className="truncate text-sm font-medium text-foreground"><Link href={productEditorPath({ kind: "catalog", brand: product.brand, slug: product.slug })} className="hover:text-primary hover:underline">{product.name}</Link></p>
         <p className="text-xs text-muted-foreground">
           {product.brandLabel} · {product.price ? `$${product.price.toLocaleString()}` : "Quote only"} ·{" "}
-          {product.source === "upload" ? "From upload" : "Manual"}
+          {product.source === "upload" ? "From upload" : "Manual"} · {product.publicationState === "unpublished" ? "Unpublished" : product.publicationState === "published" ? "Published" : "Check publication in editor"}
         </p>
       </div>
-      <div className="flex items-center gap-2">
-        <a
-          href={product.pagePath}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-        >
-          View <ExternalLink className="h-3 w-3" aria-hidden="true" />
-        </a>
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href={productEditorPath({ kind: "catalog", brand: product.brand, slug: product.slug })} className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary">Edit & publish</Link>
         <form action={action}>
           <input type="hidden" name="brand" value={product.brand} />
           <input type="hidden" name="slug" value={product.slug} />
@@ -248,7 +246,7 @@ function BulkProductForm({ brands, manualProducts }: CatalogSyncPanelProps) {
         form.current?.querySelectorAll<HTMLInputElement>('input[name="slug"]').forEach(box => { box.checked = false })
         setSelectionCount(0)
       }}>Clear selection</button>
-      <span className="text-sm">{selectionCount} selected · {products.length} matching uploaded/manual products</span>
+      <span className="text-sm">{selectionCount} selected · {products.length} uploaded/manual products on this page</span>
     </div>
     {!products.length && <p role="status" className="text-sm">No uploaded/manual products match these filters. Upload this brand's sheet first, or clear the filters. Bundled catalog products are edited in the product cards below; this bulk panel does not remove them.</p>}
     <div key={`${brand}-${query}-${missingPrice}-${missingImage}-${category}-${state.message}`} className="max-h-64 overflow-auto">
@@ -300,7 +298,8 @@ export function CatalogSyncPanel({ brands, manualProducts }: CatalogSyncPanelPro
         <TabsContent value="manual" className="pt-4">
           <ManualProductForm brands={brands} />
         </TabsContent>
-        <TabsContent value="upload" className="pt-4">
+        <TabsContent value="upload" className="pt-4 space-y-4">
+          <LargeCatalogUpload brands={brands} />
           <UploadSheetForm brands={brands} />
         </TabsContent>
       </Tabs>
@@ -309,7 +308,7 @@ export function CatalogSyncPanel({ brands, manualProducts }: CatalogSyncPanelPro
       {manualProducts.length > 0 && (
         <div className="flex flex-col gap-2">
           <h3 className="text-sm font-semibold text-foreground">
-            Manually added products ({manualProducts.length})
+            Uploaded/manual products on this page ({manualProducts.length})
           </h3>
           <ul className="flex flex-col gap-2">
             {manualProducts.map((p) => (

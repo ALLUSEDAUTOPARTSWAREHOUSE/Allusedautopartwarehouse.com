@@ -1,0 +1,76 @@
+{
+  "name": "auapw-admin-preview",
+  "main": "src/worker.js",
+  "account_id": "c4c262e54ea8804038c2144e003ce0ea",
+  "keep_vars": true,
+  "compatibility_date": "2026-11-28",
+  "compatibility_flags": [],
+  "build": {
+    "command": "node scripts/build.mjs"
+  },
+  "ai": {
+    "binding": "AI"
+  },
+  "services": [
+    {
+      "binding": "STAGING",
+      "service": "auapw-staging"
+    }
+  ],
+  "d1_databases": [
+    {
+      "binding": "READ",
+      "database_name": "auapw-staging-db",
+      "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+    },
+    {
+      "binding": "OPS",
+      "database_name": "auapw-admin-ops",
+      "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+    },
+    {
+      "binding": "IDENTITY",
+      "database_name": "auapw-staging-db",
+      "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+    }
+  ],
+  "queues": {
+    "producers": [
+      {
+        "binding": "AI_QUEUE",
+        "queue": "auapw-admin-ai"
+      }
+    ],
+    "consumers": [
+      {
+        "queue": "auapw-admin-ai",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 3,
+        "max_concurrency": 2,
+        "retry_delay": 60
+      }
+    ]
+  },
+  "triggers": {
+    "crons": [
+      "*/15 * * * *"
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "persist": true,
+      "head_sampling_rate": 1
+    }
+  }
+}

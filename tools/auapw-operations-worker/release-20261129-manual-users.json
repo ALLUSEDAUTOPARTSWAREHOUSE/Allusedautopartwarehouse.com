@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 1,
+  "build": "2026.11.29-cloudflare.2",
+  "worker": "auapw-admin-preview",
+  "sourceCommit": "e2b93a114948052efd2725b5b05e3fa751df8e4c",
+  "sourceTree": "514b2008a83d73f55dd65a88f48a96420c140ae3",
+  "sourcePullRequest": "https://github.com/ALLUSEDAUTOPARTSWAREHOUSE/Allusedautopartwarehouse.com/pull/310",
+  "deployedAt": "2026-11-28T19:18:15.132629Z",
+  "displayTimeZone": "Asia/Calcutta",
+  "deploymentId": "0a73c45a-e634-4ec7-9ee3-df29bc544f22",
+  "versionId": "96d1a04b-6087-4bcb-b4a6-a16df9c38f63",
+  "trafficPercentage": 100,
+  "priorDeploymentId": "9bc60517-c6b7-4be0-8090-e3ea1cbdfcbc",
+  "priorVersionId": "091b0a7b-07a7-4225-b7ed-85a29a3a8114",
+  "url": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin#/admin/users",
+  "artifact": {
+    "bytes": 326674,
+    "sha256": "1a3a9e5fafd9b20369694f6cf874747c6f78fc16fc9d13d3de674a914dd3b225",
+    "base64Length": 435568,
+    "build": "2026.11.29-cloudflare.2",
+    "modules": 13
+  },
+  "storage": {
+    "additiveMigration": "users-schema.sql",
+    "identityBinding": "IDENTITY",
+    "identityDatabase": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b",
+    "receiptTableVerified": true,
+    "foreignKeyCheckPassed": true,
+    "existingAccountsMutable": false,
+    "priorBindingsPreserved": true,
+    "operationsDatabaseUnchanged": true
+  },
+  "verification": {
+    "workerTests": {
+      "passed": 314,
+      "failed": 0
+    },
+    "syntaxModules": 21,
+    "focusedLint": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "health": {
+      "ok": true,
+      "build": "2026.11.29-cloudflare.2",
+      "manualUserCreation": true
+    },
+    "anonymousReceiptAccessDenied": true,
+    "scheduleAndQueuePreserved": true,
+    "liveControlPlaneTestAccountCreated": true,
+    "liveTestAccountRole": "sales",
+    "sourceAuditAndCreationReceiptVerified": true,
+    "oneOffInvitation": {
+      "sent": true,
+      "transport": "connected Gmail",
+      "providerEvidence": "SENT",
+      "automatedPortalInvitationsEnabled": false,
+      "recipientAndCredentialDataExcluded": true
+    },
+    "authenticatedPortalFormSubmission": false,
+    "recipientPasswordChoiceAndLogin": "Left to the recipient"
+  },
+  "limitations": [
+    "Automatic invitation delivery is not implemented in the portal; this explicit test invitation was sent separately through connected Gmail.",
+    "Live user creation used authorized Cloudflare management with an accurate management audit identity. The private browser form was covered by controlled fixtures, not a live administrator session.",
+    "Gmail confirmed SENT; recipient inbox delivery and first sign-in were not independently confirmed."
+  ]
+}

@@ -1,0 +1,159 @@
+{
+  "schemaVersion": 1,
+  "release": "AUAPW native Cloudflare build and deployment",
+  "build": "2026.11.29-cloudflare.1",
+  "recordedAtUtc": "2026-11-28T19:01:10Z",
+  "deployedAtUtc": "2026-11-28T19:00:06.278918Z",
+  "deployedAtIst": "2026-11-29 00:30:06 IST",
+  "success": true,
+  "worker": "auapw-admin-preview",
+  "accountId": "c4c262e54ea8804038c2144e003ce0ea",
+  "hosting": "Cloudflare Workers",
+  "sourceCommit": "5be9ebc4ff57facae319cb3ef93d0e0e77d6ac33",
+  "sourceTree": "40ef5c36872d7d9761c510d91e4a6593a016369a",
+  "publishedSourceTreeMatchesBuild": true,
+  "deploymentId": "9bc60517-c6b7-4be0-8090-e3ea1cbdfcbc",
+  "versionId": "091b0a7b-07a7-4225-b7ed-85a29a3a8114",
+  "trafficPercent": 100,
+  "priorVersion": "a6561113-3a67-453c-a4cb-d6253c3c27d9",
+  "artifact": {
+    "path": "dist/cloudflare-upload.json.gz",
+    "sha256": "808718d8eacaaf23a48667ea0e4565471fae625e2dfba8cc18c314a9cf8315f2",
+    "gzipBytes": 317130,
+    "jsonBytes": 924076,
+    "moduleBytes": 896179,
+    "moduleCount": 12,
+    "integrityCheckedBeforeUpload": true
+  },
+  "verification": {
+    "nativeRegressionTests": {
+      "passed": 274,
+      "total": 274
+    },
+    "syntaxModules": 19,
+    "changedJavaScriptLint": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "diffWhitespaceCheckPassed": true,
+    "sourceSchema": {
+      "workspaces": 13,
+      "allPassed": true,
+      "rowsRead": 0,
+      "rowsWritten": 0
+    },
+    "operationsIndexes": {
+      "declaredIndexesPresent": 18,
+      "migrationRequired": false
+    },
+    "liveBrowser": {
+      "checkedAtUtc": "2026-11-28T19:01:10Z",
+      "health": {
+        "url": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/health",
+        "ok": true,
+        "build": "2026.11.29-cloudflare.1",
+        "knowledgeArticles": 127,
+        "assistantKnowledge": true,
+        "manualLeadCreation": true,
+        "manualOrderCreation": true,
+        "reviewConnections": true
+      },
+      "adminSignInPage": {
+        "url": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin",
+        "rendered": true
+      },
+      "anonymousSession": {
+        "signInRequired": true,
+        "authMode": "key",
+        "credentialsSubmitted": false
+      },
+      "anonymousKnowledge": {
+        "accessDenied": true
+      },
+      "reviewsPage": {
+        "url": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/reviews",
+        "rendered": true,
+        "providerLinks": [
+          "trustpilot"
+        ]
+      },
+      "reviewLinkApi": {
+        "storageReady": true,
+        "providerLinks": [
+          "trustpilot"
+        ]
+      }
+    }
+  },
+  "preservedRuntime": {
+    "comparisons": {
+      "bindings": true,
+      "compatibilityDate": true,
+      "compatibilityFlags": true,
+      "observability": true,
+      "schedules": true,
+      "queue": true
+    },
+    "bindings": [
+      {
+        "name": "AI",
+        "project": "<catalog>",
+        "type": "ai"
+      },
+      {
+        "name": "AI_QUEUE",
+        "queue_name": "auapw-admin-ai",
+        "type": "queue"
+      },
+      {
+        "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977",
+        "id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977",
+        "name": "OPS",
+        "type": "d1"
+      },
+      {
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b",
+        "id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b",
+        "name": "READ",
+        "type": "d1"
+      },
+      {
+        "environment": "production",
+        "name": "STAGING",
+        "service": "auapw-staging",
+        "type": "service"
+      }
+    ],
+    "compatibilityDate": "2026-11-28",
+    "cron": [
+      "*/15 * * * *"
+    ],
+    "queueName": "auapw-admin-ai",
+    "queueConsumerSettings": {
+      "batch_size": 1,
+      "max_retries": 3,
+      "max_wait_time_ms": 1000,
+      "max_concurrency": 2,
+      "retry_delay": 60
+    }
+  },
+  "boundaries": {
+    "target": "Existing Cloudflare operations portal",
+    "nextjsApplicationDeployed": false,
+    "vercelUsedForThisDeployment": false,
+    "customerRecordsCreated": 0,
+    "customerMessagesSent": 0,
+    "providerReviewRequests": 0,
+    "modelRequests": 0,
+    "databaseMigrationsApplied": 0,
+    "authenticatedBusinessWritesVerifiedLive": false,
+    "providerCredentialsAdded": false,
+    "domainsChanged": false,
+    "prMerged": false,
+    "notes": [
+      "Verification confirms the native operations portal release, not the separate Next.js/Eve application.",
+      "Provider connections still require authorized credentials and verified company profiles.",
+      "Existing source records and operations records retain their distinct databases."
+    ]
+  }
+}

@@ -1,0 +1,199 @@
+{
+  "success": true,
+  "build": "2026.11.28-unified.4",
+  "sourceCommit": "3c7c64f7acdf854890c49e8ff2e079f62f9b6f92",
+  "worker": "auapw-admin-preview",
+  "deployment": "8aab32db-f46f-4574-950c-d944cb3d6965",
+  "version": "a1300986-6149-4263-a1c8-cf2bb2a48b5d",
+  "trafficPercent": 100,
+  "deployedAt": "2026-11-28T16:52:17.242349Z",
+  "priorVersion": "ec6b8f5b-58b5-4918-a561-17303a8dd78a",
+  "moduleCount": 12,
+  "payloadIntegrityVerified": true,
+  "migrationRequired": false,
+  "publishedSourceCommit": "3e25947fb6816a83f551ae63677787655261c8d2",
+  "sourceTree": "03c1e8d39cad9e113bba8c571d7aeefd635f1b39",
+  "publishedSourceTreeMatchesBuild": true,
+  "validation": {
+    "workerTests": 216,
+    "nextjsTests": 748,
+    "productionRuntimeChecks": 66,
+    "workerSyntaxModules": 18,
+    "workerLintErrors": 0,
+    "workerLintWarnings": 0,
+    "repositoryLintErrors": 0,
+    "repositoryLintWarnings": 31
+  },
+  "schemaPreflight": [
+    {
+      "database": "source",
+      "allSucceeded": true,
+      "tables": [
+        "parts_requests",
+        "orders",
+        "products",
+        "tickets",
+        "users",
+        "suppliers",
+        "returns",
+        "refunds",
+        "chat_conversations",
+        "contact_messages",
+        "crm_sync"
+      ],
+      "rowsWritten": 0,
+      "rowsReturned": 0
+    },
+    {
+      "database": "operations",
+      "allSucceeded": true,
+      "tables": [
+        "events",
+        "record_state",
+        "settings",
+        "scans",
+        "deploy_checks",
+        "ai_jobs",
+        "ai_daily_usage",
+        "ops_knowledge_articles",
+        "ops_knowledge_events",
+        "ops_manual_records",
+        "ops_review_connections",
+        "ops_review_events",
+        "ops_review_runs",
+        "ops_review_cache"
+      ],
+      "rowsWritten": 0,
+      "rowsReturned": 0
+    }
+  ],
+  "preservedConfiguration": {
+    "bindings": [
+      {
+        "name": "AI",
+        "type": "ai"
+      },
+      {
+        "name": "AI_QUEUE",
+        "type": "queue",
+        "queue_name": "auapw-admin-ai"
+      },
+      {
+        "name": "OPS",
+        "type": "d1",
+        "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+      },
+      {
+        "name": "READ",
+        "type": "d1",
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+      },
+      {
+        "name": "STAGING",
+        "type": "service",
+        "service": "auapw-staging",
+        "environment": "production"
+      }
+    ],
+    "observability": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "redact_query_string": true,
+      "logs": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "persist": true,
+        "invocation_logs": true
+      },
+      "traces": {
+        "enabled": true,
+        "persist": true,
+        "head_sampling_rate": 1
+      }
+    },
+    "queue": {
+      "queue_id": "d18d736382684f64a9355e0faa2d18d6",
+      "queue_name": "auapw-admin-ai",
+      "settings": {
+        "delivery_delay": 0,
+        "message_retention_period": 345600
+      },
+      "created_on": "2026-11-28T12:42:20.710602Z",
+      "modified_on": "2026-11-28T12:42:20.710602Z",
+      "producers_total_count": 1,
+      "producers": [
+        {
+          "script": "auapw-admin-preview",
+          "type": "worker"
+        }
+      ],
+      "consumers_total_count": 1,
+      "consumers": [
+        {
+          "script": "auapw-admin-preview",
+          "settings": {
+            "batch_size": 1,
+            "max_retries": 3,
+            "max_wait_time_ms": 1000,
+            "max_concurrency": 2,
+            "retry_delay": 60
+          },
+          "consumer_id": "64bcb7c64a0548c3ab5ea63a33d09604",
+          "type": "worker"
+        }
+      ]
+    },
+    "schedules": [
+      {
+        "cron": "*/15 * * * *",
+        "created_on": "2026-11-28T12:45:12.531989Z",
+        "modified_on": "2026-11-28T12:45:12.531989Z"
+      }
+    ],
+    "secretNames": [],
+    "deployment": {
+      "id": "8aab32db-f46f-4574-950c-d944cb3d6965",
+      "source": "api",
+      "strategy": "percentage",
+      "author_email": "info@auapw.com",
+      "annotations": {
+        "workers/message": "AUAPW portal: final access, concurrency, sessio...",
+        "workers/triggered_by": "upload"
+      },
+      "versions": [
+        {
+          "version_id": "a1300986-6149-4263-a1c8-cf2bb2a48b5d",
+          "percentage": 100
+        }
+      ],
+      "created_on": "2026-11-28T16:52:17.242349Z"
+    }
+  },
+  "liveEndpoints": {
+    "health": {
+      "status": 200,
+      "build": "2026.11.28-unified.4"
+    },
+    "publicReviews": {
+      "status": 200
+    },
+    "publicReviewLinks": {
+      "status": 200,
+      "storageReady": true,
+      "providers": [
+        "trustpilot"
+      ]
+    },
+    "admin": {
+      "status": 200,
+      "contentSecurityPolicyPresent": true
+    },
+    "protectedMetadata": {
+      "status": 401
+    }
+  },
+  "customerRecordsCreated": 0,
+  "customerMessagesSent": 0,
+  "reviewProviderRequests": 0,
+  "authenticatedBusinessMutationsVerifiedLive": false
+}

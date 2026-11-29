@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+import { withEve } from "eve/next";
+import { PRIVATE_PAGE_PREFIXES, PRIVATE_ROBOTS_HEADER } from "./lib/indexing-policy";
 
 const nextConfig: NextConfig = {
   images: {
@@ -7,10 +9,31 @@ const nextConfig: NextConfig = {
     // original files directly makes images render reliably on all devices.
     unoptimized: true,
   },
+  async headers() {
+    return [
+      ...PRIVATE_PAGE_PREFIXES.map((path) => ({
+        source: `${path}/:path*`,
+        headers: [{ key: "X-Robots-Tag", value: PRIVATE_ROBOTS_HEADER }],
+      })),
+      {
+        source: "/:path*",
+        has: [{ type: "host" as const, value: "admin.allusedautopartswarehouse.com" }],
+        headers: [{ key: "X-Robots-Tag", value: PRIVATE_ROBOTS_HEADER }],
+      },
+    ];
+  },
   async redirects() {
     // These pages showed sample products with made-up prices and were
     // removed; old links and search results go to the real catalog.
     return [
+      // Keep the storefront homepage unchanged; the admin hostname uses the
+      // existing session-aware entry point and the same protected login.
+      {
+        source: "/",
+        has: [{ type: "host", value: "admin.allusedautopartswarehouse.com" }],
+        destination: "/admin",
+        permanent: false,
+      },
       // Unused admin demos (CMS content never shown on the site, a seller
       // marketplace this store doesn't run) were removed.
       { source: "/admin/cms/:path*", destination: "/admin/dashboard", permanent: false },
@@ -18,10 +41,9 @@ const nextConfig: NextConfig = {
       { source: "/shop", destination: "/brands", permanent: true },
       { source: "/catalog", destination: "/brands", permanent: true },
       { source: "/comparison", destination: "/brands", permanent: true },
-      { source: "/product/:id", destination: "/brands", permanent: true },
-      { source: "/products/:id", destination: "/brands", permanent: true },
+
     ];
   },
 };
 
-export default nextConfig;
+export default withEve(nextConfig);

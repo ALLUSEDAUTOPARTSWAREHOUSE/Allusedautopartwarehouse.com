@@ -1,0 +1,120 @@
+{
+  "build": "2026.11.28-unified.3",
+  "deployedAt": "2026-11-28T16:38:13.484059Z",
+  "worker": "auapw-admin-preview",
+  "version": "ec6b8f5b-58b5-4918-a561-17303a8dd78a",
+  "deployment": "3a615006-d0c8-4703-8db9-0bfc3ceb7cbe",
+  "trafficPercent": 100,
+  "priorVersion": "a4ef8eac-c425-48c7-9c44-e5ae09fd97f4",
+  "priorSourceCommit": "798dddea7498b27dc4b8ff2f3890132827160d55",
+  "verifiedBindingsPreserved": true,
+  "verifiedQueueConsumerPreserved": true,
+  "verifiedSchedulePreserved": "*/15 * * * *",
+  "operationsMigration": {
+    "statementsSucceeded": 12,
+    "allSucceeded": true,
+    "verification": [
+      {
+        "success": true,
+        "rows": [
+          {
+            "manual_records": 0,
+            "review_connections": 1,
+            "recovery_events": 1,
+            "cached_review_feeds": 0
+          }
+        ]
+      },
+      {
+        "success": true,
+        "rows": [
+          {
+            "provider": "trustpilot",
+            "updated_by": "system:source-recovery",
+            "public_enabled": 1,
+            "api_enabled": 0
+          }
+        ]
+      }
+    ]
+  },
+  "reviewProviderRequestsDuringVerification": 0,
+  "customerMessagesDuringVerification": 0,
+  "workerTestsPassed": 194,
+  "workerLintErrors": 0,
+  "workerLintWarnings": 0,
+  "files": [
+    {
+      "file": "worker.js",
+      "bytes": 27195,
+      "sha256": "1a05d999a7d5b29b63e79683c34d2f9e1aa504e2d5747ae6f7f491f2440f0826"
+    },
+    {
+      "file": "ui.js",
+      "bytes": 467296,
+      "sha256": "ec6f54a6ee79f3c828e374fc1349cfc0389995c55edc3dd6829ff3dac81a802c"
+    },
+    {
+      "file": "data.js",
+      "bytes": 21791,
+      "sha256": "d4391503b7e6823f21f1ae7f02b23894dfc44772f154ead5e1a83136efb21aa6"
+    },
+    {
+      "file": "schema.js",
+      "bytes": 34747,
+      "sha256": "3b61c8c122b5bc50b3eb81de2843e99784c976c39634b17016c77147201a41af"
+    },
+    {
+      "file": "staging-auth.js",
+      "bytes": 7847,
+      "sha256": "639ecf9911b65b8c1409d48bbfc0892e420795a98822bd9d74316c8d3b09a656"
+    },
+    {
+      "file": "ai.js",
+      "bytes": 28238,
+      "sha256": "1be9c3fc6289fc98c0f53e30482f15916a2c2f61ca8373f830255f88da722388"
+    },
+    {
+      "file": "knowledge.js",
+      "bytes": 23395,
+      "sha256": "9161df4e77efabe25c0bcd1c22332269c380d36b48f8f02a6cd5432bb39b4688"
+    },
+    {
+      "file": "knowledge-data.js",
+      "bytes": 181070,
+      "sha256": "3db6a4b33cefc9f6cc194933af96e8279665b5ccfab64be27830da04de99a39f"
+    },
+    {
+      "file": "manual-records.js",
+      "bytes": 23008,
+      "sha256": "6790e489f82bff5ab8a1d3bf11e4564eece8f73051d0776c555a01d2d407bbee"
+    },
+    {
+      "file": "reviews.js",
+      "bytes": 21825,
+      "sha256": "af7053262cf913390b0b90db19e6ec5da5bb4375db09fa03e16427e009e4adad"
+    },
+    {
+      "file": "reviews-providers.js",
+      "bytes": 16497,
+      "sha256": "b04467ad64b242a7f614aea04d91d268f127ccc2552dc6620f9db3da7e2626a0"
+    },
+    {
+      "file": "review-links-page.js",
+      "bytes": 5755,
+      "sha256": "858f336a521d2b143264597382d81c2b14da36870bf34d39d6e833e43db1e722"
+    }
+  ],
+  "liveBrowserVerification": {
+    "healthBuild": "2026.11.28-unified.3",
+    "authenticationRequired": true,
+    "publicReviewLinksStorageReady": true,
+    "publicReviewProviders": [
+      "trustpilot"
+    ],
+    "publicReviewPageRendered": true,
+    "authenticatedCustomerMutationsTestedLive": false,
+    "adminUrl": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin#/admin/dashboard",
+    "customerReviewUrl": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/reviews"
+  }
+}

@@ -77,6 +77,30 @@ function getCheckoutItem() {
 }
 beforeEach(() => { rows = []; databaseUnavailable = false })
 
+test('retired prototype checkout cannot read client prices or create an order or payment session', async () => {
+  // No dependencies are allowed: loading this route must not load Stripe,
+  // authentication, the database or a replacement payment workflow.
+  const legacy = load('app/api/checkout/route.ts', {})
+  const payloads = [
+    { items: [{ listingId: 'unknown', quantity: 999999, price: 0.01 }], totalAmount: 0.01 },
+    { items: [{ listingId: 'real-product', quantity: 1 }], paymentGateway: 'stripe' },
+  ]
+  for (const payload of payloads) {
+    let read = false
+    const response = await legacy.POST({ json: async () => { read = true; return payload } })
+    assert.equal(read, false, 'legacy payload must not enter a new payment flow')
+    assert.equal(response.status, 410)
+    assert.equal(response.headers.get('location'), null, 'do not redirect and replay a payment POST')
+    assert.match(response.headers.get('cache-control'), /private, no-store/)
+    const result = await response.json()
+    assert.equal(result.code, 'CHECKOUT_RETIRED')
+    assert.equal(result.checkoutUrl, '/checkout')
+    assert.equal(result.sessionId, undefined)
+    assert.equal(result.orderNumber, undefined)
+    assert.match(result.error, /review current prices/)
+  }
+})
+
 test('accepts catalog prices and preserves mileage tiers', async () => {
   for (const price of [1000, 1200, 1400]) {
     const result = await priceCart([item({ price })])
@@ -105,7 +129,9 @@ test('Google feed advertises the same $240 shipping rate as checkout', async () 
     '@/lib/site-policy': load('lib/site-policy.ts', {}),
     '@/lib/manual-products': manualProducts,
   })
-  const response = await feed.GET(new Request('https://example.com/feeds/google-shopping.xml?brand=acura'))
+  const url = 'https://example.com/feeds/google-shopping.xml?brand=acura'
+  const response = await feed.GET(new Request(url))
+  assert.equal(response.headers.get('Content-Encoding'), null)
   const xml = await response.text()
   assert.match(xml, /<g:shipping><g:country>US<\/g:country><g:price>240\.00 USD<\/g:price>/)
   assert.match(xml, /<g:max_transit_time>7<\/g:max_transit_time><\/g:shipping>/)
@@ -197,4 +223,21 @@ test('Google checkout rejects excluded, hidden, and unavailable items', async ()
     override(change)
     assert.equal((await getCheckoutItem()).status, 404)
   }
+})
+test('checkout always offers Stripe credit and debit card capture', () => {
+  const checkout = readFileSync(resolve(__dirname, '..', 'app/checkout/page.tsx'), 'utf8')
+  const stripeCheckout = readFileSync(resolve(__dirname, '..', 'lib/stripe-checkout.ts'), 'utf8')
+  const card = readFileSync(resolve(__dirname, '..', 'components/checkout/stripe-card-payment.tsx'), 'utf8')
+  const session = readFileSync(resolve(__dirname, '..', 'app/api/checkout/stripe/session/route.ts'), 'utf8')
+  assert.match(checkout, /STRIPE_CARD_GATEWAY/)
+  assert.match(checkout, /Credit or Debit Card/)
+  assert.match(checkout, /withStripeCardGateway/)
+  assert.match(checkout, /StripeCardPayment/)
+  assert.match(card, /CheckoutElementsProvider/)
+  assert.match(card, /PaymentElement/)
+  assert.match(stripeCheckout, /ui_mode: "elements"/)
+  assert.match(stripeCheckout, /return_url/)
+  assert.match(stripeCheckout, /integration_identifier/)
+  assert.doesNotMatch(stripeCheckout, /payment_method_types/)
+  assert.match(session, /quantity: z\.number\(\)\.int\(\)\.positive\(\)\.max\(5\)/)
 })
