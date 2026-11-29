@@ -1,8 +1,11 @@
 "use client"
 
+import Link from "next/link"
+import { productEditorPath } from "@/lib/product-editor-policy"
+
 import { LargeCatalogUpload } from "@/components/admin/merchant/large-catalog-upload"
 import { useActionState, useState, useRef } from "react"
-import { RefreshCw, Upload, PlusCircle, Trash2, ExternalLink } from "lucide-react"
+import { RefreshCw, Upload, PlusCircle, Trash2 } from "lucide-react"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   bulkEditManualProducts,
@@ -28,6 +31,7 @@ export interface CatalogSyncPanelProps {
     category: string | null
     price: number | null
     source: "manual" | "upload"
+    publicationState?: string
     pagePath: string
     createdAt: string
   }[]
@@ -186,21 +190,14 @@ function ManualProductRow({ product }: { product: CatalogSyncPanelProps["manualP
   return (
     <li className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-background px-3 py-2.5">
       <div className="min-w-0">
-        <p className="truncate text-sm font-medium text-foreground">{product.name}</p>
+        <p className="truncate text-sm font-medium text-foreground"><Link href={productEditorPath({ kind: "catalog", brand: product.brand, slug: product.slug })} className="hover:text-primary hover:underline">{product.name}</Link></p>
         <p className="text-xs text-muted-foreground">
           {product.brandLabel} · {product.price ? `$${product.price.toLocaleString()}` : "Quote only"} ·{" "}
-          {product.source === "upload" ? "From upload" : "Manual"}
+          {product.source === "upload" ? "From upload" : "Manual"} · {product.publicationState === "unpublished" ? "Unpublished" : product.publicationState === "published" ? "Published" : "Check publication in editor"}
         </p>
       </div>
-      <div className="flex items-center gap-2">
-        <a
-          href={product.pagePath}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 text-xs text-primary hover:underline"
-        >
-          View <ExternalLink className="h-3 w-3" aria-hidden="true" />
-        </a>
+      <div className="flex flex-wrap items-center gap-2">
+        <Link href={productEditorPath({ kind: "catalog", brand: product.brand, slug: product.slug })} className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary">Edit & publish</Link>
         <form action={action}>
           <input type="hidden" name="brand" value={product.brand} />
           <input type="hidden" name="slug" value={product.slug} />

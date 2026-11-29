@@ -22,9 +22,28 @@ interface PartsData {
   hits: ChatPartHit[]
   popular: ChatPartHit[]
   brands: { label: string; slug: string; count: number; url: string }[]
+  source: 'published_catalog'
+  checkedAt: string
 }
 
-const fetcher = (url: string) => fetch(url, { cache: 'no-store' }).then((r) => r.json() as Promise<PartsData>)
+function isPartHit(value: unknown): value is ChatPartHit {
+  if (!value || typeof value !== 'object') return false
+  const part = value as Record<string, unknown>
+  return ['name', 'year', 'model', 'brandLabel', 'category', 'url', 'warranty', 'shipping', 'availability', 'compatibility'].every(key => typeof part[key] === 'string') &&
+    (part.price === null || (typeof part.price === 'number' && Number.isFinite(part.price) && part.price >= 0))
+}
+
+async function fetcher(url: string): Promise<PartsData> {
+  const response = await fetch(url, { cache: 'no-store' })
+  if (!response.ok) throw new Error('Current catalog unavailable.')
+  const data = await response.json() as Partial<PartsData> | null
+  if (!data || data.source !== 'published_catalog' || typeof data.checkedAt !== 'string' || !Number.isFinite(Date.parse(data.checkedAt)) ||
+    !Array.isArray(data.hits) || !data.hits.every(isPartHit) || !Array.isArray(data.popular) || !data.popular.every(isPartHit) ||
+    !Array.isArray(data.brands) || !data.brands.every(brand => brand && typeof brand.label === 'string' && typeof brand.slug === 'string' && typeof brand.url === 'string' && Number.isSafeInteger(brand.count) && brand.count >= 0)) {
+    throw new Error('Current catalog unavailable.')
+  }
+  return data as PartsData
+}
 
 function priceLabel(price: number | null) {
   return typeof price === 'number' ? `$${price.toLocaleString('en-US')}` : 'Call for price'
@@ -42,9 +61,15 @@ export function ChatPartsPanel({
   const params = new URLSearchParams()
   if (query) params.set('q', query)
   if (category) params.set('category', category)
-  const { data, isLoading } = useSWR<PartsData>(`/api/chat/parts?${params.toString()}`, fetcher)
+  const { data, error, isLoading, isValidating, mutate } = useSWR<PartsData>(`/api/chat/parts?${params.toString()}`, fetcher, {
+    keepPreviousData: false,
+    shouldRetryOnError: false,
+  })
 
-  const results = query ? data?.hits ?? [] : data?.popular ?? []
+  // SWR retains its last successful data after a failed revalidation. Do not
+  // display those cards or counts as current when publication cannot be checked.
+  const visibleData = !error && !isLoading ? data : undefined
+  const results = query ? visibleData?.hits ?? [] : visibleData?.popular ?? []
 
   function submit(e?: FormEvent) {
     e?.preventDefault()
@@ -107,11 +132,17 @@ export function ChatPartsPanel({
         </Link>
       </div>
 
-      {isLoading ? <p className="text-xs text-muted-foreground">Loading parts…</p> : null}
+      {isLoading && !error ? <p role="status" className="text-xs text-muted-foreground">Loading parts…</p> : null}
 
-      {!isLoading && query && results.length === 0 ? (
+      {error ? <div role="alert" className="space-y-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm">
+        <p>Current parts availability could not be verified. Please try again or ask for a quote.</p>
+        <button type="button" disabled={isValidating} className="mr-3 underline disabled:opacity-50" onClick={() => { void mutate().catch(() => undefined) }}>{isValidating ? 'Checking…' : 'Try again'}</button>
+        <button type="button" className="underline" onClick={() => onQuote('')}>Request a quote</button>
+      </div> : null}
+
+      {visibleData && results.length === 0 ? (
         <div className="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-          No exact matches. Include a make (Ford, Chevy, Toyota…) or
+          {query ? 'No exact matches. Include a make (Ford, Chevy, Toyota…) or' : 'No published parts match these filters. You can'}
           {' '}
           <button type="button" className="underline" onClick={() => onQuote('')}>
             fill the quote form
@@ -119,6 +150,8 @@ export function ChatPartsPanel({
           {' '}and a specialist will look it up.
         </div>
       ) : null}
+
+      {results.length > 0 ? <h3 className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{query ? 'Search results' : 'Current published parts'}</h3> : null}
 
       <ul className="flex flex-col gap-2">
         {results.map((hit) => (
@@ -140,7 +173,7 @@ export function ChatPartsPanel({
               </Link>
               <button
                 type="button"
-                onClick={() => onQuote(/trans/i.test(hit.category) ? 'Transmission' : 'Engine')}
+                onClick={() => onQuote(/trans/i.test(hit.category) ? 'Transmission' : /engine|motor/i.test(hit.category) ? 'Engine' : '')}
                 className="rounded-md border border-border px-2.5 py-1 text-[11px] font-semibold"
               >
                 Get a quote
@@ -150,11 +183,11 @@ export function ChatPartsPanel({
         ))}
       </ul>
 
-      {!query && data?.brands?.length ? (
+      {!query && visibleData?.brands?.length ? (
         <div>
           <p className="mb-2 text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Shop by brand</p>
           <div className="flex flex-wrap gap-1.5">
-            {data.brands.map((brand) => (
+            {visibleData.brands.map((brand) => (
               <Link
                 key={brand.slug}
                 href={brand.url}

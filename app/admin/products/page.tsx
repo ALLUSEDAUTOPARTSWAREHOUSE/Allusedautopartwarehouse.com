@@ -186,6 +186,7 @@ export default async function AdminMerchantPage({
           imageUrl: p.imageUrl,
           category: p.category,
           source: p.source,
+          publicationState: p.publicationState,
           pagePath: `/brands/${p.brand}/${p.slug}`,
           createdAt: p.createdAt,
         }))}

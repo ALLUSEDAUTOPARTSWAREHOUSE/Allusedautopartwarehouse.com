@@ -1,0 +1,529 @@
+{
+  "schemaVersion": 1,
+  "status": "deployed_and_verified",
+  "build": "2026.11.29-cloudflare.3",
+  "portalUrl": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin#/admin/dashboard",
+  "deployment": {
+    "ok": true,
+    "build": "2026.11.29-cloudflare.3",
+    "moduleCount": 20,
+    "gzipBytes": 430071,
+    "gzipSha256": "ecc83a97d9e1e94b608d3a64cbaa4e98d5308322e77676ab3299f1e3cd24b216",
+    "sourceCommit": "7cd0b7c16062bd8a514b7896feb885def991c52a",
+    "previousDeployment": "0a73c45a-e634-4ec7-9ee3-df29bc544f22",
+    "previousVersion": "96d1a04b-6087-4bcb-b4a6-a16df9c38f63",
+    "deploymentId": "041fdc3c-d67b-4dce-bd4a-e76dd76a97b9",
+    "versionId": "a7c54f4e-7289-4240-b6c3-293f562d5a63",
+    "traffic": 100,
+    "deployedAt": "2026-11-28T20:17:03.563066Z",
+    "checkedAt": "2026-11-28T20:17:05.031Z",
+    "preservedBindings": [
+      {
+        "name": "AI",
+        "type": "ai"
+      },
+      {
+        "name": "AI_QUEUE",
+        "type": "queue",
+        "queue_name": "auapw-admin-ai"
+      },
+      {
+        "name": "IDENTITY",
+        "type": "d1",
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+      },
+      {
+        "name": "OPS",
+        "type": "d1",
+        "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+      },
+      {
+        "name": "READ",
+        "type": "d1",
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+      },
+      {
+        "name": "STAGING",
+        "type": "service",
+        "service": "auapw-staging",
+        "environment": "production"
+      }
+    ],
+    "queue": {
+      "batch_size": 1,
+      "max_retries": 3,
+      "max_wait_time_ms": 1000,
+      "max_concurrency": 2,
+      "retry_delay": 60
+    },
+    "deployedAtIndia": "2026-11-29T01:47:03.563+05:30"
+  },
+  "source": {
+    "repository": "ALLUSEDAUTOPARTSWAREHOUSE/Allusedautopartwarehouse.com",
+    "branch": "feature/auapw-dashboard-ai-workflows-20261128",
+    "pullRequest": 310,
+    "implementationCommit": "7cd0b7c16062bd8a514b7896feb885def991c52a",
+    "tree": "4ffc5fe39c77555d897aa1c5bb4e7a829ac0c7c3",
+    "merged": false
+  },
+  "migrations": {
+    "ok": true,
+    "appliedAt": "2026-11-28T20:13:33.298Z",
+    "database": "auapw-admin-ops",
+    "files": [
+      "chat-schema.sql",
+      "dashboard-schema.sql",
+      "routing-schema.sql",
+      "crm-schema.sql",
+      "collaboration-schema.sql"
+    ],
+    "statements": 35,
+    "changes": 2,
+    "verification": [
+      [
+        {
+          "name": "ops_collaboration_requests"
+        },
+        {
+          "name": "ops_communication_preferences"
+        },
+        {
+          "name": "ops_crm_followups"
+        },
+        {
+          "name": "ops_crm_requests"
+        },
+        {
+          "name": "ops_deal_handoffs"
+        },
+        {
+          "name": "ops_department_config"
+        },
+        {
+          "name": "ops_department_members"
+        },
+        {
+          "name": "ops_order_cost_events"
+        },
+        {
+          "name": "ops_order_costs"
+        },
+        {
+          "name": "ops_record_attribution"
+        },
+        {
+          "name": "ops_record_messages"
+        },
+        {
+          "name": "ops_staff_presence"
+        },
+        {
+          "name": "ops_work_assignments"
+        },
+        {
+          "name": "ops_work_availability"
+        },
+        {
+          "name": "ops_work_availability_requests"
+        },
+        {
+          "name": "ops_work_routing_config"
+        },
+        {
+          "name": "ops_work_routing_cursors"
+        },
+        {
+          "name": "portal_chat_threads"
+        },
+        {
+          "name": "portal_chat_turns"
+        }
+      ],
+      [
+        {
+          "activated_at": "2026-11-28T20:13:32.564Z",
+          "enabled": 1,
+          "last_sequence": 0
+        }
+      ],
+      [
+        {
+          "revision": 0,
+          "last_sequence": 0
+        }
+      ]
+    ]
+  },
+  "package": {
+    "bytes": 430071,
+    "sha256": "ecc83a97d9e1e94b608d3a64cbaa4e98d5308322e77676ab3299f1e3cd24b216",
+    "modules": [
+      {
+        "file": "worker.js",
+        "bytes": 50429,
+        "sha256": "2b5ee30b373087716cddedd20bc5bd696eec0bdd3ad0b82042b01bb5cc38b6a0"
+      },
+      {
+        "file": "ui.js",
+        "bytes": 742444,
+        "sha256": "b52d5312545a6144eafc300d0bdfa88f1bbd21863494fdbb3fda9d64bb359c1c"
+      },
+      {
+        "file": "data.js",
+        "bytes": 27004,
+        "sha256": "a7000d4d4ce1f6fe7aa430754033adca060866d29f305cf168650be2b7ab1d75"
+      },
+      {
+        "file": "schema.js",
+        "bytes": 34747,
+        "sha256": "3b61c8c122b5bc50b3eb81de2843e99784c976c39634b17016c77147201a41af"
+      },
+      {
+        "file": "staging-auth.js",
+        "bytes": 7847,
+        "sha256": "639ecf9911b65b8c1409d48bbfc0892e420795a98822bd9d74316c8d3b09a656"
+      },
+      {
+        "file": "ai.js",
+        "bytes": 38309,
+        "sha256": "64e8131702e3521ce3db7765e80c4f2cc1aed3049515e0b34a89b12c4989fc50"
+      },
+      {
+        "file": "knowledge.js",
+        "bytes": 31635,
+        "sha256": "a3521454d8f4b0fe7e71076bfc0b9ed813160d84a27b6b054da6372d98958a00"
+      },
+      {
+        "file": "knowledge-data.js",
+        "bytes": 181070,
+        "sha256": "3db6a4b33cefc9f6cc194933af96e8279665b5ccfab64be27830da04de99a39f"
+      },
+      {
+        "file": "manual-records.js",
+        "bytes": 23323,
+        "sha256": "0c4c78995b72b6ad19b3059cb5c17c5b4855a10b1962358b2bb0723f119abccc"
+      },
+      {
+        "file": "reviews.js",
+        "bytes": 21825,
+        "sha256": "af7053262cf913390b0b90db19e6ec5da5bb4375db09fa03e16427e009e4adad"
+      },
+      {
+        "file": "reviews-providers.js",
+        "bytes": 16497,
+        "sha256": "b04467ad64b242a7f614aea04d91d268f127ccc2552dc6620f9db3da7e2626a0"
+      },
+      {
+        "file": "review-links-page.js",
+        "bytes": 5755,
+        "sha256": "858f336a521d2b143264597382d81c2b14da36870bf34d39d6e833e43db1e722"
+      },
+      {
+        "file": "team-users.js",
+        "bytes": 13629,
+        "sha256": "47139447b4ef8573823d414eb5b3c48f4affd4926005dc73bf893e72ad976bbf"
+      },
+      {
+        "file": "chat.js",
+        "bytes": 32983,
+        "sha256": "304a1e2117f568a0e4de106c747ec284af2684c30db90181e0b9cb4a33f7984c"
+      },
+      {
+        "file": "periods.js",
+        "bytes": 1948,
+        "sha256": "d01c3a762e38070d58f2066e66cd4e487b5c98f8f0149b315252554d25f01064"
+      },
+      {
+        "file": "dashboard-metrics.js",
+        "bytes": 31929,
+        "sha256": "a6c91c23878d59351420a4b4ea9e3e09a8680f9369ef0ea6029fd9a81f52c836"
+      },
+      {
+        "file": "work-routing.js",
+        "bytes": 29774,
+        "sha256": "d73b063386d38cb7de0b2067fcf622ad06788bfba18d9565efa3c950ef4b9036"
+      },
+      {
+        "file": "crm.js",
+        "bytes": 22720,
+        "sha256": "27434eafa48368c5a9a0bd0d139d8cd95cea458fd584b0cf36b6a293112eb859"
+      },
+      {
+        "file": "chat-providers.js",
+        "bytes": 6584,
+        "sha256": "d0ca6d4c0f1936a1da812e48e3a63a2ffd67df79b32ce569b13d6e3aed5e311e"
+      },
+      {
+        "file": "record-collaboration.js",
+        "bytes": 34667,
+        "sha256": "e9f7bbb2a6cf50ec79dc353e629aca9428a3dad83799758ee3794f15f239f7f3"
+      }
+    ]
+  },
+  "validation": {
+    "nativeTests": {
+      "passed": 644,
+      "failed": 0,
+      "skipped": 0
+    },
+    "compiledUiSubset": {
+      "passed": 264,
+      "failed": 0
+    },
+    "syntaxModules": 33,
+    "workerLint": {
+      "errors": 0,
+      "warnings": 0
+    },
+    "diffWhitespace": "passed",
+    "exactEmbeddedAssets": "passed",
+    "databaseStatements": {
+      "interactiveAvailabilityAndTwoAssignments": 41,
+      "recordChatWithFullGuidanceBackend": 41,
+      "closeDeal": 24,
+      "departmentSettings200Members": 15,
+      "departmentQueueTwoAssignments": 12,
+      "schedulerEmptyScans": 20
+    },
+    "builtInAiSyntheticSmoke": {
+      "verifiedAt": "2026-11-28T19:50:40.945Z",
+      "ok": true,
+      "mode": "email",
+      "structuredReply": true,
+      "emailDraft": true,
+      "replyLength": 198,
+      "subjectLength": 48,
+      "bodyLength": 377,
+      "usage": {
+        "prompt_tokens": 416,
+        "completion_tokens": 148,
+        "total_tokens": 564,
+        "prompt_tokens_details": {
+          "cached_tokens": 0
+        },
+        "neurons": 41.404937744140625
+      }
+    },
+    "livePublicEndpoints": [
+      {
+        "path": "/health",
+        "ok": true,
+        "data": {
+          "ok": true,
+          "app": "AUAPW Operations",
+          "build": "2026.11.29-cloudflare.3",
+          "authenticationRequired": true,
+          "aiConfigured": true,
+          "unifiedWorkspace": true,
+          "knowledgeArticles": 127,
+          "assistantKnowledge": true,
+          "manualLeadCreation": true,
+          "manualOrderCreation": true,
+          "manualUserCreation": true,
+          "personalChat": true,
+          "emailDrafting": true,
+          "businessDashboard": true,
+          "monthlyRecordFilters": true,
+          "staffCrm": true,
+          "presenceRouting": true,
+          "justCallDialer": true,
+          "emailWorkspace": true,
+          "recordAttribution": true,
+          "internalConversations": true,
+          "departmentHandoffs": true,
+          "teamPresence": true,
+          "recordActivityInsights": true,
+          "reviewConnections": true
+        }
+      },
+      {
+        "path": "/api/review-links",
+        "ok": true,
+        "data": {
+          "company": "AUAPW",
+          "links": [
+            {
+              "provider": "trustpilot",
+              "label": "Trustpilot",
+              "listingUrl": "https://www.trustpilot.com/review/auapw.com",
+              "reviewUrl": "https://www.trustpilot.com/evaluate/auapw.com"
+            }
+          ],
+          "enabled": true,
+          "checkedAt": "2026-11-28T20:18:27.941Z",
+          "storageReady": true,
+          "notice": "Share your honest experience on the official review provider. No rating, positive-review requirement or incentive is imposed."
+        }
+      }
+    ],
+    "livePrivateEndpoints": {
+      "checkedAt": "2026-11-28T20:19:00.398Z",
+      "checks": [
+        {
+          "path": "/api/chat/threads",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        },
+        {
+          "path": "/api/dashboard/metrics",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        },
+        {
+          "path": "/api/work/team-presence",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        },
+        {
+          "path": "/api/work/availability",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        },
+        {
+          "path": "/api/crm",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        },
+        {
+          "path": "/api/crm/settings",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        },
+        {
+          "path": "/api/collaboration/queues",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        },
+        {
+          "path": "/api/collaboration/departments",
+          "authenticationRequired": true,
+          "error": "Your session has expired. Please sign in.",
+          "hasPrivateData": false
+        }
+      ]
+    },
+    "liveRuntime": {
+      "checkedAt": "2026-11-28T20:19:22.449Z",
+      "runtime": {
+        "compatibilityDate": "2026-11-28",
+        "compatibilityFlags": [],
+        "observability": {
+          "enabled": true,
+          "head_sampling_rate": 1,
+          "redact_query_string": true,
+          "logs": {
+            "enabled": true,
+            "head_sampling_rate": 1,
+            "persist": true,
+            "invocation_logs": true
+          },
+          "traces": {
+            "enabled": true,
+            "persist": true,
+            "head_sampling_rate": 1
+          }
+        },
+        "bindings": [
+          {
+            "name": "AI",
+            "type": "ai"
+          },
+          {
+            "name": "AI_QUEUE",
+            "type": "queue",
+            "queueName": "auapw-admin-ai"
+          },
+          {
+            "name": "IDENTITY",
+            "type": "d1",
+            "databaseId": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+          },
+          {
+            "name": "OPS",
+            "type": "d1",
+            "databaseId": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+          },
+          {
+            "name": "READ",
+            "type": "d1",
+            "databaseId": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+          },
+          {
+            "name": "STAGING",
+            "type": "service",
+            "service": "auapw-staging",
+            "environment": "production"
+          }
+        ]
+      },
+      "schedules": {
+        "schedules": [
+          {
+            "cron": "*/15 * * * *",
+            "created_on": "2026-11-28T12:45:12.531989Z",
+            "modified_on": "2026-11-28T12:45:12.531989Z"
+          }
+        ]
+      },
+      "consumers": [
+        {
+          "script": "auapw-admin-preview",
+          "settings": {
+            "batch_size": 1,
+            "max_retries": 3,
+            "max_wait_time_ms": 1000,
+            "max_concurrency": 2,
+            "retry_delay": 60
+          }
+        }
+      ],
+      "publicReviews": {
+        "readable": true,
+        "company": true,
+        "listing": true,
+        "reviewLink": true
+      }
+    },
+    "browser": {
+      "signInPageVisuallyVerified": true,
+      "emailPasswordDefaultVerified": true,
+      "authenticatedPrivateScreensVerified": false,
+      "fullFixtureScreenshotExport": "Automatic approval review rejected exporting the packaged portal code to the screenshot service; action stopped."
+    },
+    "authenticatedLiveCustomerWrites": false,
+    "customerMessagesSent": false,
+    "callsPlaced": false,
+    "realCostEntriesCreated": false,
+    "externalOpenAiClaudeInference": false
+  },
+  "testSalesAccount": {
+    "email": "auapworld@gmail.com",
+    "role": "sales",
+    "active": true,
+    "passwordSetupComplete": true,
+    "newInvitationSentThisRelease": false
+  },
+  "configurationRemaining": {
+    "openai": [
+      "OPENAI_API_KEY",
+      "OPENAI_CHAT_MODEL"
+    ],
+    "claude": [
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_CHAT_MODEL"
+    ],
+    "departmentMembers": "Administrator must select current Staff accounts for Buying and Support.",
+    "actualCosts": "Manager/Admin must record verified purchase, shipping and other actual costs before unknown-cost orders contribute to margin.",
+    "justCall": "Reviewed official dialer handoff is available; call-history API/webhooks are not connected.",
+    "email": "Reviewed drafts, signature and application handoff are available; inbox sync and server-side sending are not connected.",
+    "marketing": "Source evidence and staff-declared attribution are shown; historical ad campaign tracking is not invented.",
+    "storefront": "The separate Next.js storefront was not deployed by this native Cloudflare release."
+  }
+}

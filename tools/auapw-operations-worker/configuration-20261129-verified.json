@@ -1,0 +1,320 @@
+{
+  "schemaVersion": 1,
+  "status": "rebuilt_and_live_configuration_verified",
+  "checkedAt": "2026-11-28T20:41:44.125Z",
+  "checkedAtIndia": "Sunday, 29 November 2026 at 02:11:44 GMT+5:30",
+  "build": "2026.11.29-cloudflare.3",
+  "portalUrl": "https://auapw-admin-preview.jolly-poetry-b8b3.workers.dev/admin#/admin/dashboard",
+  "verifiedSourceCommit": "b9c6e9f9d7ce4fac03c5ef90e4a3af2913ecf3c9",
+  "deployment": {
+    "id": "041fdc3c-d67b-4dce-bd4a-e76dd76a97b9",
+    "versionId": "a7c54f4e-7289-4240-b6c3-293f562d5a63",
+    "trafficPercent": 100,
+    "deployedAt": "2026-11-28T20:17:03.563066Z",
+    "recheckedAt": "2026-11-28T20:39:54.193Z",
+    "newDeploymentPerformed": false,
+    "reason": "Rebuilt runtime package exactly matches the active recorded version."
+  },
+  "buildValidation": {
+    "runtimeModules": 20,
+    "syntaxCheckedModules": 34,
+    "packageConfigurationEmbeddingTests": {
+      "passed": 59,
+      "failed": 0
+    },
+    "knowledgeAndChatTests": {
+      "passed": 73,
+      "failed": 0
+    },
+    "jsonBytes": 1392817,
+    "jsonSha256": "d3b3bb2a3cd32965e4c30145d49a56b15a92a06697955ddbd9e1e40368be88e5",
+    "gzipBytes": 430071,
+    "gzipSha256": "ecc83a97d9e1e94b608d3a64cbaa4e98d5308322e77676ab3299f1e3cd24b216",
+    "gzipExpandsToExactJson": true
+  },
+  "liveRuntime": {
+    "compatibility_date": "2026-11-28",
+    "compatibility_flags": [],
+    "observability": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "redact_query_string": true,
+      "logs": {
+        "enabled": true,
+        "head_sampling_rate": 1,
+        "persist": true,
+        "invocation_logs": true
+      },
+      "traces": {
+        "enabled": true,
+        "persist": true,
+        "head_sampling_rate": 1
+      }
+    },
+    "bindings": [
+      {
+        "type": "ai",
+        "name": "AI"
+      },
+      {
+        "type": "queue",
+        "name": "AI_QUEUE",
+        "queue_name": "auapw-admin-ai"
+      },
+      {
+        "type": "d1",
+        "name": "IDENTITY",
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+      },
+      {
+        "type": "d1",
+        "name": "OPS",
+        "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+      },
+      {
+        "type": "d1",
+        "name": "READ",
+        "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+      },
+      {
+        "type": "service",
+        "name": "STAGING",
+        "service": "auapw-staging",
+        "environment": "production"
+      }
+    ],
+    "schedules": [
+      {
+        "cron": "*/15 * * * *",
+        "created_on": "2026-11-28T12:45:12.531989Z",
+        "modified_on": "2026-11-28T12:45:12.531989Z"
+      }
+    ],
+    "consumers": [
+      {
+        "script": "auapw-admin-preview",
+        "queue_name": "auapw-admin-ai",
+        "settings": {
+          "batch_size": 1,
+          "max_retries": 3,
+          "max_wait_time_ms": 1000,
+          "max_concurrency": 2,
+          "retry_delay": 60
+        }
+      }
+    ],
+    "configuredSecretNames": []
+  },
+  "operations": {
+    "schema": {
+      "checkedAt": "2026-11-28T20:41:44.125Z",
+      "migrationFiles": 10,
+      "tablesVerified": 33,
+      "indexesVerified": 32,
+      "missing": [],
+      "conflicts": [],
+      "automationValid": true,
+      "automation": {
+        "enabled": true,
+        "onOpen": true,
+        "maxPerRun": 5,
+        "maxPerDay": 200,
+        "intervalMinutes": 15,
+        "externalActions": false
+      }
+    },
+    "autoAssignmentEnabled": true,
+    "routingActivatedAt": "2026-11-28T20:13:32.564Z",
+    "departmentMemberCount": 0,
+    "availabilityRecords": 0,
+    "availableUserCount": 0,
+    "managedKnowledgeArticles": 0
+  },
+  "identity": {
+    "checkedAt": "2026-11-28T20:41:02.712Z",
+    "manualUserSchemaProbesPassed": true,
+    "activeRoleCounts": [
+      {
+        "role": "admin",
+        "count": 2
+      },
+      {
+        "role": "manager",
+        "count": 1
+      },
+      {
+        "role": "sales",
+        "count": 2
+      }
+    ],
+    "testSalesUser": {
+      "email": "auapworld@gmail.com",
+      "role": "sales",
+      "is_active": 1,
+      "password_setup_complete": 1
+    }
+  },
+  "knowledge": {
+    "builtInArticles": 127,
+    "categories": 16,
+    "publishedKnowledgeConnectedToPersonalAndDepartmentChat": true,
+    "maxRelevantArticlesPerRequest": 4,
+    "maxExcerptCharactersPerArticle": 1500,
+    "draftsAndUnpublishedHistoryExcluded": true,
+    "liveInferencePerformedThisCheck": false
+  },
+  "publicEndpoints": {
+    "checkedAt": "2026-11-28T20:41:18.136Z",
+    "checks": [
+      {
+        "path": "/health",
+        "data": {
+          "ok": true,
+          "app": "AUAPW Operations",
+          "build": "2026.11.29-cloudflare.3",
+          "authenticationRequired": true,
+          "aiConfigured": true,
+          "unifiedWorkspace": true,
+          "knowledgeArticles": 127,
+          "assistantKnowledge": true,
+          "manualLeadCreation": true,
+          "manualOrderCreation": true,
+          "manualUserCreation": true,
+          "personalChat": true,
+          "emailDrafting": true,
+          "businessDashboard": true,
+          "monthlyRecordFilters": true,
+          "staffCrm": true,
+          "presenceRouting": true,
+          "justCallDialer": true,
+          "emailWorkspace": true,
+          "recordAttribution": true,
+          "internalConversations": true,
+          "departmentHandoffs": true,
+          "teamPresence": true,
+          "recordActivityInsights": true,
+          "reviewConnections": true
+        }
+      },
+      {
+        "path": "/api/review-links",
+        "data": {
+          "company": "AUAPW",
+          "links": [
+            {
+              "provider": "trustpilot",
+              "label": "Trustpilot",
+              "listingUrl": "https://www.trustpilot.com/review/auapw.com",
+              "reviewUrl": "https://www.trustpilot.com/evaluate/auapw.com"
+            }
+          ],
+          "enabled": true,
+          "checkedAt": "2026-11-28T20:41:18.049Z",
+          "storageReady": true,
+          "notice": "Share your honest experience on the official review provider. No rating, positive-review requirement or incentive is imposed."
+        }
+      }
+    ]
+  },
+  "configurationRemaining": [
+    {
+      "area": "OpenAI",
+      "state": "not_configured",
+      "requirements": [
+        "OPENAI_API_KEY (Worker secret)",
+        "OPENAI_CHAT_MODEL (explicit compatible model)"
+      ],
+      "adapterImplemented": true
+    },
+    {
+      "area": "Claude",
+      "state": "not_configured",
+      "requirements": [
+        "ANTHROPIC_API_KEY (Worker secret)",
+        "ANTHROPIC_CHAT_MODEL (explicit compatible model)"
+      ],
+      "adapterImplemented": true
+    },
+    {
+      "area": "Buying and Support",
+      "state": "requires_staff_accounts_and_membership",
+      "requirements": [
+        "Create actual active Staff-role accounts",
+        "Administrator selects Buying and/or Support membership",
+        "Each staff member signs in and opts into availability"
+      ],
+      "activeStaffAccounts": 0
+    },
+    {
+      "area": "JustCall",
+      "state": "dialer_handoff_only",
+      "requirements": [
+        "Authorized JustCall account configuration",
+        "Implement and verify call-history/webhook adapter"
+      ],
+      "apiSyncAdapterImplemented": false
+    },
+    {
+      "area": "Email",
+      "state": "drafts_and_application_handoff_only",
+      "requirements": [
+        "Choose business mailbox/sending provider",
+        "Authorized provider connection",
+        "Implement and verify inbox/send transport"
+      ],
+      "inboxAdapterImplemented": false,
+      "serverSendAdapterImplemented": false,
+      "automaticInvitationTransportImplemented": false
+    },
+    {
+      "area": "Google reviews",
+      "state": "requires_confirmed_listing_and_api_setup",
+      "requirements": [
+        "Confirmed Place ID/listing",
+        "GOOGLE_PLACES_API_KEY",
+        "Explicit feed enablement"
+      ]
+    },
+    {
+      "area": "Trustpilot",
+      "state": "public_links_available_feed_not_connected",
+      "requirements": [
+        "TRUSTPILOT_API_KEY",
+        "Matching business-unit ID",
+        "Explicit feed enablement"
+      ]
+    },
+    {
+      "area": "BBB",
+      "state": "requires_confirmed_profile_link",
+      "automatedFeedImplemented": false
+    },
+    {
+      "area": "Actual profit and loss",
+      "state": "requires_verified_business_cost_entries",
+      "requirements": [
+        "Verified purchase, shipping and other actual costs for relevant orders"
+      ]
+    },
+    {
+      "area": "Storefront",
+      "state": "separate_nextjs_application_not_deployed_by_this_build"
+    }
+  ],
+  "liveMutationsPerformed": [],
+  "customerMessagesSent": false,
+  "newInvitationsSent": true,
+  "staffInvitation": {
+    "status": "sent",
+    "requestedDuringConfigurationReview": true,
+    "recipient": "auapworld@gmail.com",
+    "sender": "info@auapw.com",
+    "subject": "AUAPW Sales portal invitation — resent",
+    "sentAt": "2026-11-28T20:43:49.000Z",
+    "accountRecreated": false,
+    "passwordChanged": false,
+    "deliveryMethod": "Explicitly authorized connected Gmail send; native automatic invitation transport remains unimplemented.",
+    "inboxDeliveryConfirmed": false
+  },
+  "authenticatedLiveCustomerWrites": false
+}

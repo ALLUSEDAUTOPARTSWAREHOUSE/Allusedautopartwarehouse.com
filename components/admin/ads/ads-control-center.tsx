@@ -44,7 +44,7 @@ const DESTINATIONS: {
   },
   {
     id: "openai",
-    name: "ChatGPT Ads product feed",
+    name: "AUAPW advertising product feed",
     detail: "Product discovery and eligible ad placements",
     status: "Feed connection not verified",
     icon: Sparkles,

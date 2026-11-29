@@ -7,9 +7,11 @@ const { runInNewContext } = require('node:vm')
 // Evaluate the actual redirect configuration without initializing Eve services.
 const source = stripTypeScriptTypes(readFileSync('next.config.ts', 'utf8'))
   .replace(/import \{ withEve \} from "eve\/next";/, '')
+  .replace(/import \{ PRIVATE_PAGE_PREFIXES, PRIVATE_ROBOTS_HEADER \} from "\.\/lib\/indexing-policy";/, '')
   .replace('export default withEve(nextConfig);', 'globalThis.config = nextConfig;')
+const indexingPolicy = stripTypeScriptTypes(readFileSync('lib/indexing-policy.ts', 'utf8')).replace(/^export /gm, '')
 const context = {}
-runInNewContext(source, context)
+runInNewContext(`${indexingPolicy}\n${source}`, context)
 
 async function redirectFor(host, path) {
   const rules = await context.config.redirects()

@@ -10,5 +10,7 @@ export default [
       'react-hooks/preserve-manual-memoization': 'off',
     },
   })),
-  { ignores: ['.next/**', 'out/**', 'build/**', 'node_modules/**'] },
+  // The separately deployed vanilla Worker does not use Next.js module semantics.
+  { files: ['tools/auapw-operations-worker/**/*.js', 'tools/auapw-operations-worker/**/*.mjs'], rules: { '@next/next/no-assign-module-variable': 'off' } },
+  { ignores: ['.next/**', '.eve/**', '.output/**', 'out/**', 'build/**', 'node_modules/**', 'tools/auapw-operations-worker/dist/**', 'tools/auapw-operations-worker/src/ui.js', 'tools/auapw-operations-worker/src/knowledge-data.js'] },
 ]

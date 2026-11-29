@@ -35,6 +35,7 @@ export default async function AdminSettingsPage() {
     <div className="mx-auto flex max-w-5xl flex-col gap-6">
       <header>
         <h1 className="text-2xl font-bold text-foreground">Settings &amp; system health</h1>
+        <p className="mt-2 text-sm"><a className="font-semibold text-primary underline" href="/admin/operations-center">Open AI Operations Center →</a></p>
         <p className="text-sm text-muted-foreground">
           Live health checks plus safe editing links. Secret values stay in provider dashboards and are never displayed here.
         </p>
@@ -69,7 +70,7 @@ export default async function AdminSettingsPage() {
 
       <section aria-labelledby="env-heading" className="rounded-lg border border-border bg-card">
         <h2 id="env-heading" className="border-b border-border px-5 py-3 text-lg font-semibold text-foreground">
-          Settings in Vercel
+          Deployment environment settings
         </h2>
         <ul className="divide-y divide-border">
           {env.map((e) => (
@@ -126,8 +127,9 @@ export default async function AdminSettingsPage() {
         </ul>
         {brokenTables.length > 0 && (
           <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
-            The repair button only adds what is missing (tables, columns); it never deletes or changes existing data. If an
-            error still shows afterwards, send it to your developer.
+            Baseline repair adds the original missing tables and columns. User access, CRM, marketing,
+            fulfillment, work assignment and product publishing require their reviewed deployment migrations. Share any remaining
+            unavailable table with your developer before enabling its workflow.
           </p>
         )}
       </section>

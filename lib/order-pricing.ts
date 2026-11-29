@@ -2,7 +2,7 @@ import "server-only"
 import { BRAND_DIRECTORY, getBrandProductBySlug, getBrandProductUrl } from "@/lib/brand-catalog"
 import { getSalesMode } from "@/lib/catalog-fields"
 import { applyOverrideToProduct, getAllOverrides } from "@/lib/merchant"
-import { primeManualOverlay } from "@/lib/manual-products"
+import { getLiveManualProduct, primeManualOverlay } from "@/lib/manual-products"
 import { RESERVE_SHIPPING, SHIPPING, type ReserveDeliveryMethod } from "@/lib/site-policy"
 import type { OrderLine } from "@/lib/followup"
 
@@ -63,10 +63,16 @@ export async function priceCart(cart: CartLineInput[]): Promise<PricingResult> {
       return { ok: false, error: "One of the parts in your cart needs a phone quote. Please call us to order it." }
     }
     const override = overrides.get(`${brand}/${catalogProduct.canonicalSlug}`) ?? null
-    if (override?.hidden || (override?.availability && override.availability !== "in_stock")) {
+    if (!catalogProduct.id.startsWith('manual-') && (override?.hidden || (override?.availability && override.availability !== "in_stock"))) {
       return { ok: false, error: `${catalogProduct.name} is currently unavailable for online purchase. Please contact us.` }
     }
-    const product = applyOverrideToProduct(catalogProduct, override)
+    let product
+    try { product = catalogProduct.id.startsWith('manual-') ? await getLiveManualProduct(brand, slug) : applyOverrideToProduct(catalogProduct, override) }
+    catch { return { ok: false, error: "We couldn't verify current prices and availability. Please try again shortly." } }
+    if (!product) return { ok: false, error: 'This product is no longer available. Refresh the cart before ordering.' }
+    if (product.stockQuantity === 0 || product.availability?.toLowerCase().includes('out') || product.availability?.toLowerCase().includes('back')) {
+      return { ok: false, error: `${product.name} is currently unavailable for online purchase. Please contact us.` }
+    }
     if (getSalesMode(product) !== "buy_now") {
       return { ok: false, error: `${product.name} is quote-only. Please call us to order it.` }
     }
@@ -83,6 +89,9 @@ export async function priceCart(cart: CartLineInput[]): Promise<PricingResult> {
     const units = (unitsByProduct.get(productKey) ?? 0) + quantity
     if (units > MAX_UNITS_PER_PRODUCT) {
       return { ok: false, error: `Online orders are limited to ${MAX_UNITS_PER_PRODUCT} of the same part. Call us for fleet orders.` }
+    }
+    if (typeof product.stockQuantity === 'number' && units > product.stockQuantity) {
+      return { ok: false, error: `Only ${Math.max(0, product.stockQuantity)} of ${product.name} are currently listed as available. Reduce the quantity and try again.` }
     }
     unitsByProduct.set(productKey, units)
 
@@ -134,6 +143,7 @@ export async function priceReservationCart(
   }
 
   const lines: OrderLine[] = []
+  const unitsByProduct = new Map<string, number>()
 
   for (const item of cart) {
     const quantity = Number(item.quantity)
@@ -148,13 +158,25 @@ export async function priceReservationCart(
       return { ok: false, error: "One of the parts in your reservation could not be found. Please call us to order it." }
     }
     const override = overrides.get(`${brand}/${catalogProduct.canonicalSlug}`) ?? null
-    if (override?.hidden || (override?.availability && override.availability !== "in_stock")) {
+    if (!catalogProduct.id.startsWith('manual-') && (override?.hidden || (override?.availability && override.availability !== "in_stock"))) {
       return { ok: false, error: `${catalogProduct.name} is currently unavailable. Please contact us.` }
     }
-    const product = applyOverrideToProduct(catalogProduct, override)
+    let product
+    try { product = catalogProduct.id.startsWith('manual-') ? await getLiveManualProduct(brand, slug) : applyOverrideToProduct(catalogProduct, override) }
+    catch { return { ok: false, error: "We couldn't verify current availability. Please try again shortly." } }
+    if (!product) return { ok: false, error: 'This product is no longer available. Refresh the reservation before ordering.' }
+    if (product.stockQuantity === 0 || product.availability?.toLowerCase().includes('out') || product.availability?.toLowerCase().includes('back')) {
+      return { ok: false, error: `${product.name} is currently unavailable. Please contact us.` }
+    }
     if (getSalesMode(product) !== "quote") {
       return { ok: false, error: `${product.name} is priced online — please use the standard checkout.` }
     }
+    const productKey = `${brand}/${product.canonicalSlug}`
+    const units = (unitsByProduct.get(productKey) ?? 0) + quantity
+    if (typeof product.stockQuantity === 'number' && units > product.stockQuantity) {
+      return { ok: false, error: `The requested quantity of ${product.name} exceeds its saved stock quantity. Please contact us.` }
+    }
+    unitsByProduct.set(productKey, units)
 
     lines.push({
       productId: product.id,
