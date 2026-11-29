@@ -63,7 +63,7 @@ export function BrandProductImage({
       {!compact && (
         <div className="absolute inset-x-4 top-14 flex justify-end">
           <span className="rounded-full bg-card/95 px-3 py-1 text-[10px] font-bold uppercase tracking-wide text-card-foreground shadow-sm">
-            {showingIllustration ? 'Illustrative image' : 'Product image'}
+            {showingIllustration ? 'Illustrative image' : 'Actual part photo'}
           </span>
         </div>
       )}
@@ -91,7 +91,7 @@ export function BrandProductImage({
                 ) : (
                   <>
                     <BadgeCheck className="h-3 w-3 text-primary" />
-                    Listing image — verify VIN/fitment
+                    Sheet-matched listing
                   </>
                 )}
               </p>

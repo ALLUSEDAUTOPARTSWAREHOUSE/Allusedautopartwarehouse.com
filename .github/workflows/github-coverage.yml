@@ -20,8 +20,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@v5
         with:
-          # The assignment/access regression fixtures use Node's built-in SQLite.
-          node-version: "24"
+          node-version: "20"
       - name: Enable Corepack
         shell: bash
         run: corepack enable

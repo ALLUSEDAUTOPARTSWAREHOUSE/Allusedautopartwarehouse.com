@@ -17,7 +17,7 @@ export function AssistantPopup() {
       <section
         id="admin-assistant-popup"
         hidden={!open}
-        aria-label="AUAPW assistant panel"
+        aria-label="AI assistant panel"
         onKeyDown={event => { if (event.key === 'Escape') close() }}
         className="mb-3 max-h-[75dvh] w-[min(26rem,calc(100vw-2rem))] overflow-auto rounded-xl border bg-card shadow-xl"
       >

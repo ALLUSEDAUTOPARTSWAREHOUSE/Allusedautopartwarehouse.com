@@ -3,36 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "packageManager": "pnpm@9.15.9",
-  "engines": {
-    "node": ">=24"
-  },
   "scripts": {
-    "build": "node scripts/build-production.mjs",
-    "build:cloudflare": "npm --prefix tools/auapw-operations-worker run build",
-    "test:cloudflare": "npm --prefix tools/auapw-operations-worker test",
-    "check:cloudflare": "npm --prefix tools/auapw-operations-worker run check",
-    "package:cloudflare": "npm --prefix tools/auapw-operations-worker run package",
-    "build:eve": "eve build",
+    "build": "next build",
     "dev": "next dev",
     "lint": "eslint .",
-    "typecheck": "next typegen && tsc --noEmit",
-    "migrate:admin-commands": "node scripts/migrate-admin-commands.mjs",
-    "migrate:record-activity": "node scripts/migrate-record-activity.mjs",
-    "migrate:staff-access": "node scripts/migrate-staff-access.mjs",
-    "migrate:crm": "node scripts/migrate-crm.mjs",
-    "migrate:marketing-finance": "node scripts/migrate-marketing-finance.mjs",
-    "migrate:fulfillment": "node scripts/migrate-fulfillment.mjs",
-    "migrate:product-editor": "node scripts/migrate-product-editor.mjs",
-    "migrate:work-routing": "node scripts/migrate-work-routing.mjs",
-    "migrate:knowledge": "node scripts/migrate-knowledge.mjs",
-    "migrate:order-operations": "node scripts/migrate-order-operations.mjs",
     "start": "next start",
     "test": "node --test scripts/*.test.cjs",
-    "test:production": "node scripts/smoke-production.mjs",
     "test:coverage": "c8 npm test",
-    "email": "email dev --dir emails --port 3333",
-    "migrate:crm-sync": "node scripts/migrate-crm-sync.mjs",
-    "migrate:content-studio": "node scripts/migrate-content-studio.mjs"
+    "email": "email dev --dir emails --port 3333"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.23",

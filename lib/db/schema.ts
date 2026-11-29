@@ -470,8 +470,7 @@ export const staffMembers = pgTable('staff_members', {
   name: text('name').notNull(),
   email: text('email').notNull(),
   phone: text('phone'),
-  role: text('role').notNull(), // 'sales_agent' | 'support_team' | 'buying_team' | 'finance_team' | 'developer_team'
-  accessLevel: text('access_level').notNull().default('limited'), // 'limited' | 'all'; independent of department role
+  role: text('role').notNull(), // 'sales_agent' | 'support_team' | 'developer_team'
   department: text('department'),
   title: text('title'),
   status: text('status').notNull().default('active'), // 'active' | 'inactive'

@@ -1,11 +1,10 @@
-import { Link, Text } from "react-email"
+import { Text } from "react-email"
 import { EMAIL_BRAND } from "./brand"
 import { BrandLayout } from "./brand-layout"
 
 export interface StaffInviteEmailProps {
   name: string
   inviteUrl: string
-  loginUrl?: string
   expiresHours: number
   siteUrl?: string
 }
@@ -13,7 +12,6 @@ export interface StaffInviteEmailProps {
 export default function StaffInviteEmail({
   name,
   inviteUrl,
-  loginUrl = `${EMAIL_BRAND.siteUrl}/staff/login`,
   expiresHours,
   siteUrl = EMAIL_BRAND.siteUrl,
 }: StaffInviteEmailProps) {
@@ -32,7 +30,7 @@ export default function StaffInviteEmail({
         account. This link expires in {expiresHours} hours.
       </Text>
       <Text className="m-0 text-sm leading-6 text-brand-mute">
-        After setting your password, sign in at <Link href={loginUrl}>your AUAPW staff login</Link>. Your administrator assigns your department and access level. If you were not expecting this invitation, ignore
+        After setting your password, sign in at the staff login page. If you were not expecting this invitation, ignore
         this email.
       </Text>
     </BrandLayout>

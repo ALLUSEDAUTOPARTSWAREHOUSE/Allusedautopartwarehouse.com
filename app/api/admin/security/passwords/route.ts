@@ -1,12 +1,8 @@
-import { isSameOriginRequest } from '@/lib/request-origin'
 import { NextRequest, NextResponse } from "next/server"
-import { ADMIN_COOKIE, getAdminSession } from "@/lib/admin-auth"
-import { STAFF_COOKIE } from "@/lib/staff-auth"
-import { authCookieOptions } from "@/lib/session-cookie"
+import { getAdminSession } from "@/lib/admin-auth"
 import {
-  listStaffPasswordStates, saveAdminPassword, verifyCurrentAdminPassword,
+  listStaffPasswordStates, saveAdminPassword, setStaffPassword, verifyCurrentAdminPassword,
 } from "@/lib/admin-passwords"
-import { setStaffCredentials } from "@/lib/staff-management"
 
 export const dynamic = "force-dynamic"
 
@@ -18,7 +14,6 @@ function validNewPassword(value: unknown): value is string {
 export async function GET() {
   const session = await getAdminSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  if (session.source !== 'owner') return NextResponse.json({ error: "Owner credentials are managed only from the owner account. Manage individual team credentials from Team & Users." }, { status: 403 })
   try {
     return NextResponse.json({ staff: await listStaffPasswordStates() })
   } catch (error) {
@@ -30,8 +25,6 @@ export async function GET() {
 export async function POST(request: NextRequest) {
   const session = await getAdminSession()
   if (!session) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-  if (session.source !== 'owner') return NextResponse.json({ error: "Only the owner account can change owner security settings." }, { status: 403 })
-  if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
 
   try {
     const body = await request.json()
@@ -52,13 +45,15 @@ export async function POST(request: NextRequest) {
       }
       await saveAdminPassword(newPassword)
       const response = NextResponse.json({ success: true, message: "Admin password changed. Sign in again with the new password." })
-      response.cookies.set(ADMIN_COOKIE, '', authCookieOptions(0))
-      response.cookies.set(STAFF_COOKIE, '', authCookieOptions(0))
+      response.cookies.set("auapw_admin_session", "", {
+        httpOnly: true, secure: process.env.NODE_ENV === "production",
+        sameSite: "lax", path: "/", maxAge: 0,
+      })
       return response
     }
 
     if (action === "set-staff" && typeof body.staffId === "string" && body.staffId.length > 0) {
-      await setStaffCredentials(body.staffId, { password: newPassword })
+      await setStaffPassword(body.staffId, newPassword)
       return NextResponse.json({ success: true, message: "Team member password saved as a secure hash." })
     }
 

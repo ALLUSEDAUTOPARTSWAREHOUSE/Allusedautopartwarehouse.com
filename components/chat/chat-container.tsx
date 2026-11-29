@@ -16,13 +16,12 @@ export function ChatContainer({ initialChatId }: ChatContainerProps) {
   const [isLoading, setIsLoading] = useState(false);
   const [showMenu, setShowMenu] = useState(false);
 
-  const createNewChat = useCallback(() => {
-    const newChat = chatStorage.createChat('New Chat');
-    setCurrentChat(newChat);
-  }, []);
-
   useEffect(() => {
-    const idToUse = initialChatId || chatStorage.getCurrentChatId();
+    initializeChat(initialChatId);
+  }, [initialChatId]);
+
+  const initializeChat = (initialId?: string) => {
+    const idToUse = initialId || chatStorage.getCurrentChatId();
     if (idToUse) {
       const chat = chatStorage.getChat(idToUse);
       if (chat) {
@@ -32,7 +31,12 @@ export function ChatContainer({ initialChatId }: ChatContainerProps) {
       }
     }
     createNewChat();
-  }, [initialChatId, createNewChat]);
+  };
+
+  const createNewChat = () => {
+    const newChat = chatStorage.createChat('New Chat');
+    setCurrentChat(newChat);
+  };
 
   const handleChatSelect = (chatId: string) => {
     const chat = chatStorage.getChat(chatId);

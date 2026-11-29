@@ -10,24 +10,13 @@ export const ADMIN_NAV = [
   { href: '/admin/quotes', label: 'Quotes', color: 'border-orange-500 text-orange-800 dark:text-orange-300', selected: 'bg-orange-100 dark:bg-orange-950' },
   { href: '/admin/customers', label: 'Customers', color: 'border-cyan-500 text-cyan-800 dark:text-cyan-300', selected: 'bg-cyan-100 dark:bg-cyan-950' },
   { href: '/admin/chats', label: 'Chats', color: 'border-teal-500 text-teal-800 dark:text-teal-300', selected: 'bg-teal-100 dark:bg-teal-950' },
-  { href: '/admin/operations-center', label: 'AI Operations Center', color: 'border-fuchsia-500 text-fuchsia-800 dark:text-fuchsia-300', selected: 'bg-fuchsia-100 dark:bg-fuchsia-950' },
-  { href: '/admin/ai-chat', label: 'AUAPW Assistant', color: 'border-violet-500 text-violet-800 dark:text-violet-300', selected: 'bg-violet-100 dark:bg-violet-950' },
+  { href: '/admin/operations-center', label: 'AI Ops', color: 'border-fuchsia-500 text-fuchsia-800 dark:text-fuchsia-300', selected: 'bg-fuchsia-100 dark:bg-fuchsia-950' },
+  { href: '/admin/ai-chat', label: 'AI Chat', color: 'border-violet-500 text-violet-800 dark:text-violet-300', selected: 'bg-violet-100 dark:bg-violet-950' },
   { href: '/admin/merchant', label: 'Google Feed', color: 'border-emerald-500 text-emerald-800 dark:text-emerald-300', selected: 'bg-emerald-100 dark:bg-emerald-950' },
   { href: '/admin/products', label: 'Products', color: 'border-indigo-500 text-indigo-800 dark:text-indigo-300', selected: 'bg-indigo-100 dark:bg-indigo-950' },
   { href: '/admin/payments', label: 'Payments', color: 'border-lime-500 text-lime-800 dark:text-lime-300', selected: 'bg-lime-100 dark:bg-lime-950' },
-  { href: '/admin/team', label: 'Users & access', color: 'border-pink-500 text-pink-800 dark:text-pink-300', selected: 'bg-pink-100 dark:bg-pink-950' },
+  { href: '/admin/team', label: 'Team', color: 'border-pink-500 text-pink-800 dark:text-pink-300', selected: 'bg-pink-100 dark:bg-pink-950' },
   { href: '/admin/settings', label: 'Settings', color: 'border-slate-500 text-slate-800 dark:text-slate-300', selected: 'bg-slate-100 dark:bg-slate-950' },
-  { href: '/admin/activity', label: 'Activity report', color: 'border-sky-500 text-sky-800 dark:text-sky-300', selected: 'bg-sky-100 dark:bg-sky-950' },
-  { href: '/admin/crm', label: 'CRM', color: 'border-rose-500 text-rose-800 dark:text-rose-300', selected: 'bg-rose-100 dark:bg-rose-950' },
-  { href: '/admin/communications', label: 'Phone & email', color: 'border-zinc-500 text-zinc-800 dark:text-zinc-300', selected: 'bg-zinc-100 dark:bg-zinc-950' },
-  { href: '/admin/fulfillment', label: 'Fulfillment', color: 'border-cyan-600 text-cyan-900 dark:text-cyan-200', selected: 'bg-cyan-50 dark:bg-cyan-950' },
-  { href: '/admin/work-routing', label: 'Availability & assignment', color: 'border-green-600 text-green-900 dark:text-green-200', selected: 'bg-green-50 dark:bg-green-950' },
-  { href: '/admin/marketing', label: 'Marketing & expenses', color: 'border-yellow-600 text-yellow-900 dark:text-yellow-200', selected: 'bg-yellow-50 dark:bg-yellow-950' },
-  { href: '/admin/knowledge', label: 'Parts knowledge & AI', color: 'border-purple-600 text-purple-900 dark:text-purple-200', selected: 'bg-purple-50 dark:bg-purple-950' },
-  { href: '/admin/order-operations', label: 'Order desk & buying', color: 'border-teal-600 text-teal-900 dark:text-teal-200', selected: 'bg-teal-50 dark:bg-teal-950' },
-  { href: '/admin/analytics', label: 'Analytics', color: 'border-blue-600 text-blue-900 dark:text-blue-200', selected: 'bg-blue-50 dark:bg-blue-950' },
-  { href: '/admin/content-studio', label: 'Content studio', color: 'border-violet-600 text-violet-900 dark:text-violet-200', selected: 'bg-violet-50 dark:bg-violet-950' },
-  { href: '/admin/crm-sync', label: 'CRM sync & matching', color: 'border-sky-600 text-sky-900 dark:text-sky-200', selected: 'bg-sky-50 dark:bg-sky-950' },
 ] as const
 
 type TabPreference = { href: string; label: string; visible: boolean; palette: number }
@@ -102,7 +91,7 @@ export function AdminNav() {
         <label className="text-xs"><input type="checkbox" checked={tab.visible} disabled={tab.href === '/admin/settings' || tab.href === '/admin/dashboard'} onChange={event => update(index, { visible: event.target.checked })} /> Show</label>
         <input aria-label={`Label for ${tab.href}`} maxLength={32} value={tab.label} onChange={event => update(index, { label: event.target.value })} className="w-36 rounded border bg-background px-2 py-1 text-sm" />
         <select aria-label={`Color for ${tab.href}`} value={tab.palette} onChange={event => update(index, { palette: Number(event.target.value) })} className="rounded border bg-background text-sm">
-          {['Blue', 'Amber', 'Orange', 'Cyan', 'Teal', 'Fuchsia', 'Violet', 'Emerald', 'Indigo', 'Lime', 'Pink', 'Slate', 'Sky', 'Rose', 'Zinc', 'Cyan deep', 'Green', 'Yellow', 'Purple', 'Teal deep', 'Blue deep', 'Violet deep', 'Sky deep'].map((name, i) => <option key={name} value={i}>{name}</option>)}
+          {['Blue', 'Amber', 'Orange', 'Cyan', 'Teal', 'Violet', 'Emerald', 'Indigo', 'Lime', 'Pink', 'Slate'].map((name, i) => <option key={name} value={i}>{name}</option>)}
         </select>
         <button type="button" aria-label={`Move ${tab.label} earlier`} disabled={index === 0} onClick={() => move(index, -1)} className="rounded border px-2 disabled:opacity-40">↑</button>
         <button type="button" aria-label={`Move ${tab.label} later`} disabled={index === tabs.length - 1} onClick={() => move(index, 1)} className="rounded border px-2 disabled:opacity-40">↓</button>

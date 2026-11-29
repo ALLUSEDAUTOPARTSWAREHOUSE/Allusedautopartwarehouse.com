@@ -2,7 +2,6 @@ import "server-only"
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual, createHash } from "crypto"
 import { promisify } from "util"
 import { pool } from "@/lib/db"
-import type { PoolClient } from "pg"
 
 const scrypt = promisify(scryptCallback) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>
 
@@ -32,8 +31,8 @@ export async function hashPassword(password: string): Promise<string> {
 }
 
 export async function verifyPassword(password: string, encoded: string): Promise<boolean> {
-  const [scheme, saltHex, keyHex, extra] = encoded.split(":")
-  if (scheme !== "scrypt" || !/^[a-f0-9]{32}$/i.test(saltHex ?? '') || !/^[a-f0-9]{128}$/i.test(keyHex ?? '') || extra !== undefined) return false
+  const [scheme, saltHex, keyHex] = encoded.split(":")
+  if (scheme !== "scrypt" || !saltHex || !keyHex) return false
   try {
     const expected = Buffer.from(keyHex, "hex")
     const actual = await scrypt(password, Buffer.from(saltHex, "hex"), expected.length)
@@ -63,11 +62,10 @@ export async function verifyCurrentAdminPassword(password: string): Promise<bool
   return Boolean(configured) && constantTimeTextEqual(password, configured)
 }
 
-/** A caller supplying a client must prepare password tables before its transaction. */
-export async function saveAdminPassword(password: string, client?: Pick<PoolClient, 'query'>): Promise<number> {
+export async function saveAdminPassword(password: string): Promise<number> {
   const passwordHash = await hashPassword(password)
-  if (!client) await ensurePasswordTables()
-  const result = await (client || pool).query(
+  await ensurePasswordTables()
+  const result = await pool.query(
     `INSERT INTO public.admin_security_settings (id, password_hash, session_version, updated_at)
      VALUES (1, $1, 1, now())
      ON CONFLICT (id) DO UPDATE SET password_hash = EXCLUDED.password_hash,

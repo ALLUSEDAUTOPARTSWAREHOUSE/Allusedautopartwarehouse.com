@@ -127,9 +127,8 @@ export default async function AdminSettingsPage() {
         </ul>
         {brokenTables.length > 0 && (
           <p className="border-t border-border px-5 py-3 text-xs text-muted-foreground">
-            Baseline repair adds the original missing tables and columns. User access, CRM, marketing,
-            fulfillment, work assignment and product publishing require their reviewed deployment migrations. Share any remaining
-            unavailable table with your developer before enabling its workflow.
+            The repair button only adds what is missing (tables, columns); it never deletes or changes existing data. If an
+            error still shows afterwards, send it to your developer.
           </p>
         )}
       </section>

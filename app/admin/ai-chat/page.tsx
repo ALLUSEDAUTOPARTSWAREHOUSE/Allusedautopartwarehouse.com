@@ -1,11 +1,11 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
-import { Activity, ArrowRight, Clock3, Database, GitBranch, ShieldCheck, Sparkles, Truck } from 'lucide-react'
+import { Activity, ArrowRight, CheckCircle2, Clock3, Database, GitBranch, ShieldCheck, Sparkles, Truck } from 'lucide-react'
 import { getAdminSession } from '@/lib/admin-auth'
 import { AssistantPanel } from '@/components/admin/assistant-panel'
 
 export const dynamic = 'force-dynamic'
-export const metadata = { title: 'AUAPW Operations Assistant | AUAPW Admin', robots: { index: false } }
+export const metadata = { title: 'AI Operations Agent | AUAPW Admin', robots: { index: false } }
 
 const capabilities = [
   {
@@ -38,22 +38,22 @@ export default async function AdminAiChatPage() {
       <header className="space-y-3">
         <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/5 px-3 py-1 text-xs font-semibold text-primary">
           <Sparkles className="size-3.5" aria-hidden="true" />
-          AUAPW OPERATIONS ASSISTANT
+          AI OPERATIONS COPILOT
         </div>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
-            <h1 className="text-3xl font-bold tracking-tight">AUAPW Assistant</h1>
+            <h1 className="text-3xl font-bold tracking-tight">AI Agent</h1>
             <p className="mt-2 max-w-3xl text-sm leading-6 text-muted-foreground sm:text-base">
-              Ask questions about real store operations, switch between admin, sales and support work, or create a Limited-access teammate from an email address. Customer replies remain drafts and development work remains a plan.
+              Ask questions about real store operations. The agent can query connected records, summarize risks, and propose next steps instead of guessing. It cannot send customer replies or deploy code.
             </p>
           </div>
           <Link href="/admin/ai-workflows" className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl border border-border bg-card px-4 py-2.5 text-sm font-semibold transition hover:bg-muted">
-            <GitBranch className="size-4" /> Operations workflow hub <ArrowRight className="size-4" />
+            <GitBranch className="size-4" /> AI workflow hub <ArrowRight className="size-4" />
           </Link>
         </div>
         <p className="flex items-start gap-2 text-sm text-muted-foreground">
           <ShieldCheck className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-          Administrator access is checked on every action. Creating a Limited user and emailing their invitation requires your explicit create request. All-access changes and catalog writes retain their separate approval steps.
+          All access stays behind admin authentication. Catalog write actions require an explicit approval in the conversation. Secrets are not exposed to the agent.
         </p>
       </header>
 
@@ -69,8 +69,8 @@ export default async function AdminAiChatPage() {
 
       <section className="space-y-2" aria-label="Operations assistant">
         <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Database className="size-4" aria-hidden="true" />
-          Records are queried on demand. Provider connectivity is confirmed only by an actual request; model choices do not prove that an API account is connected.
+          <CheckCircle2 className="size-4 text-green-600" aria-hidden="true" />
+          Connected data is queried on demand; overview and feed-history responses include their source timestamps when available.
         </div>
         <AssistantPanel layout="full" />
       </section>

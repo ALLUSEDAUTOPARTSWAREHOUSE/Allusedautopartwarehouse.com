@@ -1,13 +1,15 @@
-import type { MetadataRoute } from 'next'
+import { MetadataRoute } from 'next'
 import { PART_CATEGORIES, CAR_MAKES } from '@/lib/data'
+import { acuraProducts, getAcuraProductUrl } from '@/lib/acura-data'
 import { BRAND_DIRECTORY } from '@/lib/brand-catalog'
-import { PUBLIC_SITE_URL } from '@/lib/indexing-policy'
 
 function slugify(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '')
 }
 
 export default function sitemap(): MetadataRoute.Sitemap {
+  const baseUrl = 'https://www.allusedautopartswarehouse.com'
+
   // Main pages
   const mainPages = [
     '',
@@ -17,7 +19,6 @@ export default function sitemap(): MetadataRoute.Sitemap {
     '/ai-search',
     '/inventory',
     '/blog',
-    '/parts-guides',
     '/makes',
     '/used-engines',
     '/used-transmissions',
@@ -59,9 +60,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
   // Make pages
   const makePages = CAR_MAKES.map((make) => `/makes/${slugify(make)}`)
 
+  // All Acura product pages from the pricing sheet. (The old /acura/<model>
+  // guides now redirect to the filtered catalog, so they are not listed.)
+  const acuraProductPages = acuraProducts.map((product) => getAcuraProductUrl(product))
+
   // Brand directory + per-brand catalog pages. Individual brand product URLs
-  // come only from current publication state in /sitemaps/<brand>. The old
-  // bundled Acura sheet includes retired products and is not an indexing source.
+  // (50k+) live in dedicated per-brand XML sitemaps at /sitemaps/<brand>,
+  // referenced from robots.txt so they stay under the 50k-per-file limit.
   const brandPages = ['/brands', ...BRAND_DIRECTORY.map((b) => `/brands/${b.slug}`)]
 
   // De-duplicate the final route set so every canonical URL appears once.
@@ -71,12 +76,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
     ...categoryPages,
     ...partPages,
     ...makePages,
+    ...acuraProductPages,
     ...brandPages,
   ])]
 
   return allUrls.map((url) => ({
-    url: `${PUBLIC_SITE_URL}${url}`,
-    // No authoritative per-page edit date is available for these static pages.
+    url: `${baseUrl}${url}`,
+    lastModified: new Date(),
     changeFrequency:
       url === ''
         ? 'daily'

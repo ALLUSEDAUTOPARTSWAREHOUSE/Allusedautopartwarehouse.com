@@ -8,8 +8,7 @@ function inviteTokenFromRequest(headers?: Headers | null) {
   if (fromHeader) return fromHeader
   const cookie = headers?.get('cookie') ?? ''
   const match = cookie.match(/(?:^|; )auapw_invite=([^;]*)/)
-  if (!match) return null
-  try { return decodeURIComponent(match[1]) } catch { return null }
+  return match ? decodeURIComponent(match[1]) : null
 }
 
 export const auth = betterAuth({

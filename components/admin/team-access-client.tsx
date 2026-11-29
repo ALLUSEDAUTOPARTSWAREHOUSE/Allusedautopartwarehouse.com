@@ -4,7 +4,7 @@ import Link from 'next/link'
 import { KeyRound, ShieldCheck, Users } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-type Member = { id: string; name: string; email: string; role: string; status: string | null; accessLevel?: 'limited' | 'all' }
+type Member = { id: string; name: string; email: string; role: string; status: string | null }
 export function TeamAccessClient({ members }: { members: Member[] }) {
   const [id, setId] = useState('')
   const [password, setPassword] = useState('')
@@ -27,7 +27,7 @@ export function TeamAccessClient({ members }: { members: Member[] }) {
   return <main className="mx-auto max-w-4xl px-5 py-10">
     <Link href="/admin/team" className="text-sm text-primary underline">← Back to Team Directory</Link>
     <h1 className="mt-4 text-3xl font-bold">Team login access</h1>
-    <p className="mt-2 text-muted-foreground">Set or reset an individual user's password. Manage Limited or All access separately in the user directory.</p>
+    <p className="mt-2 text-muted-foreground">Create or reset a staff member's separate login. This does not change customer accounts or the administrator password.</p>
     <section className="mt-7 rounded-2xl border border-border bg-card p-6">
       <div className="flex items-center gap-3"><span className="rounded-xl bg-primary/10 p-3 text-primary"><ShieldCheck className="size-5"/></span><div><h2 className="font-semibold">Provision staff credentials</h2><p className="text-sm text-muted-foreground">Passwords are stored as salted scrypt hashes, never as plain text.</p></div></div>
       <form onSubmit={save} className="mt-6 space-y-5">
@@ -40,6 +40,6 @@ export function TeamAccessClient({ members }: { members: Member[] }) {
         <Button type="submit" disabled={busy || !id || password.length < 12} className="gap-2"><KeyRound className="size-4"/>{busy?'Saving…':'Enable login / reset password'}</Button>
       </form>
     </section>
-    <section className="mt-6 rounded-2xl border border-border p-5"><h2 className="font-semibold">Staff sign-in URL</h2><p className="mt-2 text-sm text-muted-foreground">Team members use <code>/staff/login</code>. Limited-access users open their department workspace. All-access users open the full admin dashboard. Password setup does not change the user's access level.</p></section>
+    <section className="mt-6 rounded-2xl border border-border p-5"><h2 className="font-semibold">Staff sign-in URL</h2><p className="mt-2 text-sm text-muted-foreground">Team members use <code>/staff/login</code>. Their destination and access are determined by their assigned role.</p></section>
   </main>
 }

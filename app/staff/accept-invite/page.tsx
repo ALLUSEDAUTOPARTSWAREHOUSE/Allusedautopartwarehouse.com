@@ -1,35 +1,26 @@
 'use client'
 
-import { Suspense, useEffect, useRef, useState } from 'react'
+import { Suspense, useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { readStaffInvitationLink } from '@/lib/staff-invitation-link'
 
 function AcceptInviteForm() {
-  const [link, setLink] = useState<{ token: string; staffId: string } | null>(null)
-  const captured = useRef(false)
-  const inFlight = useRef(false)
+  const searchParams = useSearchParams()
+  const token = searchParams.get('token') ?? ''
+  const staffId = searchParams.get('staff') ?? ''
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
-  useEffect(() => {
-    if (captured.current) return
-    captured.current = true
-    const details = readStaffInvitationLink(window.location.href)
-    window.history.replaceState(window.history.state, '', details.cleanUrl)
-    // Initial browser URL hydration is the one external source for this state.
-    setLink({ token: details.token, staffId: details.staffId })
-  }, [])
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
-    if (inFlight.current || !link?.token || !link.staffId) return
     setError(null)
-    if (password.length < 12 || password.length > 256) {
-      setError('Choose a password between 12 and 256 characters.')
+    if (password.length < 12) {
+      setError('Choose a password of at least 12 characters.')
       return
     }
     if (password !== confirm) {
@@ -37,31 +28,26 @@ function AcceptInviteForm() {
       return
     }
     setIsSaving(true)
-    inFlight.current = true
     try {
       const res = await fetch('/api/staff/accept-invite', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        cache: 'no-store',
-        body: JSON.stringify({ token: link.token, staffId: link.staffId, password }),
+        body: JSON.stringify({ token, staffId, password }),
       })
       const data = await res.json().catch(() => ({}))
-      if (!res.ok || data.success !== true) {
+      if (!res.ok) {
         setError(data.error ?? 'Unable to activate your account.')
         return
       }
       setDone(true)
-      setPassword(''); setConfirm(''); setLink(null)
     } catch {
-      setError('The result was not received. Try signing in with the password you just chose. If it does not work, retry this setup once; a completed link cannot be used again.')
+      setError('Network error. Please try again.')
     } finally {
       setIsSaving(false)
-      inFlight.current = false
     }
   }
 
-  if (!link && !done) return <p className="text-sm text-muted-foreground">Loading your invitation…</p>
-  if ((!link?.token || !link.staffId) && !done) {
+  if (!token || !staffId) {
     return (
       <p className="text-sm text-destructive">
         This invitation link is invalid. Ask your administrator to send a new invitation.

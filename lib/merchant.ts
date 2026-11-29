@@ -143,7 +143,6 @@ export function applyOverrideToProduct(product: BrandProduct, override: ProductO
     name: override.title || product.name,
     description: override.description || product.description,
     imageUrl: override.imageUrl || product.imageUrl,
-    availability: product.stockQuantity === 0 ? 'out_of_stock' : override.availability || product.availability,
     price: priceOverridden ? override.price! : product.price,
     tiers: priceOverridden ? undefined : product.tiers,
     salesMode: priceOverridden ? "buy_now" : product.salesMode,
@@ -162,17 +161,10 @@ export interface EffectiveProduct {
   price: number | null
   imageUrl: string
   imageIsIllustrative: boolean
-  additionalImageUrls: string[]
-  condition: 'used' | 'new' | 'refurbished'
   availability: Availability
   hidden: boolean
   excludeFromFeed: boolean
   url: string
-}
-
-export function productCondition(value: string | undefined): 'used' | 'new' | 'refurbished' {
-  if (/^new$/i.test(value?.trim() || '')) return 'new'
-  return /refurbish|rebuild|rebuilt|remanufactur/i.test(value || '') ? 'refurbished' : 'used'
 }
 
 export function getEffectiveProduct(
@@ -182,17 +174,14 @@ export function getEffectiveProduct(
 ): EffectiveProduct {
   const display = getProductDisplayImage(brand, product)
   const sheetPrice = getSalesMode(product) === "buy_now" ? product.price : null
-  const selectedImage = override?.imageUrl || display.src
-  const imageUrl = selectedImage.startsWith("http") ? selectedImage : `${SITE_URL}${selectedImage}`
+  const defaultImage = display.src.startsWith("http") ? display.src : `${SITE_URL}${display.src}`
   return {
     title: override?.title || product.name,
     description: override?.description || product.description || product.name,
     price: override?.price ?? sheetPrice,
-    imageUrl,
-    imageIsIllustrative: selectedImage === display.src ? display.illustrative : selectedImage.startsWith('/product-images/') || selectedImage.includes('/api/product-image/'),
-    additionalImageUrls: [...new Set((product.images || []).map(image => image.startsWith('/') ? `${SITE_URL}${image}` : image))].filter(image => image !== imageUrl).slice(0, 7),
-    condition: productCondition(product.condition),
-    availability: product.stockQuantity === 0 ? 'out_of_stock' : override?.availability ?? (product.availability === 'out_of_stock' || product.availability === 'backorder' ? product.availability : 'in_stock'),
+    imageUrl: override?.imageUrl || defaultImage,
+    imageIsIllustrative: !override?.imageUrl && display.illustrative,
+    availability: override?.availability ?? "in_stock",
     hidden: override?.hidden ?? false,
     excludeFromFeed: override?.excludeFromFeed ?? false,
     url: `${SITE_URL}${getBrandProductUrl(brand, product)}`,

@@ -1,8 +1,6 @@
 "use client"
 
 import { useActionState } from "react"
-import Link from "next/link"
-import { productEditorPath } from "@/lib/product-editor-policy"
 import { ExternalLink } from "lucide-react"
 import { updateProductFix, type MerchantActionState } from "@/app/admin/merchant-actions"
 
@@ -62,8 +60,7 @@ export function ProductFixCard(props: ProductFixCardProps) {
                 Live price: {props.livePrice === null ? "Quote only" : `$${props.livePrice.toLocaleString()}`}
               </span>
             </div>
-            <h2 className="text-pretty font-semibold text-foreground"><Link href={productEditorPath({ kind: "catalog", brand: props.brand, slug: props.slug })} className="hover:text-primary hover:underline">{o?.title || props.sheetName}</Link></h2>
-            <Link href={productEditorPath({ kind: "catalog", brand: props.brand, slug: props.slug })} className="my-2 inline-flex rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-xs font-semibold text-primary">Open product page editor →</Link>
+            <h2 className="text-pretty font-semibold text-foreground">{o?.title || props.sheetName}</h2>
             <p className="mt-1 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
               <span className="shrink-0 font-medium text-foreground/80">Image URL:</span>
               <span className="truncate" title={props.imageUrl}>
