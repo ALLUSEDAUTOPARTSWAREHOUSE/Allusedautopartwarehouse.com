@@ -51,5 +51,5 @@ export async function repairDatabaseAction(_prev: RepairState): Promise<RepairSt
   }
   revalidatePath("/admin/settings")
   revalidatePath("/admin/dashboard")
-  return { ok: true, message: "Baseline storage repair completed. Review the refreshed checks; newer workflows require their deployment migrations." }
+  return { ok: true, message: "Done — missing tables and columns were added." }
 }

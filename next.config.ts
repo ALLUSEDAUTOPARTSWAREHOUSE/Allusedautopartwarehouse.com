@@ -1,6 +1,5 @@
 import type { NextConfig } from "next";
 import { withEve } from "eve/next";
-import { PRIVATE_PAGE_PREFIXES, PRIVATE_ROBOTS_HEADER } from "./lib/indexing-policy";
 
 const nextConfig: NextConfig = {
   images: {
@@ -8,19 +7,6 @@ const nextConfig: NextConfig = {
     // environment and returns 404, which breaks every <Image>. Serving the
     // original files directly makes images render reliably on all devices.
     unoptimized: true,
-  },
-  async headers() {
-    return [
-      ...PRIVATE_PAGE_PREFIXES.map((path) => ({
-        source: `${path}/:path*`,
-        headers: [{ key: "X-Robots-Tag", value: PRIVATE_ROBOTS_HEADER }],
-      })),
-      {
-        source: "/:path*",
-        has: [{ type: "host" as const, value: "admin.allusedautopartswarehouse.com" }],
-        headers: [{ key: "X-Robots-Tag", value: PRIVATE_ROBOTS_HEADER }],
-      },
-    ];
   },
   async redirects() {
     // These pages showed sample products with made-up prices and were

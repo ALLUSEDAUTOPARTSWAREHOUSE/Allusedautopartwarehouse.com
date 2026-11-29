@@ -5,8 +5,6 @@ import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { authClient } from '@/lib/auth-client'
 import { OrderStatusTracker } from '@/components/customer/order-status-tracker'
-import { ShipmentTimeline } from '@/components/customer/shipment-timeline'
-import type { Shipment } from '@/lib/fulfillment-policy'
 import { prettyOrderStatus, type StatusHistoryEntry } from '@/lib/order-status'
 import {
   LogOut,
@@ -32,8 +30,6 @@ type AccountOrder = {
   itemCount: number
   customerNote: string | null
   history: StatusHistoryEntry[]
-  shipments: Shipment[]
-  shipmentHistoryAvailable: boolean
 }
 type AccountQuote = {
   id: number
@@ -238,7 +234,6 @@ export default function CustomerDashboard() {
               <p className="text-lg font-bold">{money(order.total)}</p>
             </div>
             <OrderStatusTracker status={order.status} updatedAt={order.updatedAt} customerNote={order.customerNote} history={order.history} />
-            <ShipmentTimeline history={order.shipments || []} available={order.shipmentHistoryAvailable} />
             <div className="divide-y divide-border rounded-md border border-border">
               {order.items.map((item, index) => <div key={`${order.orderNumber}-${index}`} className="flex flex-wrap items-center justify-between gap-3 p-3 text-sm">
                 {item.url ? <Link href={item.url} className="text-primary hover:underline">{item.name}</Link> : <span>{item.name}</span>}

@@ -1,12 +1,27 @@
-import { isSameOriginRequest } from '@/lib/request-origin'
 import { NextRequest, NextResponse } from 'next/server'
 import { sendNotification } from '@/lib/notifications'
-import { getAdminSession } from '@/lib/admin-auth'
+import { verifyAdminToken } from '@/lib/admin-auth'
 
 export async function POST(request: NextRequest) {
   try {
-    if (!await getAdminSession()) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    if (!isSameOriginRequest(request)) return NextResponse.json({ error: 'Invalid origin.' }, { status: 403 })
+    // Verify admin token
+    const authHeader = request.headers.get('authorization')
+    if (!authHeader?.startsWith('Bearer ')) {
+      return NextResponse.json(
+        { error: 'Unauthorized' },
+        { status: 401 }
+      )
+    }
+
+    const token = authHeader.slice(7)
+    const tokenVerification = verifyAdminToken(token)
+    
+    if (!tokenVerification.valid) {
+      return NextResponse.json(
+        { error: 'Invalid token' },
+        { status: 401 }
+      )
+    }
 
     const body = await request.json()
     const { type, recipient, subject, data, sendEmail, sendTeams, priority } = body

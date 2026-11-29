@@ -13,7 +13,6 @@ import {
 import { FollowupFilters } from '@/components/admin/followup-filters'
 import { OrderCard } from '@/components/admin/order-card'
 import { QuoteLeadCard } from '@/components/admin/quote-lead-card'
-import { AssistantPanel } from '@/components/admin/assistant-panel'
 import { getActiveSalesSupportStaff, getFollowupAssignments } from '@/lib/followup-assignments'
 import { getQuoteProductInfo } from '@/lib/quote-product-info'
 
@@ -84,7 +83,6 @@ export default async function SalesSupportWorkspace({
           </p>
         </div>
         <div className="flex flex-wrap gap-2 text-sm">
-          <a href="#sales-support-ai" className="rounded-md border border-primary/30 bg-primary/5 px-3 py-2 font-semibold text-primary hover:bg-primary/10">Sales &amp; Support AI</a>
           <Link href="/admin/products" className="rounded-md border border-border px-3 py-2 hover:bg-muted">Products & prices</Link>
           <Link href="/admin/team" className="rounded-md border border-border px-3 py-2 hover:bg-muted">Manage team</Link>
           <Link href="/admin/settings" className="rounded-md border border-border px-3 py-2 hover:bg-muted">Email / system health</Link>
@@ -254,13 +252,6 @@ export default async function SalesSupportWorkspace({
             ))}
           </div>
         )}
-      </section>
-      <section id="sales-support-ai" className="scroll-mt-6 space-y-3" aria-label="Admin sales and support AI">
-        <div>
-          <h2 className="text-xl font-semibold">Sales &amp; Support AI</h2>
-          <p className="mt-1 text-sm text-muted-foreground">Choose Sales &amp; leads or Customer support to review recorded work and prepare an unsent reply. Your existing administrator permissions apply.</p>
-        </div>
-        <AssistantPanel layout="full" initialWorkspace="sales" />
       </section>
     </div>
   )

@@ -5,18 +5,15 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card } from '@/components/ui/card'
 import { Loader2 } from 'lucide-react'
-import { normalizeVin, type DecodedVehicle, type VinDecodeResult } from '@/lib/vin-policy'
 
-export function VinSearchForm({ onVehicleFound }: { onVehicleFound: (vehicle: DecodedVehicle | null) => void }) {
+export function VinSearchForm({ onVehicleFound }: { onVehicleFound: (vehicle: any) => void }) {
   const [vin, setVin] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const handleDecode = async () => {
-    onVehicleFound(null)
-    const normalized = normalizeVin(vin)
-    if (!normalized) {
-      setError('Enter a 17-character VIN without the letters I, O or Q.')
+    if (!vin || vin.length !== 17) {
+      setError('VIN must be exactly 17 characters')
       return
     }
 
@@ -27,8 +24,7 @@ export function VinSearchForm({ onVehicleFound }: { onVehicleFound: (vehicle: De
       const response = await fetch('/api/vin-decode', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ vin: normalized }),
-        signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({ vin: vin.toUpperCase() }),
       })
 
       if (!response.ok) {
@@ -36,8 +32,7 @@ export function VinSearchForm({ onVehicleFound }: { onVehicleFound: (vehicle: De
         throw new Error(data.error || 'Failed to decode VIN')
       }
 
-      const result: VinDecodeResult = await response.json()
-      if (!result.decoded || !result.vehicle || result.vin !== normalized) throw new Error('No verified vehicle response was returned. Please try again.')
+      const result = await response.json()
       onVehicleFound(result.vehicle)
       setVin('')
     } catch (err) {
@@ -49,8 +44,7 @@ export function VinSearchForm({ onVehicleFound }: { onVehicleFound: (vehicle: De
 
   return (
     <Card className="p-6">
-      <h3 className="text-lg font-semibold text-foreground mb-4">Look up vehicle details by VIN</h3>
-      <p className="mb-4 text-sm text-foreground/70">Your VIN is sent to NHTSA vPIC for manufacturer-reported vehicle information. A decode does not confirm which replacement part will fit.</p>
+      <h3 className="text-lg font-semibold text-foreground mb-4">Find Parts by VIN</h3>
       <div className="space-y-4">
         <div>
           <label htmlFor="vin" className="block text-sm font-medium text-foreground/70 mb-2">
@@ -60,7 +54,7 @@ export function VinSearchForm({ onVehicleFound }: { onVehicleFound: (vehicle: De
             id="vin"
             placeholder="Enter 17-character VIN (e.g., 1HGCV41JXMN109186)"
             value={vin}
-            onChange={(e) => { setVin(e.target.value.toUpperCase()); setError(null); onVehicleFound(null) }}
+            onChange={(e) => setVin(e.target.value.toUpperCase())}
             maxLength={17}
             disabled={loading}
             className="font-mono"
@@ -72,7 +66,7 @@ export function VinSearchForm({ onVehicleFound }: { onVehicleFound: (vehicle: De
 
         {error && (
           <div className="rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 p-3">
-            <p role="alert" className="text-sm text-red-700 dark:text-red-200">{error}</p>
+            <p className="text-sm text-red-700 dark:text-red-200">{error}</p>
           </div>
         )}
 

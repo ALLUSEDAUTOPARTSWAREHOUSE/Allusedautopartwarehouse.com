@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { X, Send, Trash2 } from 'lucide-react';
 import { ChatSession, Message, chatStorage } from '@/lib/chat-storage';
 import Link from 'next/link';
@@ -40,17 +40,20 @@ export function FloatingChatWidget() {
   const [userMessage, setUserMessage] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
-  const createNewChat = useCallback(() => {
-    const newChat = chatStorage.createChat();
-    setCurrentChat(newChat);
+  useEffect(() => {
+    // Initialize on mount so the floating button always renders on every page.
+    initializeChat();
   }, []);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    scrollToBottom();
   }, [currentChat?.messages]);
 
-  useEffect(() => {
-    // Restore storage after mount so server and initial client renders agree.
+  const scrollToBottom = () => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  };
+
+  const initializeChat = () => {
     const currentId = chatStorage.getCurrentChatId();
     if (currentId) {
       const chat = chatStorage.getChat(currentId);
@@ -60,7 +63,12 @@ export function FloatingChatWidget() {
       }
     }
     createNewChat();
-  }, [createNewChat]);
+  };
+
+  const createNewChat = () => {
+    const newChat = chatStorage.createChat();
+    setCurrentChat(newChat);
+  };
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -3,12 +3,13 @@
 import { pool } from "@/lib/db"
 import { revalidatePath } from "next/cache"
 import { getAdminSession } from "@/lib/admin-auth"
-import { BRAND_DIRECTORY, isValidBrand } from "@/lib/brand-catalog"
+import { BRAND_DIRECTORY, getBrandProductUrl, isValidBrand } from "@/lib/brand-catalog"
 import {
   createManualProduct,
   deleteManualProduct,
   removeManualProducts,
   importProductSheet,
+  toBrandProduct,
 } from "@/lib/manual-products"
 
 export interface CatalogActionState {
@@ -69,7 +70,7 @@ export async function addManualProduct(_prev: CatalogActionState, formData: Form
   revalidateCatalog(brand)
   return {
     ok: true,
-    message: `Added as a private product. Review and publish at /admin/products/${brand}/${product.slug}`,
+    message: `Added — live at ${getBrandProductUrl(brand, toBrandProduct(product))}`,
   }
 }
 

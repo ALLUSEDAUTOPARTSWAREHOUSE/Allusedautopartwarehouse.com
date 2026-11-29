@@ -1,6 +1,0 @@
-dist/
-src/ui.js
-node_modules/
-.wrangler/
-.dev.vars*
-.env*

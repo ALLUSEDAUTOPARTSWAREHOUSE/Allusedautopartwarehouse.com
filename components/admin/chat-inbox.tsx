@@ -21,7 +21,7 @@ type Filter = 'open' | 'closed' | 'all'
 export function ChatInbox() {
   const router = useRouter()
   const searchParams = useSearchParams()
-  const selectedId = searchParams.get('conversationId') || searchParams.get('c')
+  const selectedId = searchParams.get('c')
   const [filter, setFilter] = useState<Filter>('open')
 
   const { data: list, mutate: refreshList } = useSWR<{ conversations: ChatConversation[] }>(
@@ -32,7 +32,7 @@ export function ChatInbox() {
   const conversations = list?.conversations ?? []
 
   function select(id: string) {
-    router.replace(`/admin/chats?conversationId=${encodeURIComponent(id)}`, { scroll: false })
+    router.replace(`/admin/chats?c=${encodeURIComponent(id)}`, { scroll: false })
   }
 
   return (

@@ -153,7 +153,6 @@ export function Footer() {
                 { label: "Used Transmissions", href: "/used-transmissions" },
                 { label: "Inventory", href: "/inventory" },
                 { label: "All Parts", href: "/parts" },
-                { label: "Parts Guides & FAQs", href: "/parts-guides" },
                 { label: "Car Brands", href: "/makes" },
                 { label: "Blog", href: "/blog" },
                 { label: "Get A Quote", href: "/quote" },
