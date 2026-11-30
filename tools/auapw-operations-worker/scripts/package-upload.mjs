@@ -9,7 +9,7 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 // An upload is the complete reviewed application, never an arbitrary collection
 // of files found in dist. Keep this inventory aligned with scripts/build.mjs.
 export const MODULE_NAMES = Object.freeze([
-  'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'ai.js',
+  'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
   'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'chat-providers.js', 'record-collaboration.js',
 ]);
