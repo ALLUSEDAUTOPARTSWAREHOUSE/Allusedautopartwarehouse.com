@@ -17,7 +17,7 @@ export const MODULE_NAMES = Object.freeze([
 // These authoring files generate ui.js and knowledge-data.js. Comparing only
 // the generated modules would miss edits made after the last build.
 export const SOURCE_INPUT_NAMES = Object.freeze([
-  'src/ui.html', 'src/knowledge-ui.js', 'src/reviews-ui.js', 'src/users-ui.js', 'users-schema.sql',
+  'src/ui.html', 'src/workspace.css', 'src/knowledge-ui.js', 'src/reviews-ui.js', 'src/users-ui.js', 'users-schema.sql',
   'src/chat-ui.js', 'src/chat-ui.css', 'chat-schema.sql',
   'src/dashboard-ui.js', 'src/dashboard-ui.css', 'dashboard-schema.sql',
   'src/availability-ui.js', 'src/availability-ui.css', 'routing-schema.sql',

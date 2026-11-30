@@ -14,6 +14,8 @@ const generated=spawnSync(process.execPath,[path.join(root,'scripts/generate-kno
 if(generated.status!==0)throw new Error('Canonical knowledge generation failed.');
 let html=await readFile(path.join(root,'src/ui.html'),'utf8');
 if(!html.includes('__CSP_NONCE__'))throw new Error('CSP nonce placeholder missing');
+const workspaceStyles=await readFile(path.join(root,'src/workspace.css'),'utf8');
+html=html.replace('__WORKSPACE_STYLES__',()=>workspaceStyles);
 const knowledgeUi=await readFile(path.join(root,'src/knowledge-ui.js'),'utf8');
 if(!html.includes('__KNOWLEDGE_UI_CODE__'))throw new Error('Knowledge workspace insertion point missing');
 if(/<\/script/i.test(knowledgeUi))throw new Error('Knowledge UI contains an unsafe script terminator.');
