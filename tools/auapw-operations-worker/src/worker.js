@@ -1,3 +1,4 @@
+import { clerkSession } from './clerk-auth.js';
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
 import { MODULES, ROLE_RANK, rank, requireRank, moduleFor, metaModules, listRecords, readRecord, assertManualSnapshot, relatedRecords, recordActivity, staffList, applyAction, event, eventStatement, rows, one, run, policy, activityList, reports, overview, fail } from './data.js';
@@ -43,7 +44,7 @@ async function visibleCurrentJob(env,job,user){
  try{await readRecord(env,user,job.module,id);return true;}catch(error){if([403,404].includes(error.status))return false;throw error;}
 }
 function jobFilters(user){return {ownerId:rank(user)<3?user.id:undefined,manualScopeUserId:rank(user)<3?user.id:undefined,allowedModules:MODULES.filter(m=>rank(user)>=m.min).map(m=>m.key),viewer:user};}
-async function authUser(env,request,headers){const session=await getSession(env,request);mergeHeaders(headers,session.headers);const s=session.data||{};if(!s.user||rank(s.user)<1)return {user:null,session:s};if(s.mustChangePassword||s.mustEnrolTotp)return {user:null,session:s,setupRequired:true};return {user:s.user,session:s};}
+async function authUser(env,request,headers){const session=request.headers.has('authorization')?await clerkSession(env,request):await getSession(env,request);mergeHeaders(headers,session.headers);const s=session.data||{};if(!s.user||rank(s.user)<1)return {user:null,session:s};if(s.mustChangePassword||s.mustEnrolTotp)return {user:null,session:s,setupRequired:true};return {user:s.user,session:s};}
 function liveSessionVerifier(env,request){return async()=>{const current=await authUser(env,request,new Headers());return current.user;};}
 async function queueForRecord(env,user,key,id,record,activity,instruction='',teamKey,automatic=true){
  const m=moduleFor(key,user),team=teamFor(teamKey||m.team,user);const p=await policy(env);
@@ -259,7 +260,7 @@ async function handleApi(request,env,ctx,url){
   return json({error:'Unsupported knowledge action.'},405,headers);
  }
 
- if(path==='/api/logout'&&request.method==='POST'){const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');return json({ok:true},200,headers);}
+ if(path==='/api/logout'&&request.method==='POST'){if(auth.session.authMode==='clerk')return json({error:'Sign out through the Clerk client to end this session.'},409,headers);const result=await logout(env,request);mergeHeaders(headers,result.headers);headers.append('set-cookie',`${CSRF_COOKIE}=; Max-Age=0; Secure; HttpOnly; Path=/; SameSite=Strict`);await event(env,user,'signed_out','','','completed','Signed out of this portal.');return json({ok:true},200,headers);}
  if(path==='/api/meta'&&request.method==='GET')return json({build:BUILD,modules:metaModules(user),knowledge:knowledgeMeta(user),reviews:reviewsMeta(user),userManagement:await userManagementMeta(env,user),chat:await chatMeta(env,user),crm:{canRead:true},collaboration:{canRead:true,canManageDepartments:rank(user)>=4},workRouting:await workRoutingMeta(env,user),timezone:'Asia/Kolkata',environment:'AUAPW staging',teams:TEAMS.filter(t=>rank(user)>=(typeof t.minRole==='number'?t.minRole:ROLE_RANK[t.minRole]||1)),capabilities:{liveData:true,source:'AUAPW staging',sourceMutations:false,manualLeadCreation:true,manualOrderCreation:true,manualUserCreation:true,personalChat:true,emailDrafting:true,businessDashboard:true,monthlyRecordFilters:true,staffCrm:true,presenceRouting:true,justCallDialer:true,emailWorkspace:true,recordAttribution:true,internalConversations:true,departmentHandoffs:true,teamPresence:true,recordActivityInsights:true,reviewConnections:true,workflowActions:true,aiConfigured:!!env.AI,assistantKnowledge:true,externalActions:false,activityReports:true},identityMode:user.email==='break-glass@local'?'shared admin key':'individual account',measurementStartedAt:(await one(env.OPS,"SELECT value FROM settings WHERE key='measurementStartedAt'"))?.value},200,headers);
  if(path==='/api/team'&&request.method==='GET')return json({rows:await staffList(env)},200,headers);
  if(path==='/api/overview'&&request.method==='GET'){

@@ -399,3 +399,16 @@ Review configuration writes use a version check, actor-bound request UUID and at
 Long literal searches in records, activity and managed knowledge use bound `INSTR` matching, avoiding D1’s 50-byte `LIKE` pattern limit without treating customer input as SQL. A 100-record page splits workflow lookups into at most 99 record IDs plus the module binding to stay within D1’s 100-parameter limit. Manual requests accept at most 65,536 streamed bytes so a valid 20-line order with multibyte text fits the validated field limits.
 
 Reassigning a manual record revokes the former owner’s record and assistant-job access. Queue filtering and counts apply current assignment before pagination; direct job lookup and execution also recheck the current record scope. Existing source job behavior and bounded assistant processing remain unchanged.
+
+## Clerk staff API access
+
+Configure these Worker bindings to enable Clerk v2 session bearer tokens.
+
+| Binding | Value |
+| --- | --- |
+| CLERK_ISSUER | Exact Clerk instance issuer URL |
+| CLERK_JWT_KEY | Instance RSA public key (PEM, with real line breaks). Update when rotating the Clerk signing key. |
+| CLERK_AUTHORIZED_PARTIES | Comma-separated exact trusted application origins |
+| CLERK_STAFF_IDS | JSON object mapping Clerk user IDs to existing AUAPW staff IDs, for example `{"user_example":"staff-example"}`. Manage this binding server-side. |
+
+From the portal origin, send the Clerk session token as an Authorization bearer header to GET /api/session. For writes, retain its CSRF cookie and send the returned csrf value in X-CSRF-Token along with the bearer token. End the Clerk session through the Clerk client. Cookie-based portal sign-in continues to use the existing identity service.
