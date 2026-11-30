@@ -14,6 +14,9 @@ const generated=spawnSync(process.execPath,[path.join(root,'scripts/generate-kno
 if(generated.status!==0)throw new Error('Canonical knowledge generation failed.');
 let html=await readFile(path.join(root,'src/ui.html'),'utf8');
 if(!html.includes('__CSP_NONCE__'))throw new Error('CSP nonce placeholder missing');
+const deskUi=await readFile(path.join(root,'src/operations-desk-ui.js'),'utf8');
+if(/<\/script/i.test(deskUi))throw new Error('Unsafe operations desk script.');
+html=html.replace('__OPERATIONS_DESK_UI_CODE__',()=>deskUi);
 const workspaceStyles=await readFile(path.join(root,'src/workspace.css'),'utf8');
 html=html.replace('__WORKSPACE_STYLES__',()=>workspaceStyles);
 const knowledgeUi=await readFile(path.join(root,'src/knowledge-ui.js'),'utf8');
