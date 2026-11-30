@@ -49,3 +49,14 @@ input, textarea, select, .btn { border-radius: 7px; border-color: #d4d4d8; }
 .auth-card [data-auth-mode] { flex: 1; border: 0; background: transparent; color: var(--muted); white-space: normal; }
 .auth-card [data-auth-mode].primary { background: white; color: var(--ink); box-shadow: 0 1px 3px #0002; }
 .portal-backdrop, .motion-toggle { display: none; }
+
+.comm-tools { display:flex; gap:2px; border-inline-end:1px solid var(--line); padding-inline-end:8px; }
+#team-panel { margin:0 0 0 auto; width:min(370px,100vw); height:100dvh; max-height:none; max-width:100vw; padding:0; border:0; border-left:1px solid var(--line); color:var(--ink); }
+#team-panel::backdrop { background:#1112; }
+.team-column { height:100%; display:grid; grid-template-rows:auto auto 1fr auto; gap:18px; padding:20px; }
+#team-feed { overflow:auto; }
+#team-feed article { border-bottom:1px solid var(--line); padding:12px 0; }
+#team-feed time { float:right; font-size:11px; color:var(--muted); }
+#team-feed p { white-space:pre-wrap; overflow-wrap:anywhere; }
+#team-form { display:grid; gap:8px; }
+@media(max-width:600px){.topbar .connection-status span:last-child,.topbar .breadcrumb span,.topbar .breadcrumb{display:none}.topbar-right{gap:5px}}

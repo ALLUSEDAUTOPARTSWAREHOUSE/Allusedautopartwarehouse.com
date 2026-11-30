@@ -75,3 +75,38 @@ async function renderDesk(request){
   });
   if(d.admin)$('#desk-brief').onclick=e=>apply(e.currentTarget,async()=>{const r=await call({action:'brief'});if(request===S.request)$('#desk-summary').textContent=r.reply;});
 }
+
+let teamRefresh=null;
+function closeTeamPanel(){
+  clearInterval(teamRefresh);teamRefresh=null;
+  const panel=document.querySelector('#team-panel');
+  if(panel?.open)panel.close();
+}
+async function openTeamPanel(){
+  const panel=$('#team-panel'),who=sessionIdentity();
+  $('#team-text').value='';$('#team-peer').innerHTML='<option value="">All staff</option>';
+  $('#team-feed').textContent='Loading messages…';
+  panel.showModal();
+  let serial=0,pending=null;
+  async function load(){
+    const seq=++serial,peer=$('#team-peer').value;
+    try{
+      const d=await api('/api/staff-messages?peer='+encodeURIComponent(peer),{quiet:true});
+      if(!panel.open||who!==sessionIdentity()||seq!==serial)return;
+      $('#team-peer').innerHTML='<option value="">All staff</option>'+d.people.map(p=>'<option value="'+esc(p.id)+'">'+esc(p.name)+'</option>').join('');
+      $('#team-peer').value=peer;
+      $('#team-feed').innerHTML=d.messages.map(m=>'<article><strong>'+esc(m.sender_name)+'</strong><time>'+esc(new Date(m.created_at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}))+'</time><p>'+esc(m.body)+'</p></article>').join('')||'<p class="muted">No messages yet.</p>';
+    }catch(e){if(panel.open&&seq===serial&&who===sessionIdentity())$('#team-feed').textContent=e.message;}
+  }
+  $('#team-peer').onchange=()=>{pending=null;$('#team-text').value='';load();};
+  $('#team-form').onsubmit=async e=>{
+    e.preventDefault();const peer=$('#team-peer').value,message=$('#team-text').value.trim();if(!message)return;
+    if(!pending||pending.peer!==peer||pending.message!==message)pending={peer,message,requestId:crypto.randomUUID()};
+    const sent=pending;$('#team-send').disabled=true;
+    try{await api('/api/staff-messages?peer='+encodeURIComponent(peer),{method:'POST',body:sent});
+      if(who===sessionIdentity()&&panel.open&&sent===pending){if($('#team-text').value.trim()===message)$('#team-text').value='';pending=null;await load();}
+    }catch(e){if(who===sessionIdentity())toast(e.message);}finally{$('#team-send').disabled=false;}
+  };
+  panel.onclose=()=>{clearInterval(teamRefresh);teamRefresh=null;$('#team-feed').textContent='';$('#team-text').value='';};
+  $('#team-close').onclick=()=>panel.close();teamRefresh=setInterval(load,8000);await load();
+}

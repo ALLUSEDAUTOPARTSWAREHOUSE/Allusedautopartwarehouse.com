@@ -1,4 +1,4 @@
-import { deskTick, deskView, deskAction, deskAlerts, receiveDeskEmail } from './operations-desk.js';
+import { deskTick, deskView, deskAction, deskAlerts, staffMessages, receiveDeskEmail } from './operations-desk.js';
 import { clerkSession } from './clerk-auth.js';
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
@@ -16,7 +16,7 @@ import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAv
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 
-export const BUILD = '2026.11.29-cloudflare.3';
+export const BUILD = '2026.11.30-communications.1';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',
@@ -117,6 +117,7 @@ async function handleApi(request,env,ctx,url){
  }
  const auth=await authUser(env,request,headers);if(!auth.user)return json({error:auth.setupRequired?'Required security setup is incomplete.':'Your session has expired. Please sign in.',setupRequired:!!auth.setupRequired,setupUrl:auth.setupRequired?'https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security':undefined},auth.setupRequired?403:401,headers);
  const user=auth.user;if(!['GET','HEAD'].includes(request.method))checkMutation(request);
+ if(path==='/api/staff-messages'&&['GET','POST'].includes(request.method))return json(await staffMessages(env,user,url.searchParams.get('peer')||'',request.method==='POST'?await body(request):null),200,headers);
  if(path==='/api/desk'&&request.method==='GET')return json(await deskView(env,user),200,headers);
  if(path==='/api/desk'&&request.method==='POST')return json(await deskAction(env,user,await body(request)),200,headers);
  if(path==='/api/desk/alerts'&&request.method==='GET')return json(await deskAlerts(env,user),200,headers);

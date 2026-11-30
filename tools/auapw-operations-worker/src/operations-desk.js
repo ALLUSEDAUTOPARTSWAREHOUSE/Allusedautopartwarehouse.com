@@ -287,3 +287,17 @@ export async function receiveDeskEmail(env,request){
     env.OPS.prepare('INSERT OR IGNORE INTO desk_inbound VALUES(?,?,?,?)').bind(mailId,workId,message,review)
   ]);
 }
+
+export async function staffMessages(env,user,peer,input=null){
+  if(user.email==='break-glass@local')fail('Sign in with your individual staff account to use team messages.',403);
+  const staff="is_active=1 AND role IN ('sales','staff','manager','admin') AND id<>'system' AND lower(email)<>'break-glass@local'";
+  if(peer&&!(await one(env.IDENTITY,'SELECT id FROM users WHERE '+staff+' AND id=?',[peer])))fail('Choose an active teammate.',404);
+  if(input){
+    const body=typeof input.message==='string'?input.message.trim():'';
+    if(!body||body.length>2000||typeof input.requestId!=='string'||!/^[-a-f0-9]{36}$/.test(input.requestId))fail('Enter a message of up to 2,000 characters.');
+    await run(env.OPS,'INSERT OR IGNORE INTO staff_messages(request_id,sender,sender_name,recipient,body) VALUES(?,?,?,?,?)',[input.requestId,user.id,user.name||'Staff',peer,body]);
+  }
+  const messages=await rows(env.OPS,peer?'SELECT id,sender_name,body,created_at FROM staff_messages WHERE (sender=? AND recipient=?) OR (sender=? AND recipient=?) ORDER BY id DESC LIMIT 60':"SELECT id,sender_name,body,created_at FROM staff_messages WHERE recipient='' ORDER BY id DESC LIMIT 60",peer?[user.id,peer,peer,user.id]:[]);
+  const people=await rows(env.IDENTITY,'SELECT id,name FROM users WHERE '+staff+' AND id<>? ORDER BY name,id',[user.id]);
+  return {messages:messages.reverse(),people};
+}

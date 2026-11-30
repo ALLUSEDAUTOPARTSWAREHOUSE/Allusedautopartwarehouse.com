@@ -22,3 +22,9 @@ CREATE TABLE IF NOT EXISTS desk_inbound (
  id TEXT PRIMARY KEY, work_id TEXT NOT NULL REFERENCES desk_work(id), message TEXT NOT NULL,
  needs_review INTEGER NOT NULL DEFAULT 1
 );
+CREATE TABLE IF NOT EXISTS staff_messages (
+ id INTEGER PRIMARY KEY, request_id TEXT NOT NULL, sender TEXT NOT NULL, sender_name TEXT NOT NULL,
+ recipient TEXT NOT NULL, body TEXT NOT NULL CHECK(length(body) BETWEEN 1 AND 2000),
+ created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), UNIQUE(sender,request_id)
+);
+CREATE INDEX IF NOT EXISTS staff_message_threads ON staff_messages(recipient,sender,id);
