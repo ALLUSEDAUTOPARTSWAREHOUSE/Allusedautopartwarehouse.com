@@ -1,0 +1,61 @@
+{
+  "main_module": "worker.js",
+  "compatibility_date": "2026-11-28",
+  "compatibility_flags": [],
+  "bindings": [
+    {
+      "name": "AI",
+      "type": "ai"
+    },
+    {
+      "name": "AI_QUEUE",
+      "queue_name": "auapw-admin-ai",
+      "type": "queue"
+    },
+    {
+      "type": "d1",
+      "name": "OPS",
+      "database_id": "73fa64d5-00a4-4e5f-a0b2-962305cfe977"
+    },
+    {
+      "type": "d1",
+      "name": "READ",
+      "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+    },
+    {
+      "type": "d1",
+      "name": "IDENTITY",
+      "database_id": "36f60d0a-38dd-41ea-bfe2-8f54fb99a54b"
+    },
+    {
+      "environment": "production",
+      "name": "STAGING",
+      "service": "auapw-staging",
+      "type": "service"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "persist": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true,
+      "persist": true,
+      "head_sampling_rate": 1
+    }
+  },
+  "annotations": {
+    "workers/message": "AUAPW staff CRM: Sales fixes; private AUAPW/OpenAI/Claude chat and record context; monthly charts and actual costs; availability routing and admin presence; marketing attribution; Buying/Support handoffs and internal conversations; dated activity; JustCall dialer and reviewed email drafts."
+  },
+  "keep_bindings": [
+    "secret_text",
+    "plain_text",
+    "json"
+  ]
+}

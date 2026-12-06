@@ -2,6 +2,14 @@
 
 Welcome to the complete documentation index for the AUAPW LLC auto parts e-commerce platform.
 
+## Admin operations
+
+- [Dashboard rollout and deployment status](./DASHBOARD_AI_ROLLOUT.md)
+- [AI Analytics & Insights](./ADMIN_ANALYTICS.md)
+- [Native CRM matching, test review and background sync](./CRM_SYNC.md)
+- [Content studio, approvals and public parts guides](./CONTENT_STUDIO.md)
+- [Individual accounts and email-only staff invitations](./EMAIL_ONLY_STAFF_PROVISIONING.md)
+
 ## Quick Navigation
 
 ### For Users
@@ -100,7 +108,7 @@ pnpm install
 
 # Set up environment variables
 # Create .env.development.local with:
-INTERCOM_API_SECRET=es2OvSafq_aUEZD3j4r1xuBCVTrtuhe5iR3NddTuZfs
+INTERCOM_API_SECRET=<set-in-protected-hosting-environment>
 
 # Start development server
 pnpm dev
@@ -258,7 +266,7 @@ app/page.tsx
 ## Version Info
 
 - **Last Updated:** July 2026
-- **Status:** Production Ready
+- **Status:** Refer to the dashboard rollout guide for verified development and current deployment prerequisites.
 - **Next.js:** v16
 - **React:** v19
 - **Tailwind:** v4

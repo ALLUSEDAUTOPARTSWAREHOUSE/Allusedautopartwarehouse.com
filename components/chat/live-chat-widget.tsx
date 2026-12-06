@@ -60,8 +60,8 @@ function ChatBody({ text }: { text: string }) {
 
 export function LiveChatWidget() {
   const pathname = usePathname()
-  const [open, setOpen] = useState(false)
-  const [tab, setTab] = useState<ChatTab>('chat')
+  const [open, setOpen] = useState(true)
+  const [tab, setTab] = useState<ChatTab>('quote')
   const [draft, setDraft] = useState('')
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -141,7 +141,7 @@ export function LiveChatWidget() {
           <header className="flex items-center justify-between gap-3 border-b border-border bg-primary px-4 py-3 text-primary-foreground">
             <div className="flex items-center gap-3">
               <img
-                src="/images/icon-chat-mechanic.jpg"
+                src="/images/chat-mechanic-avatar.jpg"
                 alt=""
                 width={48}
                 height={48}
@@ -314,7 +314,7 @@ export function LiveChatWidget() {
           <X className="size-8" />
         ) : (
           <img
-            src="/images/icon-chat-mechanic.jpg"
+            src="/images/chat-mechanic-avatar.jpg"
             alt=""
             width={112}
             height={112}

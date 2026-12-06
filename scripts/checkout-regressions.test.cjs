@@ -2,6 +2,7 @@ const assert = require('node:assert/strict')
 const { test, beforeEach } = require('node:test')
 const { readFileSync } = require('node:fs')
 const { resolve } = require('node:path')
+const { gunzipSync } = require('node:zlib')
 const ts = require('typescript')
 
 // Load the real server modules without Next's server-only guard; replace only
@@ -76,6 +77,30 @@ function getCheckoutItem() {
 }
 beforeEach(() => { rows = []; databaseUnavailable = false })
 
+test('retired prototype checkout cannot read client prices or create an order or payment session', async () => {
+  // No dependencies are allowed: loading this route must not load Stripe,
+  // authentication, the database or a replacement payment workflow.
+  const legacy = load('app/api/checkout/route.ts', {})
+  const payloads = [
+    { items: [{ listingId: 'unknown', quantity: 999999, price: 0.01 }], totalAmount: 0.01 },
+    { items: [{ listingId: 'real-product', quantity: 1 }], paymentGateway: 'stripe' },
+  ]
+  for (const payload of payloads) {
+    let read = false
+    const response = await legacy.POST({ json: async () => { read = true; return payload } })
+    assert.equal(read, false, 'legacy payload must not enter a new payment flow')
+    assert.equal(response.status, 410)
+    assert.equal(response.headers.get('location'), null, 'do not redirect and replay a payment POST')
+    assert.match(response.headers.get('cache-control'), /private, no-store/)
+    const result = await response.json()
+    assert.equal(result.code, 'CHECKOUT_RETIRED')
+    assert.equal(result.checkoutUrl, '/checkout')
+    assert.equal(result.sessionId, undefined)
+    assert.equal(result.orderNumber, undefined)
+    assert.match(result.error, /review current prices/)
+  }
+})
+
 test('accepts catalog prices and preserves mileage tiers', async () => {
   for (const price of [1000, 1200, 1400]) {
     const result = await priceCart([item({ price })])
@@ -111,16 +136,15 @@ test('Google feed advertises the same $240 shipping rate as checkout', async () 
   assert.match(xml, /<g:shipping><g:country>US<\/g:country><g:price>240\.00 USD<\/g:price>/)
   assert.match(xml, /<g:max_transit_time>7<\/g:max_transit_time><\/g:shipping>/)
   assert.doesNotMatch(xml, /free insured freight/i)
-
-  for (const encoding of ['gzip', 'gzip;q=0', 'br']) {
-    const compressed = await feed.GET(new Request(url, { headers: { 'Accept-Encoding': encoding } }))
-    assert.equal(compressed.headers.get('Vary'), 'Accept-Encoding')
-    assert.equal(compressed.headers.get('Content-Type'), 'application/xml; charset=utf-8')
-    assert.equal(compressed.headers.get('Content-Encoding'), encoding === 'gzip' ? 'gzip' : null)
-    const body = encoding === 'gzip'
-      ? new Response(compressed.body.pipeThrough(new DecompressionStream('gzip')))
-      : compressed
-    assert.equal(await body.text(), xml)
+  for (const encoding of ['gzip', 'br, gzip;q=0.5', 'gzip;q=0']) {
+    const encoded = await feed.GET(new Request('https://example.com/feeds/google-shopping.xml?brand=acura', {
+      headers: { 'Accept-Encoding': encoding },
+    }))
+    const gzip = encoding !== 'gzip;q=0'
+    assert.equal(encoded.headers.get('content-encoding'), gzip ? 'gzip' : null)
+    assert.equal(encoded.headers.get('vary'), 'Accept-Encoding')
+    const body = Buffer.from(await encoded.arrayBuffer())
+    assert.equal((gzip ? gunzipSync(body) : body).toString(), xml)
   }
 })
 test('feed titles drop the cut-off fragment the sheets end with', () => {

@@ -33,7 +33,7 @@ const REFRESH_MS = 60_000
 
 const fetcher = async (url: string): Promise<KpiResponse> => {
   const res = await fetch(url, { credentials: 'include', cache: 'no-store' })
-  if (res.status === 401) {
+  if (res.status === 401 || res.status === 403) {
     throw new Error('unauthorized')
   }
   if (!res.ok) throw new Error(`Failed to load KPIs: ${res.status}`)
@@ -61,6 +61,7 @@ export function AdminDashboardClient() {
       setData(await fetcher('/api/admin/kpis'))
       setError(null)
     } catch (err) {
+      if (err instanceof Error && err.message === 'unauthorized') setData(null)
       setError(err instanceof Error ? err : new Error(String(err)))
     } finally {
       setIsLoading(false)
@@ -80,10 +81,15 @@ export function AdminDashboardClient() {
     }
   }, [error, router])
 
+  const ordersAvailable = Boolean(data && !data.errors.some(item => item.section === 'Orders'))
+  const quotesAvailable = Boolean(data && !data.errors.some(item => item.section === 'Quote requests'))
+  const chartAvailable = Boolean(data && !data.errors.some(item => item.section === '14-day chart'))
+  const unavailableValue = data ? 'Unavailable' : '—'
+
   const alerts: FeedAlert[] = data
     ? [
         ...data.feed.alerts,
-        ...(data.actions.staleNewQuotes > 0
+        ...(quotesAvailable && data.actions.staleNewQuotes > 0
           ? [
               {
                 level: 'warning' as const,
@@ -91,7 +97,7 @@ export function AdminDashboardClient() {
               },
             ]
           : []),
-        ...(data.actions.stalePendingOrders > 0
+        ...(ordersAvailable && data.actions.stalePendingOrders > 0
           ? [
               {
                 level: 'warning' as const,
@@ -127,7 +133,7 @@ export function AdminDashboardClient() {
       {error && error.message !== 'unauthorized' && (
         <div role="alert" className="rounded-md border border-destructive/20 bg-destructive/10 px-4 py-3 text-sm text-destructive">
           The dashboard couldn't load ({error.message}). It retries every minute; Settings → System health shows what is
-          misconfigured.
+          misconfigured. Previously loaded figures may be stale; their source timestamp is unchanged.
         </div>
       )}
 
@@ -148,7 +154,7 @@ export function AdminDashboardClient() {
             ))}
           </ul>
           <p className="mt-2 text-xs text-muted-foreground">
-            Those cards show 0 until this is fixed.{' '}
+            Affected sections show Unavailable. Successfully read sections remain visible.{' '}
             <Link href="/admin/settings" className="text-primary hover:underline">
               Open System health
             </Link>
@@ -175,28 +181,28 @@ export function AdminDashboardClient() {
       <div role="group" aria-label="Sales" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           label="Paid revenue today"
-          value={data ? money(data.today.revenue) : '—'}
-          detail={data ? `${plural(data.today.orders, 'order')} placed today` : undefined}
+          value={ordersAvailable ? money(data!.today.revenue) : unavailableValue}
+          detail={ordersAvailable ? `${plural(data!.today.orders, 'order')} placed today` : undefined}
           icon={DollarSign}
         />
         <KpiCard
           label="Last 7 days"
-          value={data ? money(data.last7.revenue) : '—'}
-          detail={data ? `${plural(data.last7.orders, 'order')} · ${plural(data.last7.quotes, 'quote')}` : undefined}
+          value={ordersAvailable ? money(data!.last7.revenue) : unavailableValue}
+          detail={data ? `${ordersAvailable ? plural(data.last7.orders, 'order') : 'Orders unavailable'} · ${quotesAvailable ? plural(data.last7.quotes, 'quote') : 'Quotes unavailable'}` : undefined}
           icon={CalendarDays}
         />
         <KpiCard
           label="Last 30 days"
-          value={data ? money(data.last30.revenue) : '—'}
+          value={ordersAvailable ? money(data!.last30.revenue) : unavailableValue}
           detail={
-            data ? `Avg paid order ${data.last30.paidOrders ? money(data.last30.averageOrderValue) : '—'}` : undefined
+            ordersAvailable ? `Avg paid order ${data!.last30.paidOrders ? money(data!.last30.averageOrderValue) : '—'}` : undefined
           }
           icon={ShoppingCart}
         />
         <KpiCard
           label="Awaiting payment"
-          value={data ? money(data.awaitingPayment.amount) : '—'}
-          detail={data ? `${plural(data.awaitingPayment.orders, 'confirmed order')} not yet paid` : undefined}
+          value={ordersAvailable ? money(data!.awaitingPayment.amount) : unavailableValue}
+          detail={ordersAvailable ? `${plural(data!.awaitingPayment.orders, 'confirmed order')} not yet paid` : undefined}
           href="/admin/orders?status=confirmed"
           icon={Hourglass}
         />
@@ -205,16 +211,16 @@ export function AdminDashboardClient() {
       <div role="group" aria-label="Follow-up" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <KpiCard
           label="Quotes to call"
-          value={data ? count(data.actions.newQuotes) : '—'}
-          detail={data ? `${count(data.actions.openQuotes)} open · ${count(data.today.quotes)} new today` : undefined}
+          value={quotesAvailable ? count(data!.actions.newQuotes) : unavailableValue}
+          detail={quotesAvailable ? `${count(data!.actions.openQuotes)} open · ${count(data!.today.quotes)} new today` : undefined}
           href="/admin/quotes?status=new"
           icon={ClipboardList}
         />
         <KpiCard
           label="Orders to confirm"
-          value={data ? count(data.actions.pendingOrders + data.actions.reservedOrders) : '—'}
+          value={ordersAvailable ? count(data!.actions.pendingOrders + data!.actions.reservedOrders) : unavailableValue}
           detail={
-            data ? `${count(data.actions.pendingOrders)} pending · ${count(data.actions.reservedOrders)} reserved` : undefined
+            ordersAvailable ? `${count(data!.actions.pendingOrders)} pending · ${count(data!.actions.reservedOrders)} reserved` : undefined
           }
           href="/admin/orders?status=pending"
           icon={ShoppingCart}
@@ -222,7 +228,7 @@ export function AdminDashboardClient() {
         <KpiCard
           label="Quote win rate (30 days)"
           value={
-            data ? (data.last30.quoteWinRate === null ? '—' : `${Math.round(data.last30.quoteWinRate * 100)}%`) : '—'
+            quotesAvailable ? (data!.last30.quoteWinRate === null ? '—' : `${Math.round(data!.last30.quoteWinRate * 100)}%`) : unavailableValue
           }
           detail="Won ÷ (won + lost)"
           icon={Trophy}
@@ -247,7 +253,7 @@ export function AdminDashboardClient() {
           <h2 id="trend-heading" className="mb-4 text-lg font-semibold text-foreground">
             Last 14 days
           </h2>
-          {data ? <DailyChart daily={data.daily} /> : <p className="text-sm text-muted-foreground">Loading…</p>}
+          {chartAvailable ? <DailyChart daily={data!.daily} /> : <p className="text-sm text-muted-foreground">{data || !isLoading ? 'Daily chart unavailable.' : 'Loading…'}</p>}
         </section>
 
         <section aria-labelledby="makes-heading" className="rounded-lg border border-border bg-card p-5">
@@ -255,15 +261,16 @@ export function AdminDashboardClient() {
             Most requested makes
           </h2>
           <p className="mb-4 text-xs text-muted-foreground">Quote requests, last 30 days</p>
-          {data && data.topMakes.length === 0 && <p className="text-sm text-muted-foreground">No quote requests yet.</p>}
+          {quotesAvailable && data!.topMakes.length === 0 && <p className="text-sm text-muted-foreground">No quote requests yet.</p>}
+          {data && !quotesAvailable ? <p className="text-sm text-muted-foreground">Quote request data is unavailable.</p> : null}
           <ul className="space-y-2 text-sm">
-            {data?.topMakes.map((m) => (
+            {quotesAvailable && data!.topMakes.map((m) => (
               <li key={m.make} className="flex items-center gap-3">
                 <span className="w-24 shrink-0 truncate text-foreground">{m.make}</span>
                 <span className="h-2 flex-1 rounded-full bg-muted" aria-hidden="true">
                   <span
                     className="block h-2 rounded-full bg-primary"
-                    style={{ width: `${(m.count / data.topMakes[0].count) * 100}%` }}
+                    style={{ width: `${(m.count / data!.topMakes[0].count) * 100}%` }}
                   />
                 </span>
                 <span className="w-8 text-right font-semibold tabular-nums text-foreground">{m.count}</span>
@@ -274,11 +281,11 @@ export function AdminDashboardClient() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <ListCard title="Recent orders" href="/admin/orders" linkLabel="All orders" empty="No orders yet." loading={!data}>
-          {data?.recentOrders.map((o) => (
+        <ListCard title="Recent orders" href="/admin/orders" linkLabel="All orders" empty="No orders yet." loading={!data && isLoading} unavailable={Boolean(data && !ordersAvailable) || (!data && !isLoading)}>
+          {ordersAvailable && data!.recentOrders.map((o) => (
             <Link
               key={o.id}
-              href={`/admin/orders?q=${encodeURIComponent(o.orderNumber)}`}
+              href={`/admin/orders?recordId=${encodeURIComponent(o.id)}`}
               className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 text-sm hover:bg-muted/40"
             >
               <span className="min-w-0">
@@ -300,12 +307,13 @@ export function AdminDashboardClient() {
           href="/admin/quotes"
           linkLabel="All quotes"
           empty="No quote requests yet."
-          loading={!data}
+          loading={!data && isLoading}
+          unavailable={Boolean(data && !quotesAvailable) || (!data && !isLoading)}
         >
-          {data?.recentQuotes.map((q) => (
+          {quotesAvailable && data!.recentQuotes.map((q) => (
             <Link
               key={q.id}
-              href={`/admin/quotes?q=${encodeURIComponent(q.name)}`}
+              href={`/admin/quotes?recordId=${encodeURIComponent(String(q.id))}`}
               className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-3 text-sm hover:bg-muted/40"
             >
               <span className="min-w-0">
@@ -327,9 +335,9 @@ export function AdminDashboardClient() {
           All time
         </h2>
         <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-3">
-          <Stat label="Paid revenue" value={data ? money(data.lifetime.revenue) : '—'} />
-          <Stat label="Orders" value={data ? count(data.lifetime.orders) : '—'} />
-          <Stat label="Quote requests" value={data ? count(data.lifetime.quotes) : '—'} />
+          <Stat label="Paid revenue" value={ordersAvailable ? money(data!.lifetime.revenue) : unavailableValue} />
+          <Stat label="Orders" value={ordersAvailable ? count(data!.lifetime.orders) : unavailableValue} />
+          <Stat label="Quote requests" value={ordersAvailable && quotesAvailable ? count(data!.lifetime.quotes) : unavailableValue} />
         </dl>
       </section>
     </div>
@@ -435,6 +443,7 @@ function ListCard({
   linkLabel,
   empty,
   loading,
+  unavailable = false,
   children,
 }: {
   title: string
@@ -442,6 +451,7 @@ function ListCard({
   linkLabel: string
   empty: string
   loading: boolean
+  unavailable?: boolean
   children?: ReactNode
 }) {
   const hasRows = Children.count(children) > 0
@@ -453,7 +463,9 @@ function ListCard({
           {linkLabel}
         </Link>
       </div>
-      {loading ? (
+      {unavailable ? (
+        <p className="py-3 text-sm text-muted-foreground">These records are unavailable. A successful empty result is not confirmed.</p>
+      ) : loading ? (
         <p className="py-3 text-sm text-muted-foreground">Loading…</p>
       ) : hasRows ? (
         <div className="divide-y divide-border">{children}</div>

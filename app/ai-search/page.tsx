@@ -7,9 +7,10 @@ import { SmartSearch } from "@/components/search/smart-search"
 import { VinSearchForm } from "@/components/vin/vin-search-form"
 import { VehicleDetails } from "@/components/vin/vehicle-details"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { DecodedVehicle } from '@/lib/vin-policy'
 
 export default function AiSearchPage() {
-  const [decodedVehicle, setDecodedVehicle] = useState<any>(null)
+  const [decodedVehicle, setDecodedVehicle] = useState<DecodedVehicle | null>(null)
 
   return (
     <>
@@ -22,7 +23,7 @@ export default function AiSearchPage() {
               Smart Parts Search
             </h1>
             <p className="text-lg text-foreground/70">
-              Find the exact parts you need using AI or your vehicle VIN
+              Search for candidate parts or look up manufacturer-reported vehicle details by VIN
             </p>
           </div>
 
