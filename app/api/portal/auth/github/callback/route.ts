@@ -8,7 +8,7 @@ import { STAFF_COOKIE } from '@/lib/staff-auth'
 
 export const runtime = 'nodejs'
 const STATE_COOKIE = 'auapw_github_oauth_state'
-const FALLBACK_ORIGIN = 'https://www.allusedautopartswarehouse.com'
+const FALLBACK_ORIGIN = 'https://auapw.com'
 
 function safeStateMatch(expected: string, supplied: string): boolean {
   const left = Buffer.from(expected)
