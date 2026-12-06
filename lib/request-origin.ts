@@ -8,6 +8,8 @@ export function isTrustedRequestOrigin(request: Request): boolean {
       requestOrigin,
       'https://allusedautopartswarehouse.com',
       'https://www.allusedautopartswarehouse.com',
+      'https://auapw.com',
+      'https://www.auapw.com',
       process.env.AUAPW_PUBLIC_URL,
       process.env.BETTER_AUTH_URL,
       process.env.V0_RUNTIME_URL,

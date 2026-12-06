@@ -43,7 +43,7 @@ for (const file of files) {
     assert.equal(product.salesMode, isQuote ? 'quote' : 'buy_now', `${brand}/${slug}: sales mode`)
     assert.equal(product.name, row['Product Name'].trim(), `${brand}/${slug}: name`)
     for (const [field, column] of [['imageUrl', 'Image URL'], ['productUrl', 'Product URL']]) {
-      const expectedUrl = row[column] ? String(row[column]).replace(/^https?:\/\/(?:www\.)?auapw\.com(?=\/|[?#]|$)/i, 'https://www.allusedautopartswarehouse.com') : undefined
+      const expectedUrl = row[column] ? String(row[column]).replace(/^https?:\/\/(?:www\.)?auapw\.com(?=\/|[?#]|$)/i, 'https://auapw.com') : undefined
       assert.equal(product[field], expectedUrl, `${brand}/${slug}: normalized ${field}`)
       assert.ok(!/^https?:\/\/(?:www\.)?auapw\.com(?:\/|[?#]|$)/i.test(product[field] ?? ''), `${brand}/${slug}: legacy domain`)
     }

@@ -216,8 +216,8 @@ InvoiceEmail.PreviewProps = {
     {
       name: "2015-2017 Ford F-150 5.0 Engine",
       brand: "Ford",
-      logoUrl: "https://allusedautopartswarehouse.com/logos/ford.png",
-      href: "https://allusedautopartswarehouse.com/parts",
+      logoUrl: "https://auapw.com/logos/ford.png",
+      href: "https://auapw.com/parts",
       quantity: 1,
       unitPrice: 1845,
       lineTotal: 1845,
@@ -227,7 +227,7 @@ InvoiceEmail.PreviewProps = {
   shippingCost: 240,
   tax: 0,
   totalAmount: 2085,
-  ctaUrl: "https://allusedautopartswarehouse.com/invoice/AUAPW-10482",
+  ctaUrl: "https://auapw.com/invoice/AUAPW-10482",
   ctaLabel: "View branded invoice",
   terms: [
     {

@@ -97,6 +97,6 @@ StaffAlertEmail.PreviewProps = {
     { label: "Name", value: "Jordan Hale" },
     { label: "Phone", value: "1-888-887-4199" },
   ],
-  ctaUrl: "https://allusedautopartswarehouse.com/admin/quotes",
+  ctaUrl: "https://auapw.com/admin/quotes",
   siteUrl: EMAIL_BRAND.siteUrl,
 } satisfies StaffAlertEmailProps

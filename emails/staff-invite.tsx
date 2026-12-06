@@ -41,7 +41,7 @@ export default function StaffInviteEmail({
 
 StaffInviteEmail.PreviewProps = {
   name: "Alex Rivera",
-  inviteUrl: "https://allusedautopartswarehouse.com/admin/login",
+  inviteUrl: "https://auapw.com/admin/login",
   expiresHours: 72,
   siteUrl: EMAIL_BRAND.siteUrl,
 } satisfies StaffInviteEmailProps

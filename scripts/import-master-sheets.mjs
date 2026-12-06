@@ -77,7 +77,7 @@ function slugFromUrl(url, fallback) {
 
 function normalizeWebsiteUrl(value) {
   if (!value) return undefined
-  return String(value).replace(/^https?:\/\/(?:www\.)?auapw\.com(?=\/|[?#]|$)/i, 'https://www.allusedautopartswarehouse.com')
+  return String(value).replace(/^https?:\/\/(?:www\.)?auapw\.com(?=\/|[?#]|$)/i, 'https://auapw.com')
 }
 
 const round = (n) => Math.round(n)
