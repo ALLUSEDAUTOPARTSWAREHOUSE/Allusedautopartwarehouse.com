@@ -32,7 +32,7 @@ interface PageProps {
   params: Promise<{ brand: string; slug: string }>
 }
 
-const SITE_URL = 'https://auapw.com'
+const SITE_URL = 'https://www.allusedautopartswarehouse.com'
 const WARRANTY = '90 Days'
 const SHIPPING = SHIPPING_POLICY.label
 

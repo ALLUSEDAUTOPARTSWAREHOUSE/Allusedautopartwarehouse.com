@@ -70,6 +70,6 @@ QuoteReceivedEmail.PreviewProps = {
   option: "Used",
   submittedAt: "2026-04-12T15:04:00.000Z",
   productName: "2015-2017 Ford F-150 5.0 Engine",
-  productUrl: "https://auapw.com/parts",
+  productUrl: "https://allusedautopartswarehouse.com/parts",
   siteUrl: EMAIL_BRAND.siteUrl,
 } satisfies QuoteReceivedEmailProps

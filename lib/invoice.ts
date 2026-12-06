@@ -10,7 +10,7 @@ export const INVOICE_COMPANY = {
   addressLines: ["508 S Elm St, Ste 104", "Denton, TX 76201", "United States"],
   phone: PHONE_DISPLAY,
   email: "support@allusedautopartswarehouse.com",
-  website: "auapw.com",
+  website: "www.allusedautopartswarehouse.com",
   logoPath: "/auapw-logo.png",
 } as const
 

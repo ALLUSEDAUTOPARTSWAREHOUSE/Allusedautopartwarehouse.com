@@ -117,7 +117,7 @@ export default function CheckoutPage() {
   }, [])
 
   // Supports Google Merchant Center's "Checkout URL" deep link
-  // (e.g. https://auapw.com/checkout?item_id={id})
+  // (e.g. https://www.allusedautopartswarehouse.com/checkout?item_id={id})
   // so ads can take a shopper straight into checkout with the item preloaded.
   useEffect(() => {
     const itemId = new URLSearchParams(window.location.search).get('item_id')

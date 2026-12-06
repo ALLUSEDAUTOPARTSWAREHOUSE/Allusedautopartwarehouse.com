@@ -85,13 +85,13 @@ try {
   }
   if (!ready) throw new Error('The Next.js and Eve production servers did not become ready. Inspect the runtime smoke server log.')
   report.results = await Promise.all([
-    { path: '/robots.txt', expected: 200, includes: ['Allow: /api/product-image/', 'Sitemap: https://auapw.com/sitemap.xml'], excludes: ['Disallow: /admin', 'Disallow: /staff', 'Disallow: /account'] },
-    { path: '/sitemap.xml', expected: 200, includes: ['https://auapw.com/parts-guides'], excludes: ['/admin', '/staff', '/account', '/brands/acura/'] },
+    { path: '/robots.txt', expected: 200, includes: ['Allow: /api/product-image/', 'Sitemap: https://www.allusedautopartswarehouse.com/sitemap.xml'], excludes: ['Disallow: /admin', 'Disallow: /staff', 'Disallow: /account'] },
+    { path: '/sitemap.xml', expected: 200, includes: ['https://www.allusedautopartswarehouse.com/parts-guides'], excludes: ['/admin', '/staff', '/account', '/brands/acura/'] },
     { path: '/sitemaps/not-a-brand', expected: 404 },
     { path: '/sitemaps/acura?page=0', expected: 400 },
     { path: '/api/chat/parts', expected: hasDatabase ? 200 : 503, includes: [hasDatabase ? '"source":"published_catalog"' : '"code":"CATALOG_UNAVAILABLE"'], excludes: hasDatabase ? [] : ['"hits"', '"popular"'] },
-    { path: '/about', expected: 200, canonical: 'https://auapw.com/about' },
-    { path: '/used-engines', expected: 200, canonical: 'https://auapw.com/used-engines' },
+    { path: '/about', expected: 200, canonical: 'https://www.allusedautopartswarehouse.com/about' },
+    { path: '/used-engines', expected: 200, canonical: 'https://www.allusedautopartswarehouse.com/used-engines' },
     { path: '/account/login', expected: 200, noindex: true },
     { path: '/sign-in', expected: 200, noindex: true },
     { path: '/sign-up', expected: 200, noindex: true },
