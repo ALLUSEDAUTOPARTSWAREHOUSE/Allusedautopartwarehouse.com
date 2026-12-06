@@ -123,8 +123,9 @@ provider configuration. Existing Trustpilot public links work without enabling
 a review-content API feed. No successful authenticated provider delivery is
 claimed.
 
-The implementation and this receipt remain on the existing PR #310 branch;
-no pull request was merged.
+This release was deployed from the PR #310 branch while that PR was still
+open. PR #310 was merged into `main` later, on November 29, 2026 at 04:27:57
+IST, as merge commit `315b2fc67518492cca1b7dec289242d73b1c6352`.
 
 The machine-readable evidence is
 [`release-20261129-cloudflare.json`](../tools/auapw-operations-worker/release-20261129-cloudflare.json).
