@@ -1,3 +1,4 @@
+import { deskTick, deskView, deskAction, deskAlerts, staffMessages, receiveDeskEmail } from './operations-desk.js';
 import { clerkSession } from './clerk-auth.js';
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
@@ -15,7 +16,7 @@ import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAv
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 
-export const BUILD = '2026.11.29-cloudflare.3';
+export const BUILD = '2026.11.30-communications.1';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',
@@ -98,6 +99,7 @@ async function settingsView(env,user){
 }
 async function handleApi(request,env,ctx,url){
  const path=url.pathname,headers=new Headers();
+ if(path==='/api/desk/inbound'&&request.method==='POST'){await receiveDeskEmail(env,request);return json({ok:true},200,headers);}
  if(path==='/api/review-links'&&request.method==='GET')return json(await getPublicReviewLinks(env),200,headers);
  if(path==='/api/session'&&request.method==='GET'){
   const auth=await authUser(env,request,headers);const c=csrf(request,headers);
@@ -115,6 +117,10 @@ async function handleApi(request,env,ctx,url){
  }
  const auth=await authUser(env,request,headers);if(!auth.user)return json({error:auth.setupRequired?'Required security setup is incomplete.':'Your session has expired. Please sign in.',setupRequired:!!auth.setupRequired,setupUrl:auth.setupRequired?'https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security':undefined},auth.setupRequired?403:401,headers);
  const user=auth.user;if(!['GET','HEAD'].includes(request.method))checkMutation(request);
+ if(path==='/api/staff-messages'&&['GET','POST'].includes(request.method))return json(await staffMessages(env,user,url.searchParams.get('peer')||'',request.method==='POST'?await body(request):null),200,headers);
+ if(path==='/api/desk'&&request.method==='GET')return json(await deskView(env,user),200,headers);
+ if(path==='/api/desk'&&request.method==='POST')return json(await deskAction(env,user,await body(request)),200,headers);
+ if(path==='/api/desk/alerts'&&request.method==='GET')return json(await deskAlerts(env,user),200,headers);
  if(path==='/api/work/team-presence'){requireRank(user,4);if(request.method!=='GET')return json({error:'Team presence is read-only.'},405,headers);return json(await getTeamPresence(env,user),200,headers);}
  if(path==='/api/work/availability'){
   if(request.method==='GET')return json(await getWorkAvailability(env,user),200,headers);
@@ -365,11 +371,18 @@ const worker = {
    return json({error:'Not found.'},404);
   }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
- async scheduled(controller,env,ctx){await scheduledRun(env);},
+ async scheduled(controller,env,ctx){
+  if(env.OPS_DESK_ENABLED==='true')await env.AI_QUEUE.send({kind:'operations-desk'});
+  await scheduledRun(env);
+ },
  async queue(batch,env,ctx){
   let aiEnabled;
   for(const [index,message] of batch.messages.entries()){
    if(index>0){message.retry({delaySeconds:60});continue;}
+   if(message.body?.kind==='operations-desk'){
+    try{await deskTick(env);message.ack();}catch{message.retry({delaySeconds:60});}
+    continue;
+   }
    if(message.body?.kind==='department-routing'){
     try{await assignAvailableHandoffs(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'department_routing_queue_retry'}));message.retry({delaySeconds:60});}
     continue;

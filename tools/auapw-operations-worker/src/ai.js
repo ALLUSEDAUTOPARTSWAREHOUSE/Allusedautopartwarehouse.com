@@ -10,6 +10,7 @@ export const TEAMS = Object.freeze([
   {key:'disputes',label:'Disputes AI',module:'disputes',modules:['disputes','orders','refunds','returns'],minRole:2,description:'Evidence timelines and internal case recommendations.'},
   {key:'orders',label:'Orders AI',module:'orders',modules:['orders','returns'],minRole:1,description:'Payment and fulfillment consistency checks and next steps.'},
   {key:'reputation',label:'Reputation AI',module:'tickets',modules:['tickets','contacts'],minRole:1,description:'Service-recovery and follow-up drafts from support history. Reviews are not connected.'},
+  {key:'catalog',label:'Product feed AI',module:'parts',modules:['parts'],minRole:2,description:'Check catalog readiness, missing fitment, stock, product identifiers and feed attributes.'},
   {key:'content',label:'Content AI',module:'parts',modules:['parts'],minRole:2,description:'Product copy drafts using verified catalog attributes.'}
 ]);
 
@@ -21,6 +22,7 @@ const TEAM_PROMPTS = {
   disputes:'Build a neutral chronology from provided timestamps, amounts, payment states, tracking, messages, and policy acceptance. Identify missing evidence and the next internal escalation. Draft a factual case summary, without deciding legal liability or inventing proof.',
   orders:'Compare recorded order, payment, fulfillment, tracking, and delivery states. Identify inconsistencies and missing evidence. Recommend an internal verification step. Do not infer payment success or delivery from an order state alone.',
   reputation:'Use the supplied support/contact record and verified service history to propose respectful service recovery and a follow-up draft. Review-platform data is not connected; do not claim to have read a public review or measured ratings. Never fabricate a review, incentive, customer experience, rating, resolved outcome, or contact.',
+  catalog:'Check the supplied product for missing identifiers, fitment, price, availability, condition and consistency. Suggest specific product corrections for the catalog owner. Never infer Merchant Center approval or publish changes.',
   content:'Draft product/help copy using verified attributes and provided approved policies only. Identify missing fitment, condition, mileage, warranty, stock, price, media, and shipping details. Never invent specifications, endorsements, guarantees, ratings, or testimonials. All copy is a draft.'
 };
 

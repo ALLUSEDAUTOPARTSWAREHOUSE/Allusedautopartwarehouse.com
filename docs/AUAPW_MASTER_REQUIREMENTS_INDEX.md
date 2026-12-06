@@ -35,6 +35,8 @@ Status: requirements baseline, not a deployment receipt. Applies to all admin an
 | SYS-02 | Responsive layouts and consistent navigation on every relevant portal route. |
 | SYS-03 | Server-side role/assignment checks, session and CSRF protection, audit integrity. |
 | SYS-04 | Build, regression tests, authenticated browser tests, deployment and live read-back before marking complete. |
+| COMMS-101 | Staff communications | Customer email, personal AI suggestions and a team message column with shared and individual conversations. |
+| DESK-101 | Department operations desk | Sales and support handoffs, reminders, shipment updates and owner reports. |
 
 ## Role and route coverage
 Admin and Manager: authorized business-wide operations and reporting; admin-only account and knowledge administration. Sales: assigned leads/orders, callbacks, notes, tags, assistant and communications. Buying and Support: assigned department tasks and permitted records, callbacks, notes, tags and assistant. Shared authenticated shell: notification center, audio settings, unread count and personal CRM navigation. Existing and manual records must use equivalent workflows. No broadening of customer data access merely to expose controls.
