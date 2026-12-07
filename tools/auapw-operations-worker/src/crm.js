@@ -188,6 +188,13 @@ export async function saveCommunicationSettings(env, user, input, { verifySessio
   ]));
 }
 
+/** Classifies a follow-up save for its history row: status changes win over due-date changes. */
+export function followupHistoryAction(before, after) {
+  if (!before) return 'created';
+  if (before.status !== after.status) return after.status === 'open' ? 'reopened' : after.status;
+  return before.due_at !== after.due_at ? 'rescheduled' : 'updated';
+}
+
 function taskInput(input) {
   if (!object(input) || !['create','update'].includes(input.action)) issue('Choose a follow-up create or update action.');
   const creating = input.action === 'create';
@@ -224,6 +231,7 @@ export async function mutateCrmFollowup(env, user, input, { verifySession } = {}
   const saved = followup(next), receipt = JSON.stringify({ requestId, followup: saved });
   await verifyActor(user, verifySession);
   const guard = assignmentGuard(user, module, recordId), matched = 'id=? AND revision=? AND last_request_id=?', matchValues = [id, nextRevision, requestId];
+  const historyAction = followupHistoryAction(existing, next);
   const change = creating ? env.OPS.prepare(`INSERT INTO ops_crm_followups(id,module,record_id,kind,title,note,due_at,status,revision,last_request_id,created_by,updated_by,created_at,updated_at)
     SELECT ?,?,?,?,?,?,?,?,1,?,?,?,?,? WHERE ${guard.sql}`).bind(id, module, recordId, next.kind, next.title, next.note, next.due_at, next.status, requestId, user.id, user.id, next.created_at, updatedAt, ...guard.values)
     : env.OPS.prepare(`UPDATE ops_crm_followups SET kind=?,title=?,note=?,due_at=?,status=?,revision=?,last_request_id=?,updated_by=?,updated_at=? WHERE id=? AND revision=? AND ${guard.sql}`)
@@ -234,12 +242,16 @@ export async function mutateCrmFollowup(env, user, input, { verifySession } = {}
       SELECT ?,?,'followup',?,?,?,?,?,? FROM ops_crm_followups WHERE ${matched}`).bind(requestId, user.id, id, module, recordId, digest, receipt, updatedAt, ...matchValues),
     env.OPS.prepare(`INSERT INTO events(id,actor_id,actor_name,actor_role,action,module,record_id,outcome,detail,created_at)
       SELECT ?,?,?,?,?,?,?,?,?,? FROM ops_crm_followups WHERE ${matched}`).bind('crm:' + requestId, user.id, String(user.name || 'Staff member').slice(0, 200), user.role, creating ? 'crm_followup_created' : 'crm_followup_updated', module, recordId, next.status, `Internal ${next.kind} follow-up ${creating ? 'created' : 'updated'}; revision ${nextRevision}. No customer communication was sent.`, updatedAt, ...matchValues),
+    env.OPS.prepare(`INSERT INTO ops_crm_followup_history(id,followup_id,module,record_id,action,from_due_at,to_due_at,from_status,to_status,timezone,revision,actor_id,actor_name,created_at)
+      SELECT ?,id,module,record_id,?,?,due_at,?,status,'',revision,?,?,? FROM ops_crm_followups WHERE ${matched}`)
+      .bind('f:' + requestId, historyAction, existing?.due_at ?? null, existing?.status ?? null, user.id, String(user.name || 'Staff member').slice(0, 200), updatedAt, ...matchValues),
   ]));
 }
 
-export async function getCrmWorkspace(env, user, { status = 'open', page = 1, period = 'all', now = Date.now() } = {}) {
+export async function getCrmWorkspace(env, user, { status = 'open', page = 1, period = 'all', tag = '', now = Date.now() } = {}) {
   actor(user);
   if (!['open','completed','cancelled','all'].includes(status)) issue('Choose open, completed, cancelled or all follow-ups.');
+  if (tag) tag = uuid(tag, 'tag');
   if (!Number.isSafeInteger(page) || page < 1 || page > 10000) issue('Choose a valid follow-up page.');
   let selected;
   try { selected = recordPeriod(period, now); } catch { issue('Choose All time, This month or Last month.'); }
@@ -248,6 +260,7 @@ export async function getCrmWorkspace(env, user, { status = 'open', page = 1, pe
   if (limited(user)) { clauses.push('s.assigned_to=?'); params.push(user.id); }
   if (status !== 'all') { clauses.push('f.status=?'); params.push(status); }
   if (selected.from) { clauses.push('julianday(f.due_at)>=julianday(?) AND julianday(f.due_at)<julianday(?)'); params.push(selected.from, selected.to); }
+  if (tag) { clauses.push('EXISTS(SELECT 1 FROM ops_crm_record_tags rt WHERE rt.module=f.module AND rt.record_id=f.record_id AND rt.tag_id=?)'); params.push(tag); }
   const where = clauses.length ? clauses.join(' AND ') : '1=1', from = 'ops_crm_followups f LEFT JOIN record_state s ON s.module=f.module AND s.record_id=f.record_id';
   let rows, total;
   const settings = await getCommunicationSettings(env, user);
@@ -265,5 +278,8 @@ export async function getCrmWorkspace(env, user, { status = 'open', page = 1, pe
     const versions = new Map(current.map(row => [row.id, row.revision]));
     if (rows.some(row => versions.get(row.id) !== row.revision)) issue('Your assigned follow-ups changed while the workspace was loading. Reload to see the current records.', 409, 'CRM_SCOPE_CHANGED');
   }
-  return { ok: true, storageReady: true, scope: limited(user) ? 'assigned_to_you' : 'business', asOf, period: { ...selected, dateField: 'due_at' }, followups: { rows: rows.map(row => followup(row, Date.parse(asOf))), total, page, pageSize }, settings };
+  return { ok: true, storageReady: true, scope: limited(user) ? 'assigned_to_you' : 'business', asOf, period: { ...selected, dateField: 'due_at' }, tag: tag || null, followups: { rows: rows.map(row => followup(row, Date.parse(asOf))), total, page, pageSize }, settings };
 }
+
+// Shared with crm-activity.js so tags, calls and callbacks use the same access, validation and receipt rules.
+export { issue, actor, storage, keys, text, uuid, revision, hash, all, first, verifyActor, limited, recordAccess, assignmentGuard, followup, moduleAndRecord };

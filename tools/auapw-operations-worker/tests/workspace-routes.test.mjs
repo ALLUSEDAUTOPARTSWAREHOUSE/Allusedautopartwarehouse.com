@@ -24,7 +24,7 @@ function fixture(t,user=SALES){
  const source=new DatabaseSync(':memory:'),ops=new DatabaseSync(':memory:');t.after(()=>{source.close();ops.close();});
  for(const [table,columns] of Object.entries(SOURCE_COLUMNS))source.exec(`CREATE TABLE "${table}" (${columns.map(column=>'"'+column.key+'" '+(column.sqlType||'TEXT')).join(',')})`);
  source.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)');
- for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','collaboration-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+ for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','crm-activity-schema.sql','collaboration-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
  const queries=[],queued=[],state={afterRead:null,onAuth:null,authCalls:0,modelCalls:0},pending=[];
  const created=new Date((Date.parse(reportingPeriods().current.from)+Date.now())/2).toISOString();
  function insert(table,row){const fields=Object.keys(row);source.prepare(`INSERT INTO "${table}" (${fields.map(field=>'"'+field+'"').join(',')}) VALUES(${fields.map(()=>'?').join(',')})`).run(...Object.values(row));}
@@ -43,15 +43,15 @@ function fixture(t,user=SALES){
 test('all new workspace read and mutation routes require current staff authentication and security setup',async t=>{
  for(const blocked of [{user:null},{user:{...SALES,role:'customer'}},{user:SALES,mustChangePassword:true},{user:SALES,mustEnrolTotp:true}]){
   const f=fixture(t);f.setSession(blocked);
-  for(const path of ['/api/dashboard/metrics','/api/work/availability','/api/work/team-presence','/api/crm','/api/crm/settings','/api/collaboration/departments','/api/collaboration/queues','/api/collaboration/records/leads/own-lead'])assert.ok([401,403].includes((await f.call(path)).response.status));
-  for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions'])assert.ok([401,403].includes((await f.call(path,{method:'POST',body:{}})).response.status));
+  for(const path of ['/api/dashboard/metrics','/api/work/availability','/api/work/team-presence','/api/crm','/api/crm/settings','/api/crm/tags','/api/crm/records/leads/own-lead','/api/collaboration/departments','/api/collaboration/queues','/api/collaboration/records/leads/own-lead'])assert.ok([401,403].includes((await f.call(path)).response.status));
+  for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/crm/activity','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions'])assert.ok([401,403].includes((await f.call(path,{method:'POST',body:{}})).response.status));
   assert.equal(f.queries.length,0);
  }
 });
 
 test('workspace writes reject foreign origins, missing CSRF, invalid content types and foreign actor fields',async t=>{
  const f=fixture(t,ADMIN);
- for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions']){
+ for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/crm/activity','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions']){
   assert.equal((await f.call(path,{method:'POST',body:{},origin:'https://foreign.example'})).response.status,403);
   assert.equal((await f.call(path,{method:'POST',body:{},csrf:false})).response.status,403);
   assert.equal((await f.call(path,{method:'POST',body:{},contentType:'text/plain'})).response.status,415);
@@ -137,6 +137,33 @@ test('CRM settings and receipts remain personal and follow-ups transfer only wit
  assert.equal((await f.call('/api/crm/followups',{method:'POST',body:taskInput({recordId:'other-lead'})})).response.status,403);
  f.assign('leads','own-lead',OTHER.id);assert.equal((await f.call('/api/crm')).data.followups.rows.length,0);assert.equal((await f.call('/api/crm/requests/'+input.requestId)).response.status,403);
  f.setSession({user:OTHER});assert.equal((await f.call('/api/crm')).data.followups.rows.length,1);assert.equal((await f.call('/api/crm/settings')).data.preferences.signature,'');assert.equal((await f.call('/api/crm/requests/'+settings.requestId)).response.status,404);
+});
+
+test('CRM activity routes tag, log calls with callbacks, snooze and filter only within current record access',async t=>{
+ const f=fixture(t),tagRequest={action:'tag_add',requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',label:'Hot lead'};
+ const tagged=await f.call('/api/crm/activity',{method:'POST',body:tagRequest});assert.equal(tagged.response.status,200);assert.equal(tagged.data.tags[0].label,'Hot lead');
+ assert.equal((await f.call('/api/crm/activity',{method:'POST',body:tagRequest})).data.duplicate,true);
+ const logged=await f.call('/api/crm/activity',{method:'POST',body:{action:'call_log',requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',disposition:'callback',note:'Asked for a call tomorrow',callback:{preset:'tomorrow',timezone:'America/Chicago'}}});
+ assert.equal(logged.response.status,200);assert.equal(logged.data.callback.kind,'call');assert.equal(logged.data.schedule.timezone,'America/Chicago');
+ const snoozed=await f.call('/api/crm/activity',{method:'POST',body:{action:'followup_snooze',requestId:crypto.randomUUID(),id:logged.data.callback.id,expectedRevision:1,schedule:{preset:'m60',timezone:'America/Chicago'}}});
+ assert.equal(snoozed.response.status,200);assert.equal(snoozed.data.followup.revision,2);
+ const record=await f.call('/api/crm/records/leads/own-lead');assert.equal(record.response.status,200);assert.deepEqual(record.data.followupHistory.map(row=>row.action).sort(),['created','snoozed']);assert.equal(record.data.calls[0].disposition,'callback');
+ assert.equal((await f.call('/api/crm?status=open&tag='+tagged.data.tag.id)).data.followups.rows.length,1);
+ assert.equal((await f.call('/api/crm/tags')).data.tags[0].records,1);
+ assert.equal((await f.call('/api/crm/activity/requests/'+tagRequest.requestId)).data.tag.label,'Hot lead');
+ assert.equal((await f.call('/api/crm/records/leads/other-lead')).response.status,403);
+ assert.equal((await f.call('/api/crm/activity',{method:'POST',body:{...tagRequest,requestId:crypto.randomUUID(),recordId:'other-lead'}})).response.status,403);
+ assert.equal((await f.call('/api/crm/records/leads/own-lead',{method:'POST',body:{}})).response.status,405);
+ const failed=await f.call('/api/crm/activity',{method:'POST',body:{action:'call_log',requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',disposition:'callback',note:''}});
+ assert.equal(failed.response.status,400);assert.match(failed.data.error,/Schedule the requested callback/);
+ f.assign('leads','own-lead',OTHER.id);assert.equal((await f.call('/api/crm/activity/requests/'+tagRequest.requestId)).response.status,403);
+ assert.equal(f.state.modelCalls,0);assert.equal(f.queued.length,0);
+});
+
+test('CRM activity saves revalidate the live session before writing',async t=>{
+ const f=fixture(t);f.state.onAuth=number=>{if(number===2)f.setSession({user:OTHER});};
+ const result=await f.call('/api/crm/activity',{method:'POST',body:{action:'tag_add',requestId:crypto.randomUUID(),module:'leads',recordId:'own-lead',label:'Hot lead'}});
+ assert.equal(result.response.status,403);assert.equal(f.ops.prepare('SELECT count(*) AS n FROM ops_crm_tags').get().n+f.ops.prepare('SELECT count(*) AS n FROM ops_crm_record_tags').get().n,0);
 });
 
 test('CRM mutation routes use live session revalidation and never send a customer message',async t=>{

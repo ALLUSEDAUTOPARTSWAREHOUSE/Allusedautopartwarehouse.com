@@ -14,6 +14,7 @@ import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessa
 import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } from './dashboard-metrics.js';
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
+import { getCrmRecordActivity, mutateCrmActivity, getCrmActivityRequest, listCrmTags } from './crm-activity.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 
 export const BUILD = '2026.11.30-communications.1';
@@ -69,7 +70,7 @@ async function settingsView(env,user){
   probeSchema(env.OPS,{portal_chat_threads:['id','owner_id','owner_role','authentication_mode','provider','context_module','context_record_id'],portal_chat_turns:['request_id','thread_id','status','result_json','sources_json','context_version']}),
   probeSchema(env.OPS,{ops_order_costs:['order_id','purchase_cents','shipping_cents','other_cents','revision'],ops_order_cost_events:['request_id','actor_id','payload_hash','receipt_json']}),
   probeSchema(env.OPS,{ops_work_routing_config:['id','enabled','activated_at'],ops_work_availability:['user_id','available','revision','lease_expires_at'],ops_work_availability_requests:['request_id','actor_id','receipt_json'],ops_work_assignments:['id','record_id','assigned_to','sequence'],ops_work_routing_cursors:['stream','after_jd','after_id','revision','cycle_until'],ops_staff_presence:['user_id','user_role','heartbeat_at','lease_expires_at'],ops_department_members:['user_id','department']}),
-  probeSchema(env.OPS,{ops_crm_followups:['id','module','record_id','due_at','status','revision'],ops_communication_preferences:['user_id','preferences_json','revision'],ops_crm_requests:['request_id','actor_id','payload_hash','receipt_json']}),
+  probeSchema(env.OPS,{ops_crm_followups:['id','module','record_id','due_at','status','revision'],ops_communication_preferences:['user_id','preferences_json','revision'],ops_crm_requests:['request_id','actor_id','payload_hash','receipt_json'],ops_crm_tags:['id','label','label_key'],ops_crm_record_tags:['module','record_id','tag_id'],ops_crm_calls:['id','disposition','callback_id'],ops_crm_followup_history:['id','followup_id','action','timezone'],ops_crm_activity_requests:['request_id','actor_id','payload_hash','receipt_json']}),
   probeSchema(env.OPS,{ops_department_config:['id','revision','last_sequence'],ops_department_members:['user_id','department','last_assigned_sequence'],ops_deal_handoffs:['id','module','record_id','department','assigned_to','revision'],ops_record_attribution:['module','record_id','platform','revision'],ops_record_messages:['id','module','record_id','body','request_id'],ops_collaboration_requests:['request_id','actor_id','kind','payload_hash','response_json']})
  ]);
  const ready=result=>result.status==='fulfilled'&&result.value.ready===true;
@@ -89,7 +90,7 @@ async function settingsView(env,user){
    integration('Personal assistant conversations',ready(chat),'Private conversation and request-recovery storage is ready.','Conversation storage is unavailable. Apply or repair its reviewed operations schema.'),
    integration('Monthly order margin',ready(costs),'Actual order-cost and revision storage is ready. Unknown costs remain excluded from margin.','Actual-cost storage is unavailable. Revenue and order counts retain their separate availability.'),
    integration('Work availability and assignment',ready(routing),'Availability, presence and assignment history storage is ready. Individual Sales and Staff can opt in from their dashboard.','Availability and automatic assignment storage is unavailable.'),
-   integration('CRM follow-ups and preferences',ready(crm),'Record-bound follow-ups and personal communication preferences are ready. Open My CRM or Calls & email.','CRM follow-up and communication preference storage is unavailable.'),
+   integration('CRM follow-ups and preferences',ready(crm),'Record-bound follow-ups, tags, call outcomes, callbacks and personal communication preferences are ready. Open My CRM or Calls & email.','CRM follow-up and communication preference storage is unavailable.'),
    integration('Buying, Support & internal conversations',ready(collaboration),'Department queues, current membership, record messages and source-attribution storage are ready.','Team-work storage is unavailable. Apply or repair the reviewed collaboration schema.'),
    {name:'JustCall dialer',status:'setup available',detail:'Calls & email opens the official JustCall dialer for a user-reviewed number. Sign in to JustCall to place the call. Call-history API sync is not connected.',lastChecked:checkedAt},
    {name:'Email workspace',status:'setup available',detail:'Choose System email, Gmail or Outlook and save your signature in Calls & email. Drafting and app handoff are available; inbox sync and server-side sending are not connected.',lastChecked:checkedAt},
@@ -157,7 +158,17 @@ async function handleApi(request,env,ctx,url){
  }
  const collaborationReceipt=path.match(/^\/api\/collaboration\/requests\/([a-f0-9-]+)$/i);
  if(collaborationReceipt){if(request.method!=='GET')return json({error:'Collaboration receipts are read-only.'},405,headers);return json(await getCollaborationReceipt(env,user,collaborationReceipt[1]),200,headers);}
- if(path==='/api/crm'&&request.method==='GET')return json(await getCrmWorkspace(env,user,{status:url.searchParams.get('status')||'open',period:url.searchParams.get('period')||'all',page:Number(url.searchParams.get('page'))||1}),200,headers);
+ if(path==='/api/crm'&&request.method==='GET')return json(await getCrmWorkspace(env,user,{status:url.searchParams.get('status')||'open',period:url.searchParams.get('period')||'all',tag:url.searchParams.get('tag')||'',page:Number(url.searchParams.get('page'))||1}),200,headers);
+ if(path==='/api/crm/tags'){if(request.method!=='GET')return json({error:'Add or remove tags from a lead or order.'},405,headers);return json(await listCrmTags(env,user),200,headers);}
+ const crmRecordActivity=path.match(/^\/api\/crm\/records\/(leads|orders)\/([^/]+)$/);
+ if(crmRecordActivity){if(request.method!=='GET')return json({error:'CRM record activity reads use GET.'},405,headers);let id;try{id=decodeURIComponent(crmRecordActivity[2]);}catch{fail('Choose a valid record reference.');}return json(await getCrmRecordActivity(env,user,crmRecordActivity[1],id),200,headers);}
+ if(path==='/api/crm/activity'){
+  if(request.method!=='POST')return json({error:'Use the CRM record panel to save tags, calls and callbacks.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON CRM activity request.',415);
+  return json(await mutateCrmActivity(env,user,await body(request,16384),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ const crmActivityReceipt=path.match(/^\/api\/crm\/activity\/requests\/([a-f0-9-]+)$/i);
+ if(crmActivityReceipt){if(request.method!=='GET')return json({error:'CRM receipts are read-only.'},405,headers);return json(await getCrmActivityRequest(env,user,crmActivityReceipt[1]),200,headers);}
  if(path==='/api/crm/settings'){
   if(request.method==='GET')return json(await getCommunicationSettings(env,user),200,headers);
   if(request.method!=='POST')return json({error:'Use Calls & email to save your communication preferences.'},405,headers);

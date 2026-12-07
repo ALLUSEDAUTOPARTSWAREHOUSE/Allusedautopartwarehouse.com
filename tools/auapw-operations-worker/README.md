@@ -371,6 +371,21 @@ Staff entries are durable operations records mixed into the normal search, colum
 
 Manual orders start **New / Unpaid** in USD. The server validates line items and calculates all totals in cents. These entries do not execute the storefront's customer checkout, reserve stock, collect payment or create a storefront customer-portal order. Workflow outcomes, notes and assignment remain separate from the original business fields. Missing manual storage is reported as incomplete totals, never silently represented as an empty queue.
 
+## CRM tags, call outcomes and callbacks
+
+This adds requirements CRM-03 to CRM-06 to My CRM. Apply `crm-activity-schema.sql` to the existing **OPS** database after `crm-schema.sql` and **before** deploying this Worker build. Saving a follow-up now also writes a history row, so follow-up saves fail with a storage error until the schema exists. The migration is additive; do not run it against READ.
+
+Open a lead or order and choose **Log call** or **Tags & history**. On My CRM, each follow-up has **Snooze & history**. The panel covers:
+
+- **Tags (CRM-03).** Add an existing tag or type a new one (1–40 characters; names are matched without regard to case or repeated spaces). Remove a tag with its ×. My CRM filters follow-ups by tag, and `/api/crm/tags` lists tags with record counts. Sales and Staff counts cover only their currently assigned records. The tag list holds at most 200 tags. Every add and remove is kept in the record's history and written to `events`.
+- **Call outcomes (CRM-04).** Record answered, left voicemail, no answer, callback requested, interested, quote, not interested, wrong number or closed, with conversation notes up to 4,000 characters. Recording an outcome does not place, log or sync a call with JustCall. CRM-07 still needs JustCall credentials.
+- **Callbacks (CRM-05).** Schedule in 15, 30, 60 or 120 minutes, tomorrow at 10:00, or at a custom local date and time. Every schedule names an explicit IANA timezone; the server converts it to UTC, and rejects local times skipped by a daylight-saving change. "Callback requested" requires a callback time, and any other outcome may add one. The callback becomes an open **call** follow-up linked to the call.
+- **Snooze, reschedule, complete, cancel (CRM-06).** Snooze accepts the minute presets or tomorrow. Reschedule also accepts a custom time. Complete, cancel and reopen use the existing follow-up endpoint. Each change bumps the follow-up revision and adds a history row with the previous and new due date and the timezone used.
+
+Access follows the existing CRM rules. Sales and Staff can read and change activity only on records currently assigned to them, and the assignment is checked again inside each write. Managers and admins work across the business. Each write is one D1 batch of at most five statements, with a request UUID receipt: repeating a request returns the original result, and reusing a UUID for different input is refused. Routes: `GET /api/crm/records/{leads|orders}/{id}`, `POST /api/crm/activity`, `GET /api/crm/activity/requests/{requestId}`, `GET /api/crm/tags` and `GET /api/crm?tag={tagId}`.
+
+Not included: callback alarms and notifications (ALT-03), disposition reporting (ADM-03), JustCall call-history sync (CRM-07) and inbox sync (CRM-08).
+
 ## Reviews and customer links
 
 Apply `reviews-schema.sql`, then the idempotent `reviews-seed.sql`, to **OPS**. The seed restores only the Trustpilot listing, review link and public business identifier recovered from the previous deployed source. It records `system:source-recovery`, does not impersonate an owner confirmation and never overwrites a saved provider configuration. No review bodies or invented ratings are seeded.

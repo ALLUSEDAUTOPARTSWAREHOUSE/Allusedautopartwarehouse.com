@@ -17,12 +17,13 @@ function record(extra={}){return {id:recordId,name:'Fixture Customer',email:'cus
 function crmData(extra={}){return {ok:true,storageReady:true,scope:'assigned_to_you',asOf:'2026-11-28T20:00:00Z',period:{key:'all',dateField:'due_at'},followups:{rows:[followup()],total:1,page:1,pageSize:25},settings:settings(),...extra};}
 function taskReceipt(payload,extra={}){const row=followup({...Object.fromEntries(Object.entries(payload).filter(([key])=>['kind','title','note','dueAt','status'].includes(key))),revision:payload.expectedRevision+1});return {ok:true,requestId:payload.requestId,duplicate:false,followup:row,currentFollowup:row,...extra};}
 function settingsReceipt(payload,extra={}){const value=settings({revision:payload.expectedRevision+1,preferences:payload.preferences,updatedAt:'2026-11-28T20:01:00Z'});return {ok:true,requestId:payload.requestId,duplicate:false,settings:value,currentSettings:value,...extra};}
+function tagList(tags=[]){return {ok:true,scope:'assigned_to_you',tags};}
 function statusError(status,message='Fixture unavailable'){return Object.assign(new Error(message),{status});}
 function harness(responder){
   const nodes=new Map(),calls=[],navigations=[],notices=[],copies=[];
   const node=selector=>{if(!nodes.has(selector))nodes.set(selector,{innerHTML:'',textContent:'',value:'',dataset:{},remove(){this.removed=true;},focus(){this.focused=true;}});return nodes.get(selector);};
   const S={user:{id:'fixture-sales',email:'agent@example.invalid',role:'sales'},request:1,meta:{identityMode:'individual account'}};
-  const defaultReply=call=>call.path==='/api/crm/settings'?settings():call.path.startsWith('/api/crm?')?crmData():call.path.includes('?')?{rows:[record()],total:1}:{record:record()};
+  const defaultReply=call=>call.path==='/api/crm/tags'?tagList():call.path==='/api/crm/settings'?settings():call.path.startsWith('/api/crm?')?crmData():call.path.includes('?')?{rows:[record()],total:1}:{record:record()};
   let exported;
   const context=vm.createContext({S,Map,Set,Object,Array,JSON,Intl,Date,Number,URLSearchParams,crypto:{randomUUID},console,$:node,esc:escape,icon:key=>'<svg data-icon="'+escape(key)+'"></svg>',companyText:String,
     pageHeader:(title,description)=>'<h1>'+escape(title)+'</h1><p>'+escape(description)+'</p>',empty:(title,description)=>'<div class="empty">'+escape(title)+' '+escape(description)+'</div>',
@@ -30,7 +31,7 @@ function harness(responder){
     navigate:route=>navigations.push(route),toast:(message,isError)=>notices.push({message,isError}),navigator:{clipboard:{writeText:async text=>copies.push(text)}},
     api:async(path,options={})=>{const call={path,method:options.method||'GET',body:options.body?plain(options.body):undefined};calls.push(call);return responder?responder(call,calls.length):defaultReply(call);},
   });
-  vm.runInContext(source+'\nglobalThis.crm={CRM,S,renderCrmWorkspace,clearCrmSession,pauseCrmView,pauseCrmModal,crmRecordActions,handleCrmRecordAction,openCrmFollowup,crmSaveFollowup,crmQuickStatus,crmSaveSettings,crmCheckRequest,crmRetryRequest,crmReviewRejected,crmDueUtc,crmDueInput,crmPhone,crmDialerLink,crmMailto,crmEmailPreview,crmRenderEmail,crmReceipt,crmPreferences};',context);
+  vm.runInContext(source+'\nglobalThis.crm={CRM,S,renderCrmWorkspace,clearCrmSession,pauseCrmView,pauseCrmModal,crmRecordActions,handleCrmRecordAction,openCrmFollowup,crmSaveFollowup,crmQuickStatus,crmSaveSettings,crmCheckRequest,crmRetryRequest,crmReviewRejected,crmDueUtc,crmDueInput,crmPhone,crmDialerLink,crmMailto,crmEmailPreview,crmRenderEmail,crmReceipt,crmPreferences,openCrmActivity,crmReadSchedule,crmActivityCheck};',context);
   exported=context.crm;return {...exported,node,calls,navigations,notices,copies};
 }
 function enterTask(h,values={title:'Email the fitment checklist',kind:'email',due:'2026-11-29T18:00',note:'Use confirmed vehicle information.',status:'open'}){for(const [key,value] of Object.entries(values))h.node('#crm-followup-'+key).value=value;}
@@ -38,7 +39,7 @@ function enterSettings(h,prefs=preferences()){for(const [key,id] of [['emailClie
 
 test('My CRM loads actual assigned records and persisted follow-ups with explicit mine scope and no writes',async()=>{
   const h=harness();await h.renderCrmWorkspace({view:'home',params:new URLSearchParams({period:'this_month',status:'open'}),requestId:1});
-  assert.equal(h.calls.length,3);assert.ok(h.calls.some(call=>call.path==='/api/records/leads?scope=mine&period=this_month&page=1&pageSize=25'));assert.ok(h.calls.some(call=>call.path==='/api/records/orders?scope=mine&period=this_month&page=1&pageSize=25'));
+  assert.equal(h.calls.length,4);assert.ok(h.calls.some(call=>call.path==='/api/crm/tags'));assert.ok(h.calls.some(call=>call.path==='/api/records/leads?scope=mine&period=this_month&page=1&pageSize=25'));assert.ok(h.calls.some(call=>call.path==='/api/records/orders?scope=mine&period=this_month&page=1&pageSize=25'));
   const html=h.node('#page').innerHTML;for(const text of ['My CRM','Your follow-ups','Call about fitment','Fixture Customer','Assigned leads','Overdue on this page','data-open-module="leads"','data-crm-action="call"','data-crm-action="followup"'])assert.ok(html.includes(text),text);
   assert.equal(h.calls.filter(call=>call.method==='POST').length,0);assert.match(html,/Follow-ups are filtered by their due date, including upcoming dates/);assert.match(css,/@media\(max-width:480px\)/);
 });
@@ -147,7 +148,7 @@ test('current assignment is rechecked before opening contact actions for limited
 
 test('closing a modal prevents a late record read from reopening it and does not disable the CRM page',async()=>{
   let complete;
-  const h=harness(call=>call.path==='/api/crm/settings'?settings():call.path.startsWith('/api/crm?')?crmData():call.path.includes('?')?{rows:[record()],total:1}:new Promise(resolve=>{complete=resolve;}));
+  const h=harness(call=>call.path==='/api/crm/tags'?tagList():call.path==='/api/crm/settings'?settings():call.path.startsWith('/api/crm?')?crmData():call.path.includes('?')?{rows:[record()],total:1}:new Promise(resolve=>{complete=resolve;}));
   await h.renderCrmWorkspace({view:'home'});const view=h.CRM.view,waiting=h.handleCrmRecordAction('call','leads',recordId);h.pauseCrmModal();h.node('#modal-host').innerHTML='<p>Closed dialog</p>';complete({record:record()});await waiting;
   assert.equal(h.CRM.view,view);assert.equal(h.node('#modal-host').innerHTML,'<p>Closed dialog</p>');h.node('#crm-filter-status').value='all';h.node('#crm-filter-period').value='last_month';h.node('#crm-filter-form').onsubmit({preventDefault(){}});assert.deepEqual(h.navigations,['crm/home?status=all&period=last_month&page=1']);
 });
@@ -168,4 +169,79 @@ test('permission loss during receipt recovery clears customer details, drafts an
 test('switching to a different workspace ignores late CRM page results',async()=>{
   let complete;
   const h=harness(call=>call.path==='/api/crm/settings'?new Promise(resolve=>{complete=resolve;}):settings());const waiting=h.renderCrmWorkspace({view:'settings'});h.pauseCrmView();h.S.request++;h.node('#page').innerHTML='<h1>Orders</h1>';complete(settings());await waiting;await flush();assert.equal(h.node('#page').innerHTML,'<h1>Orders</h1>');
+});
+
+const tagId='0b6f3c1e-5d2a-4c8e-9f10-2a3b4c5d6e7f',callId='3c1d2e4f-6a7b-4c8d-9e0f-1a2b3c4d5e6f',callbackId='5e4d3c2b-1a0f-4e9d-8c7b-6a5f4e3d2c1b';
+function activity(extra={}){return {ok:true,module:'leads',recordId,asOf:'2026-11-28T20:00:00Z',tags:[{id:tagId,label:'Hot lead'}],catalog:[{id:tagId,label:'Hot lead'}],calls:[{id:callId,disposition:'voicemail',dispositionLabel:'Left voicemail',note:'Left a message',callbackId:null,actorName:'Fixture Agent',createdAt:'2026-11-28T19:00:00Z'}],followups:[followup()],followupHistory:[{id:'f:x',followupId:taskId,action:'snoozed',fromDueAt:'2026-11-29T12:00:00.000Z',toDueAt:'2026-11-29T12:30:00.000Z',fromStatus:'open',toStatus:'open',timezone:'America/New_York',revision:2,actorName:'Fixture Agent',createdAt:'2026-11-28T19:30:00Z'}],tagHistory:[{id:'a:y',tagId,label:'Hot lead',action:'added',actorName:'Fixture Agent',createdAt:'2026-11-28T19:10:00Z'}],dispositions:[],schedulePresets:[],tomorrowHour:10,...extra};}
+const activityPath='/api/crm/records/leads/'+recordId;
+function click(h,selector,dataset){h.node('#crm-modal-workspace').onclick({target:{closest:wanted=>wanted===selector?{dataset}:null}});}
+
+test('record actions offer call logging and tags & history; the panel escapes stored text',async()=>{
+  const hostile='<img src=x onerror=alert(1)>',h=harness(call=>call.path===activityPath?activity({tags:[{id:tagId,label:'Hot lead'}],calls:[{...activity().calls[0],note:hostile}]}):settings());
+  assert.match(h.crmRecordActions('leads',record()),/data-crm-action="log"[\s\S]*data-crm-action="activity"/);
+  await h.handleCrmRecordAction('activity','leads',recordId);
+  const html=h.node('#modal-host').innerHTML;
+  for(const text of ['Record activity','Hot lead','Log a call','Callback requested','Snooze','Reschedule','Follow-up snoozed','America/New_York','No call, text or email is sent'])assert.ok(html.includes(text),text);
+  assert.doesNotMatch(html,/<img src=x/);assert.match(html,/&lt;img src=x/);assert.equal(h.calls.filter(call=>call.method==='POST').length,0);
+});
+
+test('a callback outcome needs a time; the custom time and timezone are sent and verified',async()=>{
+  let posted;
+  const h=harness(call=>{
+    if(call.method==='POST'){posted=call.body;const callback=followup({id:callbackId,dueAt:'2026-11-30T14:30:00.000Z'});return {ok:true,requestId:call.body.requestId,duplicate:false,action:'call_log',module:'leads',recordId,call:{id:callId,disposition:'callback',callbackId},callback,schedule:{preset:'custom',timezone:'America/New_York',dueAt:callback.dueAt},currentFollowup:callback};}
+    return activity();
+  });
+  await h.openCrmActivity('leads',recordId,'call');
+  h.node('#crm-call-disposition').value='callback';h.node('#crm-call-note').value='Call after work';h.node('#crm-call-callback-preset').value='';h.node('#crm-call-callback-zone').value='America/New_York';
+  h.node('#crm-call-form').onsubmit({preventDefault(){}});await flush();
+  assert.equal(posted,undefined);assert.match(h.node('#modal-host').innerHTML,/Choose when to call back/);
+  h.node('#crm-call-callback-preset').value='custom';h.node('#crm-call-callback-local').value='2026-11-30T09:30';
+  h.node('#crm-call-form').onsubmit({preventDefault(){}});await flush();await flush();
+  assert.deepEqual({...posted,requestId:'x'},{action:'call_log',module:'leads',recordId,disposition:'callback',note:'Call after work',callback:{preset:'custom',timezone:'America/New_York',localDateTime:'2026-11-30T09:30'},requestId:'x'});
+  assert.match(h.node('#modal-host').innerHTML,/Callback scheduled for/);assert.equal(h.calls.filter(call=>call.path===activityPath).length,2,'the panel reloads after a verified save');
+});
+
+test('an unacknowledged tag save is checked by receipt and resent only with the same request reference',async()=>{
+  const posts=[];let check=0;
+  const h=harness(call=>{
+    if(call.method==='POST'){posts.push(call.body);if(posts.length===1)return Promise.reject(new Error('Network interrupted'));return {ok:true,requestId:call.body.requestId,duplicate:false,action:'tag_add',module:'leads',recordId,tag:{id:tagId,label:'Needs VIN'},created:true,tags:[]};}
+    if(call.path.startsWith('/api/crm/activity/requests/')){check++;return Promise.reject(statusError(404,'Not found'));}
+    return activity();
+  });
+  await h.openCrmActivity('leads',recordId);h.node('#crm-tag-input').value='  Needs   VIN ';
+  h.node('#crm-tag-form').onsubmit({preventDefault(){}});await flush();await flush();
+  assert.match(h.node('#modal-host').innerHTML,/Check saved result/);assert.equal(posts[0].label,'Needs VIN');
+  await h.crmActivityCheck(h.CRM.modal);assert.equal(check,1);assert.match(h.node('#modal-host').innerHTML,/Send the same request again/);
+  h.node('#crm-activity-resend').onclick();await flush();await flush();
+  assert.equal(posts.length,2);assert.equal(posts[1].requestId,posts[0].requestId);assert.match(h.node('#modal-host').innerHTML,/Tag added/);
+});
+
+test('snooze sends the follow-up revision and refuses a custom time; status buttons use the follow-up endpoint',async()=>{
+  const posts=[];
+  const h=harness(call=>{if(call.method==='POST'){posts.push(call);return Promise.reject(statusError(409,'This follow-up changed.'));}return activity();});
+  await h.openCrmActivity('leads',recordId);
+  h.node('#crm-move-'+taskId+'-preset').value='custom';h.node('#crm-move-'+taskId+'-zone').value='Asia/Kolkata';h.node('#crm-move-'+taskId+'-local').value='2026-12-01T10:00';
+  click(h,'[data-crm-move]',{crmMove:'snooze',crmFollowup:taskId});await flush();
+  assert.equal(posts.length,0);assert.match(h.node('#modal-host').innerHTML,/Use Reschedule for a custom time/);
+  h.node('#crm-move-'+taskId+'-preset').value='m30';click(h,'[data-crm-move]',{crmMove:'snooze',crmFollowup:taskId});await flush();await flush();
+  assert.equal(posts[0].path,'/api/crm/activity');assert.equal(posts[0].body.action,'followup_snooze');assert.equal(posts[0].body.expectedRevision,1);assert.deepEqual(posts[0].body.schedule,{preset:'m30',timezone:'Asia/Kolkata'});
+  assert.match(h.node('#modal-host').innerHTML,/Nothing was saved/);
+  click(h,'[data-crm-status]',{crmStatus:'completed',crmFollowup:taskId});await flush();
+  assert.equal(posts[1].path,'/api/crm/followups');assert.deepEqual({...posts[1].body,requestId:'x'},{action:'update',id:taskId,expectedRevision:1,status:'completed',requestId:'x'});
+});
+
+test('permission loss while loading activity clears the panel without showing record details',async()=>{
+  const h=harness(()=>Promise.reject(statusError(403,'No longer assigned')));
+  await h.openCrmActivity('leads',recordId);
+  assert.equal(h.CRM.modal,null);assert.match(h.node('#modal-host').innerHTML,/no longer available to your account/);assert.doesNotMatch(h.node('#modal-host').innerHTML,/Hot lead/);
+});
+
+test('My CRM filters follow-ups by tag and keeps the tag across pages',async()=>{
+  const h=harness(call=>call.path==='/api/crm/tags'?tagList([{id:tagId,label:'Hot lead',records:3}]):call.path.startsWith('/api/crm?')?crmData({followups:{rows:[followup()],total:40,page:1,pageSize:25}}):call.path.includes('?')?{rows:[record()],total:1}:settings());
+  await h.renderCrmWorkspace({view:'home',params:new URLSearchParams({tag:tagId}),requestId:1});
+  assert.ok(h.calls.some(call=>call.path==='/api/crm?status=open&period=all&page=1&tag='+tagId));
+  const html=h.node('#page').innerHTML;assert.match(html,/Hot lead \(3\)/);assert.ok(html.includes('tag='+tagId+'&amp;page=2'));assert.match(html,/Snooze &amp; history/);
+  h.node('#crm-filter-status').value='all';h.node('#crm-filter-period').value='all';h.node('#crm-filter-tag').value=tagId;h.node('#crm-filter-form').onsubmit({preventDefault(){}});
+  assert.deepEqual(h.navigations,['crm/home?status=all&period=all&tag='+tagId+'&page=1']);
+  const bad=harness();await bad.renderCrmWorkspace({view:'home',params:new URLSearchParams({tag:'nope'}),requestId:1});assert.match(bad.node('#page').innerHTML,/not valid/);assert.equal(bad.calls.length,0);
 });
