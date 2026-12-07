@@ -58,30 +58,50 @@ function localDateTime(value) {
   return { year, month, day, hour, minute };
 }
 
-/** Validates a schedule request and resolves it to a UTC due date.
+/** Validates the shape of a schedule request without reading the clock.
  * @param value - `{ preset, timezone, localDateTime? }`; presets are m15, m30, m60, m120, tomorrow and custom.
- * @param now - Current time in milliseconds, injected for tests.
  * @param allowCustom - Snoozes use the relative presets and tomorrow only.
+ * @returns The normalized request. It is what a request's payload hash covers, so an identical
+ * replay later still matches its saved receipt even though its presets would now resolve differently.
  */
-export function resolveSchedule(value, now, { allowCustom = true } = {}) {
+function scheduleRequest(value, { allowCustom = true } = {}) {
   keys(value, ['preset','timezone','localDateTime']);
   if (!Object.hasOwn(SCHEDULE_PRESETS, value.preset) || (!allowCustom && value.preset === 'custom')) issue(allowCustom ? 'Choose 15, 30, 60 or 120 minutes, tomorrow, or a custom time.' : 'Snooze for 15, 30, 60 or 120 minutes, or until tomorrow.');
   const zone = timeZone(value.timezone), preset = value.preset;
-  if (preset !== 'custom' && Object.hasOwn(value, 'localDateTime')) issue('Only a custom schedule includes a local date and time.');
+  if (preset !== 'custom') {
+    if (Object.hasOwn(value, 'localDateTime')) issue('Only a custom schedule includes a local date and time.');
+    return { preset, timezone: zone };
+  }
+  localDateTime(value.localDateTime);
+  return { preset, timezone: zone, localDateTime: value.localDateTime };
+}
+
+/** Resolves a validated schedule request to a UTC due date at `now`. */
+function scheduleDue(request, now) {
+  const { preset, timezone: zone } = request;
   let instant;
   if (SCHEDULE_PRESETS[preset]) instant = now + SCHEDULE_PRESETS[preset] * 60000;
   else if (preset === 'tomorrow') {
     const today = wallClock(now, zone), next = new Date(Date.UTC(today.year, today.month - 1, today.day + 1));
     instant = zonedToUtc({ year: next.getUTCFullYear(), month: next.getUTCMonth() + 1, day: next.getUTCDate(), hour: TOMORROW_HOUR, minute: 0 }, zone);
   } else {
-    instant = zonedToUtc(localDateTime(value.localDateTime), zone);
+    instant = zonedToUtc(localDateTime(request.localDateTime), zone);
     if (instant < now - PAST_TOLERANCE_MS) issue('Choose a callback time that has not already passed.');
   }
   if (instant > now + MAX_SCHEDULE_DAYS * 86400000) issue('Schedule callbacks within the next year.');
   return { preset, timezone: zone, dueAt: new Date(instant).toISOString() };
 }
 
-function activityInput(input, now) {
+/** Validates a schedule request and resolves it to a UTC due date.
+ * @param value - `{ preset, timezone, localDateTime? }`; presets are m15, m30, m60, m120, tomorrow and custom.
+ * @param now - Current time in milliseconds, injected for tests.
+ * @param allowCustom - Snoozes use the relative presets and tomorrow only.
+ */
+export function resolveSchedule(value, now, options = {}) {
+  return scheduleDue(scheduleRequest(value, options), now);
+}
+
+function activityInput(input) {
   if (!input || typeof input !== 'object' || !ACTIONS.includes(input.action)) issue('Choose a supported CRM activity.');
   const action = input.action, base = { action, requestId: uuid(input.requestId) };
   if (action === 'tag_add' || action === 'tag_remove' || action === 'call_log') {
@@ -94,13 +114,13 @@ function activityInput(input, now) {
     else {
       if (!Object.hasOwn(CALL_DISPOSITIONS, input.disposition)) issue('Choose a call outcome.');
       base.disposition = input.disposition; base.note = text(input.note ?? '', 4000, 'conversation note');
-      if (input.callback !== undefined && input.callback !== null) base.callback = resolveSchedule(input.callback, now);
+      if (input.callback !== undefined && input.callback !== null) base.callback = scheduleRequest(input.callback);
       else if (input.disposition === 'callback') issue('Schedule the requested callback.');
     }
     return base;
   }
   keys(input, ['action','requestId','id','expectedRevision','schedule']);
-  return { ...base, id: uuid(input.id, 'follow-up ID'), expectedRevision: revision(input.expectedRevision, 1), schedule: resolveSchedule(input.schedule, now, { allowCustom: action === 'followup_reschedule' }) };
+  return { ...base, id: uuid(input.id, 'follow-up ID'), expectedRevision: revision(input.expectedRevision, 1), schedule: scheduleRequest(input.schedule, { allowCustom: action === 'followup_reschedule' }) };
 }
 
 async function requestRow(env, requestId) {
@@ -151,9 +171,12 @@ async function committed(env, user, requestId, digest, action, execute, anchor =
 /** Applies one tag, call or callback-schedule change with an idempotent receipt and audit event. */
 export async function mutateCrmActivity(env, user, input, { verifySession, now = Date.now() } = {}) {
   actor(user);
-  const values = activityInput(input, now), { requestId, action } = values, digest = await hash({ resource: 'crm_activity', ...values });
+  const values = activityInput(input), { requestId, action } = values, digest = await hash({ resource: 'crm_activity', ...values });
   const prior = await requestRow(env, requestId); checkReceipt(prior, user, digest, action);
   if (prior) return receiptResponse(env, user, prior);
+  // Due dates are resolved only for a new submission, after the receipt lookup, because they depend on the clock.
+  if (values.callback) values.callback = scheduleDue(values.callback, now);
+  if (values.schedule) values.schedule = scheduleDue(values.schedule, now);
   const at = new Date(now).toISOString(), name = actorName(user);
   if (action === 'followup_snooze' || action === 'followup_reschedule') return scheduleFollowup(env, user, values, digest, at, name, { verifySession });
   await recordAccess(env, user, values.module, values.recordId);

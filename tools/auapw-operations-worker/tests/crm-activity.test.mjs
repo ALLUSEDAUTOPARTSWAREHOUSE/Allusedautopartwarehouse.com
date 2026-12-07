@@ -202,6 +202,24 @@ test('retries return the original receipt, mismatched reuse is refused and lost 
   await assert.rejects(getCrmActivityRequest(f.env, SALES, requestId), error => error.status === 403, 'receipts follow current access');
 });
 
+test('an identical callback or snooze resent later returns its saved receipt instead of a conflict', async t => {
+  const f = fixture(t), later = { now: NOW + 3 * 3600000 };
+  const callInput = { requestId: crypto.randomUUID(), action: 'call_log', module: 'leads', recordId: 'lead-fixture', disposition: 'callback', note: '', callback: { preset: 'm15', timezone: IST } };
+  const saved = await f.act(callInput);
+  const replayed = await f.act(callInput, SALES, later);
+  assert.equal(replayed.duplicate, true); assert.equal(replayed.callback.dueAt, saved.callback.dueAt);
+  const snoozeInput = { requestId: crypto.randomUUID(), action: 'followup_snooze', id: saved.callback.id, expectedRevision: 1, schedule: { preset: 'm30', timezone: IST } };
+  const snoozed = await f.act(snoozeInput);
+  const again = await f.act(snoozeInput, SALES, later);
+  assert.equal(again.duplicate, true); assert.equal(again.followup.dueAt, snoozed.followup.dueAt); assert.equal(again.currentFollowup.revision, 2);
+  // A custom time that has passed since the first save still replays to its receipt.
+  const customInput = { requestId: crypto.randomUUID(), action: 'call_log', module: 'leads', recordId: 'lead-fixture', disposition: 'callback', callback: { preset: 'custom', timezone: IST, localDateTime: '2026-11-15T18:00' } };
+  const custom = await f.act(customInput);
+  assert.equal((await f.act(customInput, SALES, { now: NOW + 86400000 })).callback.dueAt, custom.callback.dueAt);
+  await assert.rejects(f.act({ ...snoozeInput, schedule: { preset: 'm60', timezone: IST } }, SALES, later), error => error.code === 'CRM_REQUEST_CONFLICT');
+  assert.equal(f.count('ops_crm_calls'), 2); assert.equal(f.count('ops_crm_followup_history'), 3);
+});
+
 test('each activity write is one batch of at most five statements', async t => {
   const f = fixture(t);
   const tag = await f.tag('Hot lead');
