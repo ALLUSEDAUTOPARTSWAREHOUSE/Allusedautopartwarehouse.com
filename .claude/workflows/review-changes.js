@@ -221,11 +221,15 @@ while (lenses.length && round < MAX_ROUNDS && dryRounds < 2) {
   const seenTitles = all.map(f => `${f.file}:${f.line} ${f.title}`)
 
   // Barrier: dedup must see every reviewer's output from this round before verification.
-  const raw = (await parallel(lenses.map(l => () =>
+  // Wrap each result with its lens key so a failed agent (null thunk) is identified, not silently dropped.
+  const reviewResults = await parallel(lenses.map(l => () =>
     agent(reviewerPrompt(scope, l.prompt, seenTitles), { label: `review:${l.key}`, phase: 'Review', schema: FINDINGS_SCHEMA })
-      .then(r => (r && r.findings ? r.findings : []).map(f => ({ ...f, lens: l.key }))),
-  ))).filter(Boolean).flat()
-  lensesRun.push(...lenses.map(l => l.key))
+      .then(r => ({ key: l.key, findings: (r && r.findings ? r.findings : []).map(f => ({ ...f, lens: l.key })) })),
+  ))
+  const failedLenses = lenses.filter((_, i) => reviewResults[i] === null).map(l => l.key)
+  if (failedLenses.length) log(`Round ${round}: reviewer(s) failed and were skipped: ${failedLenses.join(', ')}`)
+  const raw = reviewResults.filter(Boolean).flatMap(r => r.findings)
+  lensesRun.push(...lenses.filter((_, i) => reviewResults[i] !== null).map(l => l.key))
 
   const fresh = []
   for (const f of raw) {
