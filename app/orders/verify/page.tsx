@@ -20,7 +20,7 @@ export default async function VerifyOrderPage({
   const headerList = await headers()
   const host = headerList.get("x-forwarded-host") || headerList.get("host")
   const proto = headerList.get("x-forwarded-proto") || "https"
-  const origin = host ? `${proto}://${host}` : "https://auapw.com"
+  const origin = host ? `${proto}://${host}` : "https://www.allusedautopartswarehouse.com"
 
   if (result?.newlyVerified && result.order.status !== "paid") {
     await sendCustomerOrderInvoice(result.order, origin).catch(() => ({ ok: false }))

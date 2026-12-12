@@ -5,7 +5,7 @@ import { getGitHubOAuthCredentials, getPublicAppOrigin, getAllowedGitHubAdminIds
 export const runtime = 'nodejs'
 const STATE_COOKIE = 'auapw_github_oauth_state'
 const STATE_TTL_SECONDS = 10 * 60
-const FALLBACK_ORIGIN = 'https://auapw.com'
+const FALLBACK_ORIGIN = 'https://www.allusedautopartswarehouse.com'
 
 export async function GET(request: NextRequest) {
   const origin = getPublicAppOrigin()

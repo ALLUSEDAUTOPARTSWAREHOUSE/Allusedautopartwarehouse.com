@@ -4,7 +4,7 @@ export const EMAIL_BRAND = {
   phone: "1-888-887-4199",
   email: "support@allusedautopartswarehouse.com",
   website: "www.allusedautopartswarehouse.com",
-  siteUrl: "https://auapw.com",
+  siteUrl: "https://allusedautopartswarehouse.com",
   addressLines: ["508 S Elm St, Ste 104", "Denton, TX 76201", "United States"],
   logoPath: "/auapw-logo.png",
 } as const

@@ -26,17 +26,8 @@ test('admin hostname root uses the existing session-aware entry', async () => {
 })
 
 test('storefront and preview roots are not redirected', async () => {
-  for (const host of ['auapw.com', 'preview.vercel.app']) {
+  for (const host of ['allusedautopartswarehouse.com', 'www.allusedautopartswarehouse.com', 'preview.vercel.app']) {
     assert.equal(await redirectFor(host, '/'), undefined)
-    assert.equal(await redirectFor(host, '/:path*'), undefined)
-  }
-})
-
-test('every other storefront hostname forwards permanently to the same page on auapw.com', async () => {
-  for (const host of ['allusedautopartswarehouse.com', 'www.allusedautopartswarehouse.com', 'www.auapw.com', 'allautoparts.xyz', 'www.allautoparts.xyz']) {
-    const rule = await redirectFor(host, '/:path*')
-    assert.equal(rule.destination, 'https://auapw.com/:path*')
-    assert.equal(rule.permanent, true)
   }
 })
 

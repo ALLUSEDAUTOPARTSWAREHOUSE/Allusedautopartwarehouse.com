@@ -43,7 +43,7 @@ const templates: { id: string; name: string; audience: string; Component: Previe
       title: "Confirm your AUAPW order",
       intro: "Please verify jordan@example.com to confirm order AUAPW-10482. Your order will be processed after payment confirmation.",
       ctaLabel: "Verify email and confirm order",
-      ctaUrl: "https://auapw.com/orders/verify?token=preview",
+      ctaUrl: "https://allusedautopartswarehouse.com/orders/verify?token=preview",
     },
   },
   { id: "order-status", name: "Order shipped", audience: "Customer", Component: OrderStatusEmail },

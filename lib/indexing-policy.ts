@@ -1,5 +1,5 @@
 /** Keep public indexing URLs independent of preview hosts and request headers. */
-export const PUBLIC_SITE_URL = 'https://auapw.com'
+export const PUBLIC_SITE_URL = 'https://www.allusedautopartswarehouse.com'
 
 /** Auth still controls access; these response headers control search indexing. */
 export const PRIVATE_PAGE_PREFIXES = [
