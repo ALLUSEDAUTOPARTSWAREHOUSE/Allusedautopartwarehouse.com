@@ -185,9 +185,11 @@ Findings refuted so far: ${refutedCount}
 
 Look at the change yourself. Propose at most 3 additional, narrowly targeted reviewers only where a file or failure mode in scope plausibly hides a real defect that no lens above examined (for example: a file nobody's findings touch, a cross-file interaction, a caller of a changed function outside the diff, a config file's effect at runtime). Each prompt must be self-contained and name the files and the failure mode. Return an empty gaps array if coverage is adequate. Do not modify files.`
 
-// Same file and within 3 lines, or same file and same normalized title => duplicate.
+// Same file and same normalized title => duplicate. Proximity alone is not used because
+// two distinct defects (e.g. an auth bypass at line 100 and a SQL injection at line 102)
+// would otherwise collapse into one, silently dropping the second from verification.
 const isDup = (a, b) =>
-  a.file === b.file && (Math.abs((a.line || 0) - (b.line || 0)) <= 3 || norm(a.title) === norm(b.title))
+  a.file === b.file && norm(a.title) === norm(b.title)
 
 // ---------- Scope ----------
 phase('Scope')
