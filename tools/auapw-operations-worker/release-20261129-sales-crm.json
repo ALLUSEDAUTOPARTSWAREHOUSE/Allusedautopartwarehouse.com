@@ -64,7 +64,12 @@
     "pullRequest": 310,
     "implementationCommit": "7cd0b7c16062bd8a514b7896feb885def991c52a",
     "tree": "4ffc5fe39c77555d897aa1c5bb4e7a829ac0c7c3",
-    "merged": false
+    "mergedAtDeployment": false,
+    "merged": true,
+    "mergedAt": "2026-11-28T22:57:57Z",
+    "mergedAtIndia": "2026-11-29T04:27:57+05:30",
+    "mergeCommit": "315b2fc67518492cca1b7dec289242d73b1c6352",
+    "mergeRecordNote": "PR #310 was merged into main about 2h41m after this deployment. The deployed package was built from the PR branch, not from the merge commit."
   },
   "migrations": {
     "ok": true,
