@@ -78,6 +78,7 @@ corepack pnpm run migrate:admin-commands
 corepack pnpm run migrate:record-activity
 corepack pnpm run migrate:crm
 corepack pnpm run migrate:crm-activity
+corepack pnpm run migrate:crm-justcall
 corepack pnpm run migrate:marketing-finance
 corepack pnpm run migrate:fulfillment
 corepack pnpm run migrate:product-editor

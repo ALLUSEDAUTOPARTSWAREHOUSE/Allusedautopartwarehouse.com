@@ -11,7 +11,7 @@ import { validateDeploymentConfiguration } from './deployment-config.mjs';
 export const MODULE_NAMES = Object.freeze([
   'worker.js', 'ui.js', 'data.js', 'schema.js', 'staging-auth.js', 'clerk-auth.js', 'operations-desk.js', 'ai.js',
   'knowledge.js', 'knowledge-data.js', 'manual-records.js', 'reviews.js',
-  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'crm-activity.js', 'chat-providers.js', 'record-collaboration.js',
+  'reviews-providers.js', 'review-links-page.js', 'team-users.js', 'chat.js', 'periods.js', 'dashboard-metrics.js', 'work-routing.js', 'crm.js', 'crm-activity.js', 'crm-justcall.js', 'chat-providers.js', 'record-collaboration.js',
 ]);
 
 // These authoring files generate ui.js and knowledge-data.js. Comparing only
@@ -21,7 +21,7 @@ export const SOURCE_INPUT_NAMES = Object.freeze([
   'src/chat-ui.js', 'src/chat-ui.css', 'chat-schema.sql',
   'src/dashboard-ui.js', 'src/dashboard-ui.css', 'dashboard-schema.sql',
   'src/availability-ui.js', 'src/availability-ui.css', 'routing-schema.sql',
-  'src/crm-ui.js', 'src/crm-ui.css', 'crm-schema.sql', 'crm-activity-schema.sql',
+  'src/crm-ui.js', 'src/crm-ui.css', 'crm-schema.sql', 'crm-activity-schema.sql', 'crm-justcall-schema.sql',
   'src/collaboration-ui.js', 'src/collaboration-ui.css', 'collaboration-schema.sql',
   '../../lib/knowledge-starters.ts', '../../lib/knowledge-policy.ts',
   'scripts/build.mjs', 'scripts/generate-knowledge.mjs', '../../docs/AUAPW_MASTER_REQUIREMENTS_INDEX.md',

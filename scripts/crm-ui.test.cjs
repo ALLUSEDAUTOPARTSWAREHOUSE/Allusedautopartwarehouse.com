@@ -24,6 +24,11 @@ const lead = { id: '7', contactKey: key, reference: 'Lead 7', part: 'Ford engine
 const detail = { requestedKey: key, resolution: { requestedKey: key, canonicalKey: key, alias: false, reason: 'source_key' }, contact, orders: [order], leads: [], tasks: [task], notes: [], checkedAt: task.updatedAt, limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: false, orders: false, tasks: false, notes: false } }
 const response = (body, status = 200) => ({ ok: status < 400, status, json: async () => body })
 function snapshot(view = 'contacts') { return { available: true, view, checkedAt: task.updatedAt, currency: 'USD', items: view === 'contacts' ? [contact] : view === 'tasks' ? [task] : view === 'orders' ? [order] : [lead], summary: { contacts: 1, leads: 1, orders: 1, openTasks: 1, overdueTasks: 0 }, owners: [owner], pipeline: [{ status: 'new', count: 1 }], pagination: { page: 1, pageSize: 25, total: 1, hasMore: false }, sourceUrl: '/admin/crm', note: 'Source records and CRM follow-ups are separate.' } }
+function loadTs(path) {
+  const module = { exports: {} }
+  new Function('module', 'exports', ts.transpileModule(readFileSync(resolve(__dirname, path), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(module, module.exports)
+  return module.exports
+}
 function loadOptions() {
   const module = { exports: {} }
   new Function('module', 'exports', ts.transpileModule(readFileSync(resolve(__dirname, '../lib/crm-activity-options.ts'), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(module, module.exports)
@@ -53,6 +58,7 @@ function fixture(handler, options = {}) {
     '@/components/ui/input': { Input: props => jsx('input', props) },
     '@/components/ui/textarea': { Textarea: props => jsx('textarea', props) },
     '@/lib/crm-activity-options': loadOptions(),
+    '@/lib/justcall-dialer': loadTs('../lib/justcall-dialer.ts'),
   }
   const fetch = async (url, init = {}) => {
     const request = { url, ...init, payload: init.body ? JSON.parse(init.body) : null }; requests.push(request)
@@ -350,4 +356,55 @@ test('the contact index can be filtered by tag', async () => {
   assert.equal(new URL(ui.requests.at(-1).url, 'https://example.test').searchParams.get('tag'), tagged.id)
   await ui.click('Orders')
   assert.equal(new URL(ui.requests.at(-1).url, 'https://example.test').searchParams.get('tag'), null, 'other views ignore the contact tag filter')
+})
+
+const justcallCall = { id: '9001', contactNumber: '15550101234', direction: 'outgoing', callType: 'Answered', disposition: 'Sales: Follow Up', agentName: 'Agent One', agentEmail: 'agent@example.test', lineNumber: '+18005550000', calledAt: '2026-11-28T14:00:00Z', durationSeconds: 125, lastSyncedAt: '2026-11-28T15:00:00Z' }
+const phoneDetail = (justcall) => ({ ...activityDetail, contact: { ...contact, phone: '555-010-1234' }, justcall })
+
+test('a contact with a full phone number opens the JustCall dialer in a new tab and nothing is sent', async () => {
+  const ui = fixture(request => request.url.includes('/contacts/') ? response(phoneDetail({ configured: false, available: true, calls: [], lastSyncedAt: null })) : undefined)
+  await ui.load(); await ui.click('Alice Customer')
+  const link = nodes(ui.render(), 'a').find(node => text(node).trim() === 'Call in JustCall')
+  assert.ok(link, 'dialer link')
+  assert.equal(link.props.href, 'https://app.justcall.io/dialer?numbers=%2B15550101234')
+  assert.equal(link.props.target, '_blank'); assert.match(link.props.rel, /noopener/)
+  const sync = nodes(ui.render(), 'button').find(node => text(node).trim() === 'Sync JustCall calls')
+  assert.equal(sync.props.disabled, true, 'sync needs the API connection')
+  assert.match(text(ui.render()), /JUSTCALL_API_KEY and JUSTCALL_API_SECRET/)
+  assert.equal(ui.requests.filter(request => request.method === 'POST').length, 0)
+})
+
+test('syncing JustCall posts the contact and scope, then lists the saved calls in the dialog and history', async () => {
+  let synced = false
+  const ui = fixture(request => {
+    if (request.url.endsWith('/justcall')) { synced = true; return response({ success: true, contactKey: key, numbersChecked: ['15550101234'], numbersSkipped: 0, received: 3, saved: 1, added: 1, unmatched: 2, complete: true, checkedAt: '2026-11-28T15:00:00Z', justcall: { configured: true, available: true, calls: [justcallCall], lastSyncedAt: justcallCall.lastSyncedAt } }) }
+    if (request.url.includes('/contacts/')) return response(phoneDetail({ configured: true, available: true, calls: synced ? [justcallCall] : [], lastSyncedAt: null }))
+    return undefined
+  })
+  await ui.load(); await ui.click('Alice Customer')
+  assert.match(text(ui.render()), /No JustCall calls saved for this contact yet/)
+  await ui.click('Sync JustCall calls')
+  const sync = ui.requests.find(request => request.url.endsWith('/justcall'))
+  assert.equal(sync.url, `/api/admin/crm/contacts/${encodeURIComponent(key)}/justcall`)
+  assert.equal(sync.method, 'POST'); assert.deepEqual(sync.payload, { scope: 'operational' })
+  const page = text(ui.render())
+  assert.match(page, /1 JustCall call matched this contact \(1 new\)\. 2 returned for a different number were not saved\. Nothing was dialled\./)
+  const list = nodes(ui.render(), 'ul').find(node => node.props['aria-label'] === 'JustCall calls')
+  assert.ok(list, 'JustCall call list')
+  assert.match(text(list), /Outgoing call · Answered/); assert.match(text(list), /Sales: Follow Up · 2m 05s · Agent One/); assert.match(text(list), /JustCall call\s+9001/)
+  const history = nodes(ui.render(), 'ol')[0]
+  assert.equal(text(nodes(nodes(history, 'li')[0], 'p')[0]).trim(), 'JustCall · Outgoing call · Answered')
+})
+
+test('a failed JustCall sync shows the reason and leaves the workspace usable', async () => {
+  const ui = fixture(request => {
+    if (request.url.endsWith('/justcall')) return response({ error: 'JustCall rate limit reached. Wait a minute before syncing again.', code: 'JUSTCALL_RATE_LIMITED' }, 429)
+    if (request.url.includes('/contacts/')) return response(phoneDetail({ configured: true, available: true, calls: [], lastSyncedAt: null }))
+    return undefined
+  })
+  await ui.load(); await ui.click('Alice Customer')
+  await ui.click('Sync JustCall calls')
+  assert.match(text(ui.render()), /JustCall rate limit reached/)
+  const sync = nodes(ui.render(), 'button').find(node => text(node).trim() === 'Sync JustCall calls')
+  assert.equal(sync.props.disabled, false, 'a failed read does not lock saving')
 })

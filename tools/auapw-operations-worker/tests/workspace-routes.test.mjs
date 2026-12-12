@@ -24,7 +24,7 @@ function fixture(t,user=SALES){
  const source=new DatabaseSync(':memory:'),ops=new DatabaseSync(':memory:');t.after(()=>{source.close();ops.close();});
  for(const [table,columns] of Object.entries(SOURCE_COLUMNS))source.exec(`CREATE TABLE "${table}" (${columns.map(column=>'"'+column.key+'" '+(column.sqlType||'TEXT')).join(',')})`);
  source.exec('CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY,value TEXT)');
- for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','crm-activity-schema.sql','collaboration-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
+ for(const file of ['schema.sql','ai-schema.sql','manual-records-schema.sql','knowledge-schema.sql','reviews-schema.sql','chat-schema.sql','dashboard-schema.sql','routing-schema.sql','crm-schema.sql','crm-activity-schema.sql','crm-justcall-schema.sql','collaboration-schema.sql'])ops.exec(readFileSync(new URL('../'+file,import.meta.url),'utf8'));
  const queries=[],queued=[],state={afterRead:null,onAuth:null,authCalls:0,modelCalls:0},pending=[];
  const created=new Date((Date.parse(reportingPeriods().current.from)+Date.now())/2).toISOString();
  function insert(table,row){const fields=Object.keys(row);source.prepare(`INSERT INTO "${table}" (${fields.map(field=>'"'+field+'"').join(',')}) VALUES(${fields.map(()=>'?').join(',')})`).run(...Object.values(row));}
@@ -44,14 +44,14 @@ test('all new workspace read and mutation routes require current staff authentic
  for(const blocked of [{user:null},{user:{...SALES,role:'customer'}},{user:SALES,mustChangePassword:true},{user:SALES,mustEnrolTotp:true}]){
   const f=fixture(t);f.setSession(blocked);
   for(const path of ['/api/dashboard/metrics','/api/work/availability','/api/work/team-presence','/api/crm','/api/crm/settings','/api/crm/tags','/api/crm/records/leads/own-lead','/api/collaboration/departments','/api/collaboration/queues','/api/collaboration/records/leads/own-lead'])assert.ok([401,403].includes((await f.call(path)).response.status));
-  for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/crm/activity','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions'])assert.ok([401,403].includes((await f.call(path,{method:'POST',body:{}})).response.status));
+  for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/crm/activity','/api/crm/justcall','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions'])assert.ok([401,403].includes((await f.call(path,{method:'POST',body:{}})).response.status));
   assert.equal(f.queries.length,0);
  }
 });
 
 test('workspace writes reject foreign origins, missing CSRF, invalid content types and foreign actor fields',async t=>{
  const f=fixture(t,ADMIN);
- for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/crm/activity','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions']){
+ for(const path of ['/api/work/availability','/api/work/heartbeat','/api/crm/settings','/api/crm/followups','/api/crm/activity','/api/crm/justcall','/api/dashboard/order-costs/own-order','/api/collaboration/departments','/api/collaboration/actions']){
   assert.equal((await f.call(path,{method:'POST',body:{},origin:'https://foreign.example'})).response.status,403);
   assert.equal((await f.call(path,{method:'POST',body:{},csrf:false})).response.status,403);
   assert.equal((await f.call(path,{method:'POST',body:{},contentType:'text/plain'})).response.status,415);
@@ -198,4 +198,23 @@ test('a queue delivery with multiple messages processes one and retries the rest
  const acknowledgements=[],retries=[];let firstFinished=0,retryStatements=-1;
  await worker.queue({messages:[{body:{kind:'work-routing'},ack(){acknowledgements.push('first');firstFinished=f.queries.length;},retry(){retries.push('first');}},{body:{kind:'work-routing'},ack(){acknowledgements.push('second');},retry(options){retries.push('second');retryStatements=f.queries.length;assert.deepEqual(options,{delaySeconds:60});}}]},f.env,{});
  assert.deepEqual(acknowledgements,['first']);assert.deepEqual(retries,['second']);assert.equal(retryStatements,firstFinished);assert.equal(f.queries.length,firstFinished);assert.ok(firstFinished<=50,`observed ${firstFinished} queue statements`);assert.equal(f.ops.prepare('SELECT count(*) AS n FROM ops_work_assignments').get().n,2);
+});
+
+test('JustCall sync route reads call history for an assigned record and never dials',async t=>{
+ const f=fixture(t);
+ const missing=await f.call('/api/crm/justcall',{method:'POST',body:{module:'leads',recordId:'own-lead'}});
+ assert.equal(missing.response.status,503);assert.equal(missing.data.code,'JUSTCALL_NOT_CONFIGURED');
+ assert.equal((await f.call('/api/crm/justcall')).response.status,405);
+ f.env.JUSTCALL_API_KEY='fixture-key';f.env.JUSTCALL_API_SECRET='fixture-secret';
+ f.source.prepare("UPDATE parts_requests SET phone='(555) 010-1234' WHERE id IN ('own-lead','other-lead')").run();
+ const requests=[];
+ t.mock.method(globalThis,'fetch',async(url,init)=>{requests.push({url:String(url),init});return new Response(JSON.stringify({data:[{id:9301,contact_number:'15550101234',call_date:'2026-11-14',call_time:'09:30:00',call_info:{direction:'Incoming',type:'Answered'},call_duration:{total_duration:42}}],next_page_link:null}),{headers:{'content-type':'application/json'}});});
+ const synced=await f.call('/api/crm/justcall',{method:'POST',body:{module:'leads',recordId:'own-lead'}});
+ assert.equal(synced.response.status,200);assert.equal(synced.data.saved,1);assert.equal(synced.data.justcall.calls[0].id,'9301');
+ assert.equal(requests.length,1);assert.equal(requests[0].init.method,'GET');assert.equal(new URL(requests[0].url).hostname,'api.justcall.io');
+ const record=await f.call('/api/crm/records/leads/own-lead');assert.equal(record.data.justcall.calls[0].durationSeconds,42);
+ const settings=await f.call('/api/crm/settings');assert.equal(settings.data.connections.justcall.apiConnected,true);
+ assert.equal((await f.call('/api/crm/justcall',{method:'POST',body:{module:'leads',recordId:'other-lead'}})).response.status,403);
+ assert.equal((await f.call('/api/crm/justcall',{method:'POST',body:{module:'leads',recordId:'own-lead',number:'15550109999'}})).response.status,400);
+ assert.equal(requests.length,1);
 });

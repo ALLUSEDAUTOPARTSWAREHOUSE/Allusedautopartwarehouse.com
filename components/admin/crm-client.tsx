@@ -9,7 +9,8 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { CRM_CALL_DISPOSITIONS, CRM_SCHEDULE_LABELS, CRM_TASK_HISTORY_LABELS, type CrmCallDisposition } from '@/lib/crm-activity-options'
-import type { CrmContact, CrmContactDetail, CrmLead, CrmOrder, CrmSnapshot, CrmTask, CrmTaskStatus, CrmView } from '@/lib/crm-policy'
+import { justCallDialerUrl } from '@/lib/justcall-dialer'
+import type { CrmContact, CrmContactDetail, CrmJustCallCall, CrmJustCallSyncResult, CrmLead, CrmOrder, CrmSnapshot, CrmTask, CrmTaskStatus, CrmView } from '@/lib/crm-policy'
 
 const VIEWS: { key: CrmView; label: string }[] = [{ key: 'contacts', label: 'Contacts' }, { key: 'leads', label: 'Lead pipeline' }, { key: 'orders', label: 'Orders' }, { key: 'tasks', label: 'Follow-up tasks' }]
 const STATUSES: Record<CrmView, string[]> = {
@@ -89,6 +90,13 @@ function timeZones(current: string) {
   return [...new Set([browserTimeZone(), current, 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Phoenix', 'America/Los_Angeles', 'America/Anchorage', 'Pacific/Honolulu', 'Asia/Kolkata', 'UTC'].filter(Boolean))]
 }
 const emptyCall = (ownerId = ''): CallForm => ({ disposition: 'answered', note: '', preset: '', timezone: browserTimeZone(), localDateTime: '', ownerId })
+function duration(seconds: number | null) {
+  if (seconds === null) return ''
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, '0')}s`
+}
+function justCallTitle(item: CrmJustCallCall) {
+  return ['JustCall', item.direction === 'incoming' ? 'Incoming call' : item.direction === 'outgoing' ? 'Outgoing call' : 'Call', item.callType].filter(Boolean).join(' · ')
+}
 type TimelineEntry = { id: string; at: string; title: string; detail: string; actor: string }
 function activityTimeline(detail: CrmContactDetail): TimelineEntry[] {
   const titles = new Map(detail.tasks.map(task => [task.id, task.title]))
@@ -99,6 +107,7 @@ function activityTimeline(detail: CrmContactDetail): TimelineEntry[] {
       detail: [titles.get(entry.taskId), entry.action === 'snoozed' || entry.action === 'rescheduled' ? `${when(entry.fromDueAt)} → ${when(entry.toDueAt)}` : entry.toDueAt && entry.action === 'created' ? `Due ${when(entry.toDueAt)}` : '', entry.timezone ? `(${entry.timezone})` : ''].filter(Boolean).join(' '),
     })),
     ...(detail.tagHistory ?? []).map(entry => ({ id: `tag-${entry.id}`, at: entry.createdAt, title: entry.action === 'added' ? `Tag added · ${entry.tagLabel}` : `Tag removed · ${entry.tagLabel}`, detail: '', actor: entry.actorName })),
+    ...(detail.justcall?.calls ?? []).filter(item => item.calledAt).map(item => ({ id: `justcall-${item.id}`, at: item.calledAt!, title: justCallTitle(item), detail: [item.disposition, duration(item.durationSeconds)].filter(Boolean).join(' · '), actor: item.agentName ?? 'JustCall' })),
   ]
   return entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || a.id.localeCompare(b.id))
 }
@@ -255,6 +264,19 @@ export function CrmClient({ initialQuery }: { initialQuery?: string } = {}) {
       setContactMatches(data.items as CrmContact[])
     } catch (error) { setSaveError(error instanceof Error ? error.message : 'Contact search failed.') } finally { setSearchingContacts(false) }
   }
+  // Syncing only reads JustCall and saves by JustCall's call ID, so repeating it is safe and does not lock the workspace.
+  async function syncJustCall(contactKey: string) {
+    if (saveInFlight.current || uncertainRef.current) return
+    saveInFlight.current = true; setSaving(true); setSaveError(''); setNotice('')
+    try {
+      const data = await request(`/api/admin/crm/contacts/${encodeURIComponent(contactKey)}/justcall`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ scope }) }) as CrmJustCallSyncResult
+      if (data.success !== true || !Array.isArray(data.justcall?.calls) || typeof data.saved !== 'number') throw new Error('The JustCall sync response could not be verified. Reopen the contact to see the saved calls.')
+      setDetail(currentDetail => currentDetail && (currentDetail.contact.key === data.contactKey || currentDetail.requestedKey === contactKey) ? { ...currentDetail, justcall: data.justcall } : currentDetail)
+      setNotice(`${data.saved} JustCall call${data.saved === 1 ? '' : 's'} matched this contact (${data.added} new).${data.unmatched ? ` ${data.unmatched} returned for a different number ${data.unmatched === 1 ? 'was' : 'were'} not saved.` : ''}${data.complete ? '' : ' Only the most recent calls were read; sync again later for older ones.'} Nothing was dialled.`)
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'JustCall sync failed.')
+    } finally { saveInFlight.current = false; setSaving(false) }
+  }
   async function save(action: Record<string, unknown>, method: 'POST' | 'PATCH' = 'POST') {
     if (saveInFlight.current || uncertainRef.current) return false
     saveInFlight.current = true; setSaving(true); setSaveError(''); setNotice('')
@@ -370,6 +392,21 @@ export function CrmClient({ initialQuery }: { initialQuery?: string } = {}) {
               {detail.tags?.length ? <ul className="mt-2 flex flex-wrap gap-2">{detail.tags.map(item => <li key={item.id}><Badge variant="secondary" className="gap-1 pr-1">{item.label}<Button type="button" variant="ghost" size="icon-sm" className="size-5" aria-label={`Remove tag ${item.label}`} disabled={saving || uncertain} onClick={() => void save({ action: 'remove_tag', tag: { contactKey: detail.contact.key, tagId: item.id } })}><X className="size-3" aria-hidden="true" /></Button></Badge></li>)}</ul> : <p className="mt-2 text-sm text-muted-foreground">No tags on this contact yet.</p>}
               <form aria-label="Add CRM contact tag" className="mt-3 flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); if (tagLabel.trim()) void save({ action: 'add_tag', tag: { contactKey: detail.contact.key, label: tagLabel } }) }}><Input name="tagLabel" aria-label="Tag name" className="h-8 max-w-60" list="crm-tag-options" maxLength={40} placeholder="Add or reuse a tag" value={tagLabel} disabled={saving || uncertain} onChange={event => setTagLabel(event.target.value)} /><datalist id="crm-tag-options">{(snapshot?.tags ?? []).map(item => <option key={item.id} value={item.label} />)}</datalist><Button type="submit" variant="outline" size="sm" disabled={saving || uncertain || !tagLabel.trim()}>Add tag</Button></form>
             </section>
+            <section aria-labelledby="crm-justcall"><h3 id="crm-justcall" className="font-semibold">JustCall</h3><p className="mt-1 text-xs text-muted-foreground">Call opens your JustCall dialer with this number filled in; you place the call there. Sync copies this contact's recent JustCall calls (JustCall keeps about three months) into the CRM.</p>
+              {(() => {
+                const dialer = justCallDialerUrl(detail.contact.phone), history = detail.justcall
+                return <>
+                  <div className="mt-3 flex flex-wrap items-center gap-2">
+                    {dialer ? <a className={button} href={dialer} target="_blank" rel="noopener noreferrer">Call in JustCall</a> : <p className="text-sm text-muted-foreground">No full phone number to call.</p>}
+                    <Button type="button" variant="outline" size="sm" disabled={saving || uncertain || !history?.configured || !history.available} onClick={() => void syncJustCall(detail.contact.key)}>Sync JustCall calls</Button>
+                  </div>
+                  {history && !history.configured ? <p className="mt-2 text-xs text-muted-foreground">The JustCall API is not connected. Add JUSTCALL_API_KEY and JUSTCALL_API_SECRET to the deployment settings to sync call history.</p> : null}
+                  {history && !history.available ? <p className="mt-2 text-xs text-muted-foreground">JustCall call storage is not set up yet. Run the migrate:crm-justcall database migration.</p> : null}
+                  {history?.calls.length ? <ul aria-label="JustCall calls" className="mt-3 divide-y divide-border rounded-lg border border-border">{history.calls.slice(0, 20).map(item => <li key={item.id} className="p-3 text-sm"><p className="font-medium">{justCallTitle(item)}</p><p className="mt-0.5 text-xs">{[item.disposition, duration(item.durationSeconds), item.agentName].filter(Boolean).join(' · ') || 'No outcome recorded in JustCall'}</p><p className="mt-0.5 text-xs text-muted-foreground">{when(item.calledAt)} · JustCall call {item.id}</p></li>)}</ul> : history?.available ? <p className="mt-3 text-sm text-muted-foreground">No JustCall calls saved for this contact yet.</p> : null}
+                  {history?.lastSyncedAt ? <p className="mt-2 text-xs text-muted-foreground">Last synced {when(history.lastSyncedAt)}{history.calls.length > 20 ? ` · showing the latest 20 of ${history.calls.length}` : ''}.</p> : null}
+                </>
+              })()}
+            </section>
             <section aria-labelledby="crm-log-call"><h3 id="crm-log-call" className="font-semibold">Log a call</h3><p className="mt-1 text-xs text-muted-foreground">Record the outcome of a call made outside the portal. This does not dial or message the customer.</p>
               <form aria-label="Log CRM call" className="mt-3 space-y-3" onSubmit={event => { event.preventDefault(); logCall(detail.contact.key) }}>
                 <fieldset disabled={saving || uncertain} className="space-y-3 disabled:opacity-60"><legend className="sr-only">Call outcome and callback</legend>
@@ -388,7 +425,7 @@ export function CrmClient({ initialQuery }: { initialQuery?: string } = {}) {
             <section><div className="flex flex-wrap items-center justify-between gap-3"><h3 className="font-semibold">Follow-up tasks</h3><button type="button" className={button} disabled={saving || uncertain} onClick={() => openTask(null, detail.contact)}>Create linked follow-up</button></div><p className="mt-1 text-xs text-muted-foreground">Tasks organize assigned work; they do not send messages or place calls automatically.</p>{detail.tasks.length ? <ul className="mt-3 divide-y divide-border rounded-lg border border-border">{detail.tasks.map(task => <li key={task.id} className="p-3"><button type="button" className={`${cellAction} text-sm font-medium`} disabled={saving || uncertain} onClick={() => openTask(task, detail.contact)}>{task.title}<span className="mt-1 block text-xs font-normal text-muted-foreground">{friendly(task.status)} · {task.ownerName ?? 'Owner unavailable'} · Due {when(task.dueAt)}</span></button>{task.sourceUrl ? <p className="mt-1 text-xs"><SourceLink url={task.sourceUrl}>{task.sourceType} {task.sourceId}</SourceLink></p> : null}{task.status === 'open' || task.status === 'in_progress' ? <form aria-label={`Snooze ${task.title}`} className="mt-2 flex flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void save({ action: 'snooze_task', id: task.id, expectedUpdatedAt: task.updatedAt, schedule: { preset: snoozeChoice[task.id] ?? 'm60', timezone: callForm.timezone } }, 'PATCH') }}><select name={`snooze-${task.id}`} aria-label={`Snooze length for ${task.title}`} className="h-8 rounded-md border border-input bg-background px-2 text-xs" value={snoozeChoice[task.id] ?? 'm60'} disabled={saving || uncertain} onChange={event => { const value = event.target.value as SchedulePreset; setSnoozeChoice(current => ({ ...current, [task.id]: value })) }}>{SNOOZE_PRESETS.map(preset => <option key={preset} value={preset}>{CRM_SCHEDULE_LABELS[preset]}</option>)}</select><Button type="submit" variant="outline" size="sm" disabled={saving || uncertain}>Snooze</Button><span className="text-xs text-muted-foreground">Use Edit for an exact date.</span></form> : null}</li>)}</ul> : <p className="mt-3 text-sm text-muted-foreground">No follow-up tasks returned for this contact.</p>}{detail.truncated.tasks ? <p className="mt-2 text-xs text-muted-foreground">Showing the most recent {detail.limits.tasks} tasks. Use the task index for the full searchable list.</p> : null}</section>
             <section><h3 className="font-semibold">Source leads & orders</h3><div className="mt-3 grid gap-3 sm:grid-cols-2"><div className="rounded-lg border border-border p-3"><h4 className="text-sm font-medium">Leads</h4>{detail.leads.length ? <ul className="mt-2 space-y-3">{detail.leads.map(lead => <li key={lead.id} className="text-xs"><SourceLink url={lead.sourceUrl}>{lead.reference}</SourceLink><p className="mt-1">{lead.part} · {friendly(lead.status)} · {money(lead.quoteAmount)}</p><button type="button" className="mt-1 text-primary underline" disabled={saving} onClick={() => openTask(null, detail.contact, { type: 'quote', id: lead.id })}>Create lead follow-up</button></li>)}</ul> : <p className="mt-2 text-xs text-muted-foreground">No linked leads returned.</p>}{detail.truncated.leads ? <p className="mt-2 text-xs text-muted-foreground">Latest {detail.limits.leads} leads shown; search the lead index for more.</p> : null}</div><div className="rounded-lg border border-border p-3"><h4 className="text-sm font-medium">Orders</h4>{detail.orders.length ? <ul className="mt-2 space-y-3">{detail.orders.map(order => <li key={order.id} className="text-xs"><SourceLink url={order.sourceUrl}>{order.orderNumber}</SourceLink><p className="mt-1">{friendly(order.status)} · {money(order.totalAmount)}</p><button type="button" className="mt-1 text-primary underline" disabled={saving} onClick={() => openTask(null, detail.contact, { type: 'order', id: order.id })}>Create order follow-up</button></li>)}</ul> : <p className="mt-2 text-xs text-muted-foreground">No linked orders returned.</p>}{detail.truncated.orders ? <p className="mt-2 text-xs text-muted-foreground">Latest {detail.limits.orders} orders shown; search the order index for more.</p> : null}</div></div></section>
             <section><h3 className="font-semibold">Contact notes</h3><form aria-label="Add CRM contact note" className="mt-3 space-y-2" onSubmit={event => { event.preventDefault(); void save({ action: 'add_note', note: { contactKey: detail.contact.key, body: note } }) }}><label className="block text-sm">Observed result or next step<textarea name="contactNote" className={field} value={note} rows={3} maxLength={4000} required disabled={saving || uncertain} onChange={event => setNote(event.target.value)} /></label><button type="submit" className={button} disabled={saving || uncertain || !note.trim()}>Save contact note</button></form>{detail.notes.length ? <ol className="mt-4 space-y-3">{detail.notes.map(item => <li key={item.id} className="rounded-lg border border-border p-3"><p className="text-xs text-muted-foreground">{item.authorName} · {when(item.createdAt)}</p><p className="mt-2 whitespace-pre-wrap break-words text-sm">{item.body}</p></li>)}</ol> : <p className="mt-3 text-sm text-muted-foreground">No contact notes recorded.</p>}{detail.truncated.notes ? <p className="mt-2 text-xs text-muted-foreground">Showing the latest {detail.limits.notes} notes.</p> : null}</section>
-            <section aria-labelledby="crm-activity-history"><h3 id="crm-activity-history" className="font-semibold">Activity history</h3><p className="mt-1 text-xs text-muted-foreground">Calls, follow-up changes and tag changes, newest first.</p>
+            <section aria-labelledby="crm-activity-history"><h3 id="crm-activity-history" className="font-semibold">Activity history</h3><p className="mt-1 text-xs text-muted-foreground">Calls, JustCall calls, follow-up changes and tag changes, newest first.</p>
               {(() => { const entries = activityTimeline(detail); return entries.length ? <ol className="mt-3 space-y-3 border-l border-border pl-4">{entries.slice(0, 40).map(entry => <li key={entry.id} className="text-sm"><p className="font-medium">{entry.title}</p>{entry.detail ? <p className="mt-0.5 whitespace-pre-wrap text-xs">{entry.detail}</p> : null}<p className="mt-0.5 text-xs text-muted-foreground">{entry.actor} · {when(entry.at)}</p></li>)}</ol> : <p className="mt-3 text-sm text-muted-foreground">No calls, follow-up changes or tag changes recorded yet.</p> })()}
             </section>
           </div>}

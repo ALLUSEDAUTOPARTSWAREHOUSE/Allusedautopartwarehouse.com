@@ -16,7 +16,7 @@ const policy = load('lib/crm-sync-policy.ts', { '@/lib/crm-policy': crmPolicy })
 const identity = load('lib/crm-identity.ts', { 'server-only': {} })
 const portal = load('lib/portal-employee.ts', { 'server-only': {}, '@/lib/admin-auth': {}, '@/lib/staff-auth': {} })
 const helpers = load('lib/crm-sync.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/portal-employee': portal, '@/lib/crm-identity': identity, '@/lib/crm-sync-policy': policy })
-const crmHelpers = load('lib/crm.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': {}, '@/lib/staff-auth': {}, '@/lib/crm-policy': crmPolicy, '@/lib/crm-identity': identity, '@/lib/crm-schedule': load('lib/crm-schedule.ts'), '@/lib/crm-activity-options': load('lib/crm-activity-options.ts') })
+const crmHelpers = load('lib/crm.ts', { 'server-only': {}, '@/lib/db': { pool: {} }, '@/lib/admin-auth': {}, '@/lib/staff-auth': {}, '@/lib/crm-policy': crmPolicy, '@/lib/crm-identity': identity, '@/lib/crm-schedule': load('lib/crm-schedule.ts'), '@/lib/crm-activity-options': load('lib/crm-activity-options.ts'), '@/lib/justcall': load('lib/justcall.ts', { '@/lib/justcall-dialer': load('lib/justcall-dialer.ts') }), '@/lib/justcall-dialer': load('lib/justcall-dialer.ts') })
 const http = load('lib/crm-sync-http.ts', { 'server-only': {}, '@/lib/request-origin': load('lib/request-origin.ts'), '@/lib/portal-employee': portal, '@/lib/crm-sync': helpers })
 const key = (type, value) => `${type}:${createHash('md5').update(value).digest('hex')}`
 const aliceKey = key('email', 'alice@example.test'), phoneKey = key('phone', '5550101000')

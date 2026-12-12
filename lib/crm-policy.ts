@@ -99,6 +99,17 @@ export interface CrmCall { id: string; disposition: CrmCallDisposition; disposit
 export type CrmTaskHistoryAction = 'created' | 'updated' | 'snoozed' | 'rescheduled' | 'completed' | 'cancelled' | 'reopened'
 export interface CrmTaskHistory { id: string; taskId: string; action: CrmTaskHistoryAction; fromDueAt: string | null; toDueAt: string | null; fromStatus: string | null; toStatus: string; timezone: string | null; actorName: string; createdAt: string }
 export interface CrmTagHistory { id: string; tagId: string; tagLabel: string; action: 'added' | 'removed'; actorName: string; createdAt: string }
+/** A call copied from JustCall. `contactNumber` is the customer number JustCall reported, which matched one of the contact's numbers when it was saved. */
+export interface CrmJustCallCall {
+  id: string; contactNumber: string; direction: 'incoming' | 'outgoing' | null; callType: string | null; disposition: string | null
+  agentName: string | null; agentEmail: string | null; lineNumber: string | null; calledAt: string | null; durationSeconds: number | null; lastSyncedAt: string
+}
+export interface CrmJustCallHistory { configured: boolean; available: boolean; calls: CrmJustCallCall[]; lastSyncedAt: string | null }
+export interface CrmJustCallSyncResult {
+  success: true; contactKey: string; numbersChecked: string[]; numbersSkipped: number; received: number; saved: number; added: number; unmatched: number; complete: boolean; checkedAt: string
+  justcall: CrmJustCallHistory
+}
+export const crmJustCallSyncSchema = z.object({ scope: crmDataScopeSchema.default('operational') }).strict()
 export interface CrmSnapshot {
   available: true; checkedAt: string; view: CrmView; scope: 'operational' | 'test' | 'unreviewed' | 'all'; items: Array<CrmContact | CrmLead | CrmOrder | CrmTask>
   pagination: { page: number; pageSize: number; total: number; hasMore: boolean }
@@ -109,7 +120,7 @@ export interface CrmSnapshot {
 export interface CrmContactDetail {
   requestedKey: string; resolution: { requestedKey: string; canonicalKey: string; alias: boolean; reason: 'source_key' | 'current_unique_alias' };
   scope: 'operational' | 'test' | 'unreviewed' | 'all'; contact: CrmContact; leads: CrmLead[]; orders: CrmOrder[]; tasks: CrmTask[]; notes: CrmNote[]; checkedAt: string
-  tags: CrmTag[]; calls: CrmCall[]; taskHistory: CrmTaskHistory[]; tagHistory: CrmTagHistory[]
+  tags: CrmTag[]; calls: CrmCall[]; taskHistory: CrmTaskHistory[]; tagHistory: CrmTagHistory[]; justcall: CrmJustCallHistory
   limits: { leads: number; orders: number; tasks: number; notes: number }
   truncated: { leads: boolean; orders: boolean; tasks: boolean; notes: boolean }
 }

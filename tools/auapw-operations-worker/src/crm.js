@@ -111,18 +111,24 @@ function preferences(value) {
   if (justcallEmail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(justcallEmail)) issue('Enter a valid JustCall account email or leave it blank.');
   return { emailClient: value.emailClient, displayName: text(value.displayName, 120, 'display name'), signature: text(value.signature, 2000, 'signature'), justcallEmail, justcallLine: text(value.justcallLine, 80, 'JustCall line label') };
 }
-function settingsResponse(value = DEFAULT_PREFERENCES, version = 0, updatedAt = null) {
+/** The JustCall API key and secret as one Authorization value, or null when either is missing or malformed. */
+export function justcallCredentials(env) {
+  const usable = value => typeof value === 'string' && value.trim() && value.length <= 2048 && !/[\r\n\u0000]/.test(value);
+  return env && usable(env.JUSTCALL_API_KEY) && usable(env.JUSTCALL_API_SECRET) ? `${env.JUSTCALL_API_KEY.trim()}:${env.JUSTCALL_API_SECRET.trim()}` : null;
+}
+function settingsResponse(value = DEFAULT_PREFERENCES, version = 0, updatedAt = null, apiConnected = false) {
   return { ok: true, storageReady: true, revision: version, preferences: { ...value }, updatedAt,
-    connections: { justcall: { dialerReady: true, apiConnected: false }, email: { composeReady: true, inboxConnected: false } }, officialLinks: { ...OFFICIAL_LINKS }, canManageTeam: false };
+    connections: { justcall: { dialerReady: true, apiConnected }, email: { composeReady: true, inboxConnected: false } }, officialLinks: { ...OFFICIAL_LINKS }, canManageTeam: false };
 }
 export async function getCommunicationSettings(env, user) {
   actor(user); let row;
   try { row = await first(env.OPS, 'SELECT schema_version,preferences_json,revision,updated_at FROM ops_communication_preferences WHERE user_id=?', [user.id]); }
   catch { storage(); }
-  if (!row) return settingsResponse();
+  const apiConnected = Boolean(justcallCredentials(env));
+  if (!row) return settingsResponse(DEFAULT_PREFERENCES, 0, null, apiConnected);
   try {
     if (row.schema_version !== 1 || !Number.isSafeInteger(row.revision) || row.revision < 1) storage();
-    return settingsResponse(preferences(JSON.parse(row.preferences_json)), row.revision, row.updated_at);
+    return settingsResponse(preferences(JSON.parse(row.preferences_json)), row.revision, row.updated_at, apiConnected);
   } catch { storage(); }
 }
 async function receiptResponse(env, user, row, duplicate = true) {
@@ -135,7 +141,7 @@ async function receiptResponse(env, user, row, duplicate = true) {
     let settings;
     try {
       if (!Number.isSafeInteger(saved.settings.revision) || saved.settings.revision < 1) storage();
-      settings = settingsResponse(preferences(saved.settings.preferences), saved.settings.revision, saved.settings.updatedAt);
+      settings = settingsResponse(preferences(saved.settings.preferences), saved.settings.revision, saved.settings.updatedAt, Boolean(justcallCredentials(env)));
     } catch { storage(); }
     return { ok: true, requestId: row.request_id, duplicate, settings, currentSettings: await getCommunicationSettings(env, user) };
   }
