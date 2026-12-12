@@ -245,3 +245,41 @@ test('My CRM filters follow-ups by tag and keeps the tag across pages',async()=>
   assert.deepEqual(h.navigations,['crm/home?status=all&period=all&tag='+tagId+'&page=1']);
   const bad=harness();await bad.renderCrmWorkspace({view:'home',params:new URLSearchParams({tag:'nope'}),requestId:1});assert.match(bad.node('#page').innerHTML,/not valid/);assert.equal(bad.calls.length,0);
 });
+
+function justcall(extra={}){return {configured:true,available:true,lastSyncedAt:'2026-11-28T19:45:00.000Z',calls:[{id:'9001',contactNumber:'15551234567',direction:'outgoing',callType:'Answered',disposition:null,agentName:'<b>Agent</b>',agentEmail:'agent@example.invalid',lineNumber:'+1 555 010 0000',calledAt:'2026-11-28T19:40:00.000Z',durationSeconds:125,lastSyncedAt:'2026-11-28T19:45:00.000Z'}],...extra};}
+
+test('JustCall calls show in tags & history and Sync posts only the record reference',async()=>{
+  const posts=[];
+  const h=harness(call=>{if(call.method==='POST'){posts.push(call);return {ok:true,module:'leads',recordId,number:'15551234567',received:3,saved:2,added:1,unmatched:1,complete:true,syncedAt:'2026-11-28T20:00:00.000Z',justcall:justcall({calls:[...justcall().calls,{...justcall().calls[0],id:'9002',direction:'incoming'}]})};}return activity({justcall:justcall()});});
+  await h.openCrmActivity('leads',recordId);
+  let html=h.node('#modal-host').innerHTML;
+  for(const text of ['JustCall calls','Outgoing · Answered','2 min 5 s','Last synced','Nothing is dialled','JustCall call · outgoing'])assert.ok(html.includes(text),text);
+  assert.doesNotMatch(html,/<b>Agent/);assert.match(html,/&lt;b&gt;Agent/);
+  assert.doesNotMatch(html,/id="crm-justcall-sync" disabled/);
+  h.node('#crm-justcall-sync').onclick();await flush();await flush();
+  assert.equal(posts.length,1);assert.equal(posts[0].path,'/api/crm/justcall');assert.deepEqual(posts[0].body,{module:'leads',recordId});
+  html=h.node('#modal-host').innerHTML;
+  assert.match(html,/2 JustCall calls matched this lead \(1 new\)\. Nothing was dialled\./);assert.ok(html.includes('Incoming · Answered'));
+});
+
+test('JustCall sync is disabled until secrets and storage exist, and failures are shown without saving anything',async()=>{
+  const off=harness(call=>activity({justcall:justcall({configured:false,calls:[],lastSyncedAt:null})}));
+  await off.openCrmActivity('leads',recordId);
+  assert.match(off.node('#modal-host').innerHTML,/JustCall is not connected[\s\S]*id="crm-justcall-sync" disabled/);
+  const unmigrated=harness(call=>activity({justcall:justcall({available:false,calls:[],lastSyncedAt:null})}));
+  await unmigrated.openCrmActivity('leads',recordId);
+  assert.match(unmigrated.node('#modal-host').innerHTML,/crm-justcall-schema\.sql[\s\S]*id="crm-justcall-sync" disabled/);
+  const failing=harness(call=>call.method==='POST'?Promise.reject(statusError(429,'JustCall rate limit reached. Wait a minute before syncing again.')):activity({justcall:justcall()}));
+  await failing.openCrmActivity('leads',recordId);
+  failing.node('#crm-justcall-sync').onclick();await flush();await flush();
+  const html=failing.node('#modal-host').innerHTML;
+  assert.match(html,/JustCall rate limit reached/);assert.ok(html.includes('Outgoing · Answered'));assert.doesNotMatch(html,/matched this lead/);
+});
+
+test('unverifiable JustCall history fails the activity read instead of rendering it',async()=>{
+  for(const bad of [justcall({calls:[{...justcall().calls[0],id:'not-a-number'}]}),justcall({calls:[{...justcall().calls[0],contactNumber:'123'}]}),justcall({configured:'yes'}),justcall({calls:new Array(51).fill(justcall().calls[0])})]){
+    const h=harness(()=>activity({justcall:bad}));
+    await h.openCrmActivity('leads',recordId);
+    assert.match(h.node('#modal-host').innerHTML,/Record activity unavailable/);assert.doesNotMatch(h.node('#modal-host').innerHTML,/Agent/);
+  }
+});

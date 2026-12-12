@@ -32,6 +32,18 @@ Every task creation, update, snooze, completion, cancellation and reopening writ
 
 API actions: `POST` with `add_tag`, `remove_tag` or `log_call`, and `PATCH` with `snooze_task`. All use strict schemas; times are resolved on the server, and custom times in a skipped daylight-saving hour, more than a minute in the past, or more than 366 days ahead are rejected.
 
+## JustCall click-to-call and call history
+
+The contact dialog has a JustCall section. **Call in JustCall** opens the official JustCall dialer (`https://app.justcall.io/dialer?numbers=+…`) in a new tab with the contact's number. The person places the call in JustCall; the CRM never dials, texts or emails a customer.
+
+**Sync JustCall calls** posts to `POST /api/admin/crm/contacts/{key}/justcall` (CRM administrators only, same origin, `{ "scope": "operational" | "test" }`). The server collects the contact's phone numbers (the contact record plus its matched source records), normalizes them to digits with a country code (a 10-digit number is read as US/Canada), and checks at most three numbers with `GET https://api.justcall.io/v2.1/calls?contact_number=…`, two pages of 100 calls each. Only calls whose customer number equals the checked number are saved; others are counted as unmatched. Pagination links are followed only on the same JustCall endpoint, responses are capped at 2 MiB, and each request times out after 12 seconds.
+
+Saved calls go in `crm_justcall_calls`, keyed by JustCall's call ID, with direction, type, disposition, agent, JustCall line, time (UTC) and duration. Call notes, recordings, transcripts and AI data are not copied. Syncing again updates calls in place. Each sync writes one `justcall_synced` audit event with the numbers checked and the matched, new and unmatched counts, and `customerContacted: false`. The dialog lists the latest calls and adds them to the activity history.
+
+Sync needs `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` (the same variables the Phone & email page uses) and a JustCall Team plan or higher. Without them the button is disabled and the section says JustCall is not connected; requests return 503 `JUSTCALL_NOT_CONFIGURED`. Other responses: 409 `JUSTCALL_NO_NUMBER` when the contact has no usable number, 429 `JUSTCALL_RATE_LIMITED`, and 502 `JUSTCALL_FORBIDDEN` or `JUSTCALL_UNAVAILABLE` for rejected credentials or provider errors. JustCall keeps about three months of history.
+
+The request format follows JustCall's v2.1 documentation and is covered by local fixtures only; check one sync against the live account after adding the variables.
+
 ## Manual contact editing
 
 Contact rows and detail expose `origin: manual|source|mixed`, `manualId`, `manualUpdatedAt`, and `manualValues`. `manualValues` is the actual saved manual profile, including its exact PostgreSQL microsecond version. It is null for a source-only contact or a group without one unambiguous manual record. Displayed contact email/phone can fall back to order/lead data; those fallback values are not silently copied into the manual edit form.
@@ -60,6 +72,8 @@ Source-only names, emails, phone numbers, order amounts and lead values remain r
 Review `scripts/crm.sql` and run `pnpm run migrate:crm` against the intended database after its existing commerce and staff schemas are ready. The migration creates only manual-contact, task, note, contact-owner and CRM-audit tables. It does not migrate or alter the original orders/leads. Missing required storage yields a useful 503 response instead of invented empty data.
 
 Apply `pnpm run migrate:crm-activity` (reviewed SQL in `scripts/crm-activity.sql`) for tags, call outcomes and task history. It only adds tables and indexes. Until it runs, the CRM still loads with no activity shown, and creating or updating tasks still works without history rows, but adding tags, logging calls and snoozing return the 503 storage error.
+
+Apply `pnpm run migrate:crm-justcall` (reviewed SQL in `scripts/crm-justcall.sql`) for JustCall call history. It only adds one table and an index. Until it runs, the JustCall section says storage is not set up and sync returns the 503 storage error; click-to-call still works.
 
 Also apply `pnpm run migrate:crm-sync` after the commerce, CRM, live-chat and order-operations schemas are ready; its classification and matching storage is required for scoped reads. No record is automatically classified or imported by that migration.
 

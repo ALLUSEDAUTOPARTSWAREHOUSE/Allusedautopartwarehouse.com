@@ -8,10 +8,12 @@ import { crmContactCtes } from '@/lib/crm-identity'
 import type { CrmDataScope } from '@/lib/crm-sync-policy'
 import { CrmScheduleError, resolveCrmSchedule, type CrmScheduleRequest } from '@/lib/crm-schedule'
 import { CRM_CALL_DISPOSITIONS } from '@/lib/crm-activity-options'
+import { JustCallError, justCallCredentials, listJustCallCallsForNumber, type JustCallCall } from '@/lib/justcall'
+import { justCallNumber } from '@/lib/justcall-dialer'
 import {
   CRM_TAG_LIMIT,
-  crmContactKeySchema, crmCreateContactSchema, crmCreateRequestSchema, crmQuerySchema, crmUpdateRequestSchema, crmDataScopeSchema, crmTaskIdSchema,
-  type CrmCall, type CrmCallDisposition, type CrmContact, type CrmContactDetail, type CrmLead, type CrmManualContact, type CrmNote, type CrmOrder, type CrmSnapshot,
+  crmContactKeySchema, crmCreateContactSchema, crmCreateRequestSchema, crmJustCallSyncSchema, crmQuerySchema, crmUpdateRequestSchema, crmDataScopeSchema, crmTaskIdSchema,
+  type CrmCall, type CrmCallDisposition, type CrmContact, type CrmContactDetail, type CrmJustCallCall, type CrmJustCallHistory, type CrmJustCallSyncResult, type CrmLead, type CrmManualContact, type CrmNote, type CrmOrder, type CrmSnapshot,
   type CrmTag, type CrmTagHistory, type CrmTask, type CrmTaskDetail, type CrmTaskHistory, type CrmTaskHistoryAction,
 } from '@/lib/crm-policy'
 
@@ -68,6 +70,14 @@ const taskHistory = (row: Row): CrmTaskHistory => ({
   fromStatus: scalar(row.from_status), toStatus: String(row.to_status), timezone: scalar(row.timezone), actorName: String(row.actor_name), createdAt: iso(row.created_at),
 })
 const tagHistory = (row: Row): CrmTagHistory => ({ id: String(row.id), tagId: String(row.tag_id), tagLabel: String(row.tag_label), action: row.action === 'removed' ? 'removed' : 'added', actorName: String(row.actor_name), createdAt: iso(row.created_at) })
+const justCallRow = (row: Row): CrmJustCallCall => ({
+  id: String(row.justcall_call_id), contactNumber: String(row.contact_number), direction: row.direction === 'incoming' || row.direction === 'outgoing' ? row.direction : null,
+  callType: scalar(row.call_type), disposition: scalar(row.disposition), agentName: scalar(row.agent_name), agentEmail: scalar(row.agent_email), lineNumber: scalar(row.line_number),
+  calledAt: row.called_at === null || row.called_at === undefined ? null : utc(row.called_at), durationSeconds: row.duration_seconds === null || row.duration_seconds === undefined ? null : Number(row.duration_seconds),
+  lastSyncedAt: utc(row.last_synced_at)!,
+})
+// Three numbers with two 100-call pages each stays inside JustCall's smallest per-minute burst limit (30).
+const JUSTCALL_MAX_NUMBERS = 3
 const sameInstant = (a: unknown, b: unknown) => (a === null || a === undefined) ? (b === null || b === undefined) : (b !== null && b !== undefined && new Date(iso(a)).getTime() === new Date(iso(b)).getTime())
 const OPEN_STATUSES = ['open', 'in_progress']
 const utc = (value: unknown) => value === null || value === undefined ? null : new Date(iso(value)).toISOString()
@@ -106,8 +116,8 @@ function storageError(error: unknown): never {
   throw new CrmError('CRM data could not be read or saved. Refresh the workspace before retrying.', 503, 'CRM_STORAGE_ERROR')
 }
 
-export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect'>; session: () => Promise<CrmActor | null>; now?: () => number }) {
-  const database = deps.database, now = deps.now ?? Date.now
+export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect'>; session: () => Promise<CrmActor | null>; now?: () => number; environment?: () => Record<string, string | undefined>; fetcher?: typeof fetch }) {
+  const database = deps.database, now = deps.now ?? Date.now, environment = deps.environment ?? (() => process.env)
   async function requireCrmAdministrator(): Promise<CrmActor> {
     let actor: CrmActor | null
     try { actor = await deps.session() } catch { throw new CrmError('Administrator authorization could not be verified.', 503, 'AUTH_UNAVAILABLE') }
@@ -189,7 +199,66 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
   async function aliasKeys(client: QueryClient, key: string, scope: CrmDataScope = 'operational') {
     const { rows } = await client.query<Row>(`${crmContactCtes(scope)} SELECT original_contact_key FROM contact_aliases WHERE canonical_key=$1 ORDER BY original_contact_key LIMIT 50`, [key])
     return [key, ...rows.map(row => String(row.original_contact_key)).filter(value => value !== key)]
+  }  async function justCallHistory(client: QueryClient, keys: string[]): Promise<CrmJustCallHistory> {
+    const marks = keys.map((_, index) => `$${index + 1}`).join(',')
+    const rows = await optionalRows(client.query<Row>(`SELECT justcall_call_id,contact_number,direction,call_type,disposition,agent_name,agent_email,line_number,called_at,duration_seconds,last_synced_at FROM public.crm_justcall_calls WHERE contact_key IN (${marks}) ORDER BY called_at DESC,justcall_call_id DESC LIMIT 100`, keys))
+    const calls = (rows ?? []).map(justCallRow)
+    return { configured: Boolean(justCallCredentials(environment())), available: rows !== null, calls, lastSyncedAt: calls.reduce<string | null>((latest, item) => !latest || item.lastSyncedAt > latest ? item.lastSyncedAt : latest, null) }
   }
+  /**
+   * Copies the contact's recent JustCall calls into the CRM. Only calls whose customer number equals one of the
+   * contact's own numbers are kept, so a call JustCall returns for a near-match never attaches to the wrong contact.
+   * JustCall is read before the database transaction; the saved calls and their audit row commit together.
+   */
+  async function syncJustCallCalls(rawKey: string, raw: unknown): Promise<CrmJustCallSyncResult> {
+    const actor = await requireCrmAdministrator(), key = parse(crmContactKeySchema, rawKey), { scope } = parse(crmJustCallSyncSchema, raw ?? {})
+    const credentials = justCallCredentials(environment())
+    if (!credentials) throw new CrmError('JustCall is not connected. Set JUSTCALL_API_KEY and JUSTCALL_API_SECRET in the deployment settings.', 503, 'JUSTCALL_NOT_CONFIGURED')
+    let current: CrmContact, keys: string[], phones: Row[]
+    try {
+      current = await getContact(database, key, scope)
+      keys = await aliasKeys(database, current.key, scope)
+      phones = (await database.query<Row>(`${crmContactCtes(scope)} SELECT DISTINCT phone FROM source_contacts WHERE contact_key=$1 AND phone IS NOT NULL LIMIT 20`, [current.key])).rows
+    } catch (error) { return storageError(error) }
+    const numbers = [...new Set([current.phone, ...phones.map(row => scalar(row.phone))].map(justCallNumber).filter((value): value is string => Boolean(value)))].sort()
+    if (!numbers.length) throw new CrmError('This contact has no phone number JustCall can search. Add a full phone number first.', 409, 'JUSTCALL_NO_NUMBER')
+    const checked = numbers.slice(0, JUSTCALL_MAX_NUMBERS), found = new Map<string, JustCallCall>()
+    let received = 0, unmatched = 0, complete = numbers.length <= JUSTCALL_MAX_NUMBERS
+    for (const number of checked) {
+      let result: Awaited<ReturnType<typeof listJustCallCallsForNumber>>
+      try { result = await listJustCallCallsForNumber({ credentials, number, fetcher: deps.fetcher }) } catch (error) {
+        if (error instanceof JustCallError) throw new CrmError(error.message, error.code === 'rate_limited' ? 429 : 502, error.code === 'forbidden' ? 'JUSTCALL_FORBIDDEN' : error.code === 'rate_limited' ? 'JUSTCALL_RATE_LIMITED' : 'JUSTCALL_UNAVAILABLE')
+        throw error
+      }
+      received += result.calls.length
+      complete &&= result.complete
+      for (const item of result.calls) {
+        if (item.contactNumber === number) found.set(item.id, item)
+        else unmatched++
+      }
+    }
+    const ids = [...found.keys()]
+    return transaction(async client => {
+      await assertActor(client, actor)
+      const existing = new Set<string>()
+      for (let start = 0; start < ids.length; start += 200) {
+        const chunk = ids.slice(start, start + 200)
+        const { rows } = await client.query<Row>(`SELECT justcall_call_id FROM public.crm_justcall_calls WHERE justcall_call_id IN (${chunk.map((_, index) => `$${index + 1}`).join(',')})`, chunk)
+        for (const row of rows) existing.add(String(row.justcall_call_id))
+      }
+      for (const item of found.values()) {
+        // A call keeps the contact it was first saved under; later contact merges reach it through alias keys.
+        await client.query(`INSERT INTO public.crm_justcall_calls(justcall_call_id,contact_key,contact_number,direction,call_type,disposition,agent_name,agent_email,line_number,called_at,duration_seconds,synced_by)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+          ON CONFLICT(justcall_call_id) DO UPDATE SET direction=excluded.direction,call_type=excluded.call_type,disposition=excluded.disposition,agent_name=excluded.agent_name,agent_email=excluded.agent_email,line_number=excluded.line_number,called_at=excluded.called_at,duration_seconds=excluded.duration_seconds,last_synced_at=NOW(),synced_by=excluded.synced_by`,
+          [item.id, current.key, item.contactNumber, item.direction, item.callType, item.disposition, item.agentName, item.agentEmail, item.lineNumber, item.calledAt, item.durationSeconds, actorId(actor)])
+      }
+      const added = ids.filter(id => !existing.has(id)).length, numbersSkipped = numbers.length - checked.length
+      await audit(client, actor, 'justcall_synced', current.key, null, { numbersChecked: checked.length, numbersSkipped, received, saved: found.size, added, unmatched, complete, customerContacted: false })
+      return { success: true as const, contactKey: current.key, numbersChecked: checked, numbersSkipped, received, saved: found.size, added, unmatched, complete, checkedAt: new Date(now()).toISOString(), justcall: await justCallHistory(client, keys) }
+    })
+  }
+
   async function getCrmSnapshot(raw: unknown = {}): Promise<CrmSnapshot> {
     await requireCrmAdministrator()
     const input = parse(crmQuerySchema, raw), pattern = like(input.search), offset = (input.page - 1) * input.pageSize, contactCte = crmContactCtes(input.scope)
@@ -253,7 +322,7 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
         optionalRows(database.query<Row>(`SELECT id,task_id,action,from_due_at,to_due_at,from_status,to_status,timezone,actor_name,created_at FROM public.crm_task_history WHERE contact_key IN (${marks}) ORDER BY created_at DESC,id LIMIT 100`, keys)),
         optionalRows(database.query<Row>(`SELECT id,tag_id,tag_label,action,actor_name,created_at FROM public.crm_tag_history WHERE contact_key IN (${marks}) ORDER BY created_at DESC,id LIMIT 50`, keys)),
       ])
-      const activity = { tags: (tags ?? []).map(tag), calls: (calls ?? []).map(call), taskHistory: (history ?? []).map(taskHistory), tagHistory: (tagEvents ?? []).map(tagHistory) }
+      const activity = { tags: (tags ?? []).map(tag), calls: (calls ?? []).map(call), taskHistory: (history ?? []).map(taskHistory), tagHistory: (tagEvents ?? []).map(tagHistory), justcall: await justCallHistory(database, keys) }
       return { ...activity, requestedKey: key, resolution: { requestedKey: key, canonicalKey: current.key, alias: key !== current.key, reason: key === current.key ? 'source_key' : 'current_unique_alias' }, scope, contact: current, leads: leads.rows.slice(0, 100).map(lead), orders: orders.rows.slice(0, 100).map(order), tasks: tasks.rows.slice(0, 100).map(task), notes: notes.rows.slice(0, 100).map(note), checkedAt: new Date().toISOString(), limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: leads.rows.length > 100, orders: orders.rows.length > 100, tasks: tasks.rows.length > 100, notes: notes.rows.length > 100 } }
     } catch (error) { return storageError(error) }
   }
@@ -431,7 +500,7 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
       return { success: true as const, task: task(saved.rows[0]) }
     })
   }
-  return { requireCrmAdministrator, getCrmSnapshot, getCrmContact, getCrmTask, createCrmItem, updateCrmItem }
+  return { requireCrmAdministrator, getCrmSnapshot, getCrmContact, getCrmTask, createCrmItem, updateCrmItem, syncJustCallCalls }
 }
 
 const service = createCrmService({ database: pool, session: async () => {
@@ -441,4 +510,4 @@ const service = createCrmService({ database: pool, session: async () => {
   if (!staff || staff.id !== session.staffId || staff.email !== session.email || staff.role !== session.staffRole || staff.accessLevel !== 'all') return null
   return { ...session, sessionVersion: staff.sessionVersion }
 } })
-export const { requireCrmAdministrator, getCrmSnapshot, getCrmContact, getCrmTask, createCrmItem, updateCrmItem } = service
+export const { requireCrmAdministrator, getCrmSnapshot, getCrmContact, getCrmTask, createCrmItem, updateCrmItem, syncJustCallCalls } = service

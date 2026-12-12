@@ -15,6 +15,7 @@ import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } fr
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
 import { getCrmRecordActivity, mutateCrmActivity, getCrmActivityRequest, listCrmTags } from './crm-activity.js';
+import { syncRecordJustcall, justcallConfigured } from './crm-justcall.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 
 export const BUILD = '2026.11.30-communications.1';
@@ -92,7 +93,7 @@ async function settingsView(env,user){
    integration('Work availability and assignment',ready(routing),'Availability, presence and assignment history storage is ready. Individual Sales and Staff can opt in from their dashboard.','Availability and automatic assignment storage is unavailable.'),
    integration('CRM follow-ups and preferences',ready(crm),'Record-bound follow-ups, tags, call outcomes, callbacks and personal communication preferences are ready. Open My CRM or Calls & email.','CRM follow-up and communication preference storage is unavailable.'),
    integration('Buying, Support & internal conversations',ready(collaboration),'Department queues, current membership, record messages and source-attribution storage are ready.','Team-work storage is unavailable. Apply or repair the reviewed collaboration schema.'),
-   {name:'JustCall dialer',status:'setup available',detail:'Calls & email opens the official JustCall dialer for a user-reviewed number. Sign in to JustCall to place the call. Call-history API sync is not connected.',lastChecked:checkedAt},
+   {name:'JustCall dialer',status:justcallConfigured(env)?'connected':'setup available',detail:justcallConfigured(env)?'Calls & email opens the official JustCall dialer for a user-reviewed number. Sign in to JustCall to place the call. Call history can be synced into each lead or order on request; the portal never places calls.':'Calls & email opens the official JustCall dialer for a user-reviewed number. Sign in to JustCall to place the call. Call-history sync needs the JUSTCALL_API_KEY and JUSTCALL_API_SECRET Worker secrets.',lastChecked:checkedAt},
    {name:'Email workspace',status:'setup available',detail:'Choose System email, Gmail or Outlook and save your signature in Calls & email. Drafting and app handoff are available; inbox sync and server-side sending are not connected.',lastChecked:checkedAt},
    {name:'Customer messaging',status:'not connected',detail:'No automatic external messages are sent.'},
    {name:'Public reviews',status:ready(reviews)?'setup available':'storage unavailable',detail:ready(reviews)?'Review configuration, history and cache tables are reachable. Open Reviews to check provider credentials and saved listing status.':'Review connection storage is unavailable. Apply or repair its reviewed operations schema.',lastChecked:checkedAt}
@@ -166,6 +167,11 @@ async function handleApi(request,env,ctx,url){
   if(request.method!=='POST')return json({error:'Use the CRM record panel to save tags, calls and callbacks.'},405,headers);
   if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON CRM activity request.',415);
   return json(await mutateCrmActivity(env,user,await body(request,16384),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ if(path==='/api/crm/justcall'){
+  if(request.method!=='POST')return json({error:'Use Sync JustCall calls on a lead or order.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON JustCall sync request.',415);
+  return json(await syncRecordJustcall(env,user,await body(request,4096),{verifySession:liveSessionVerifier(env,request)}),200,headers);
  }
  const crmActivityReceipt=path.match(/^\/api\/crm\/activity\/requests\/([a-f0-9-]+)$/i);
  if(crmActivityReceipt){if(request.method!=='GET')return json({error:'CRM receipts are read-only.'},405,headers);return json(await getCrmActivityRequest(env,user,crmActivityReceipt[1]),200,headers);}

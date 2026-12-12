@@ -21,6 +21,7 @@
     "migrate:staff-access": "node scripts/migrate-staff-access.mjs",
     "migrate:crm": "node scripts/migrate-crm.mjs",
     "migrate:crm-activity": "node scripts/migrate-crm-activity.mjs",
+    "migrate:crm-justcall": "node scripts/migrate-crm-justcall.mjs",
     "migrate:marketing-finance": "node scripts/migrate-marketing-finance.mjs",
     "migrate:fulfillment": "node scripts/migrate-fulfillment.mjs",
     "migrate:product-editor": "node scripts/migrate-product-editor.mjs",

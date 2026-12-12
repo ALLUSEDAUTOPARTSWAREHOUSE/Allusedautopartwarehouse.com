@@ -6,6 +6,7 @@ import {
   issue, actor, storage, keys, text, uuid, revision, hash, all, first, verifyActor, limited,
   recordAccess, assignmentGuard, followup, moduleAndRecord,
 } from './crm.js';
+import { recordJustcallHistory } from './crm-justcall.js';
 
 export const CALL_DISPOSITIONS = Object.freeze({
   answered: 'Answered', voicemail: 'Left voicemail', no_answer: 'No answer', callback: 'Callback requested',
@@ -306,11 +307,12 @@ export async function getCrmRecordActivity(env, user, module, recordId, { now = 
       all(env.OPS, `SELECT ${TASK_FIELDS} FROM ops_crm_followups WHERE module=? AND record_id=? ORDER BY CASE status WHEN 'open' THEN 0 ELSE 1 END,due_at ASC,id ASC LIMIT 50`, [module, recordId]),
       all(env.OPS, 'SELECT id,followup_id,action,from_due_at,to_due_at,from_status,to_status,timezone,revision,actor_name,created_at FROM ops_crm_followup_history WHERE module=? AND record_id=? ORDER BY created_at DESC,id DESC LIMIT 100', [module, recordId]),
       all(env.OPS, 'SELECT id,tag_id,tag_label,action,actor_name,created_at FROM ops_crm_tag_history WHERE module=? AND record_id=? ORDER BY created_at DESC,id DESC LIMIT 50', [module, recordId]),
+      recordJustcallHistory(env, module, recordId),
     ]);
   } catch (error) { if (error?.crm) throw error; storage(); }
   // Do not return activity to an owner who lost the assignment while it was being read.
   if (limited(user)) await recordAccess(env, user, module, recordId, { existence: false });
-  const [tags, catalog, calls, followups, history, tagHistory] = results;
+  const [tags, catalog, calls, followups, history, tagHistory, justcall] = results;
   return {
     ok: true, module, recordId, asOf: new Date(now).toISOString(), tags, catalog: catalog.map(row => ({ id: row.id, label: row.label })),
     calls: calls.map(row => ({ id: row.id, disposition: row.disposition, dispositionLabel: CALL_DISPOSITIONS[row.disposition] || row.disposition, note: row.note, callbackId: row.callback_id, actorName: row.actor_name, createdAt: row.created_at })),
@@ -318,7 +320,7 @@ export async function getCrmRecordActivity(env, user, module, recordId, { now = 
     followupHistory: history.map(row => ({ id: row.id, followupId: row.followup_id, action: row.action, fromDueAt: row.from_due_at, toDueAt: row.to_due_at, fromStatus: row.from_status, toStatus: row.to_status, timezone: row.timezone, revision: row.revision, actorName: row.actor_name, createdAt: row.created_at })),
     tagHistory: tagHistory.map(row => ({ id: row.id, tagId: row.tag_id, label: row.tag_label, action: row.action, actorName: row.actor_name, createdAt: row.created_at })),
     dispositions: Object.entries(CALL_DISPOSITIONS).map(([key, label]) => ({ key, label })),
-    schedulePresets: Object.keys(SCHEDULE_PRESETS), tomorrowHour: TOMORROW_HOUR,
+    schedulePresets: Object.keys(SCHEDULE_PRESETS), tomorrowHour: TOMORROW_HOUR, justcall,
   };
 }
 

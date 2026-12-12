@@ -16,7 +16,7 @@ function fixture(t) {
   const source = new DatabaseSync(':memory:'), ops = new DatabaseSync(':memory:');
   t.after(() => { source.close(); ops.close(); });
   source.exec("CREATE TABLE parts_requests(id TEXT PRIMARY KEY); CREATE TABLE orders(id TEXT PRIMARY KEY); INSERT INTO parts_requests VALUES('lead-fixture'),('other-lead'); INSERT INTO orders VALUES('order-fixture');");
-  for (const file of ['schema.sql','manual-records-schema.sql','crm-schema.sql','crm-activity-schema.sql']) ops.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
+  for (const file of ['schema.sql','manual-records-schema.sql','crm-schema.sql','crm-activity-schema.sql','crm-justcall-schema.sql']) ops.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
   const calls = [], state = { beforeBatch: null, afterRead: null, failAudit: false, failReceipt: false, loseAcknowledgment: false, blockReceipts: false, blockAfterCommit: false };
   const bind = (db, name) => ({
     prepare(query) {

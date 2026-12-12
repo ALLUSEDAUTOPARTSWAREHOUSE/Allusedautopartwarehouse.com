@@ -378,13 +378,30 @@ This adds requirements CRM-03 to CRM-06 to My CRM. Apply `crm-activity-schema.sq
 Open a lead or order and choose **Log call** or **Tags & history**. On My CRM, each follow-up has **Snooze & history**. The panel covers:
 
 - **Tags (CRM-03).** Add an existing tag or type a new one (1–40 characters; names are matched without regard to case or repeated spaces). Remove a tag with its ×. My CRM filters follow-ups by tag, and `/api/crm/tags` lists tags with record counts. Sales and Staff counts cover only their currently assigned records. The tag list holds at most 200 tags. Every add and remove is kept in the record's history and written to `events`.
-- **Call outcomes (CRM-04).** Record answered, left voicemail, no answer, callback requested, interested, quote, not interested, wrong number or closed, with conversation notes up to 4,000 characters. Recording an outcome does not place, log or sync a call with JustCall. CRM-07 still needs JustCall credentials.
+- **Call outcomes (CRM-04).** Record answered, left voicemail, no answer, callback requested, interested, quote, not interested, wrong number or closed, with conversation notes up to 4,000 characters. Recording an outcome does not place or log a call in JustCall. JustCall's own call history is synced separately (CRM-07, below).
 - **Callbacks (CRM-05).** Schedule in 15, 30, 60 or 120 minutes, tomorrow at 10:00, or at a custom local date and time. Every schedule names an explicit IANA timezone; the server converts it to UTC, and rejects local times skipped by a daylight-saving change. "Callback requested" requires a callback time, and any other outcome may add one. The callback becomes an open **call** follow-up linked to the call.
 - **Snooze, reschedule, complete, cancel (CRM-06).** Snooze accepts the minute presets or tomorrow. Reschedule also accepts a custom time. Complete, cancel and reopen use the existing follow-up endpoint. Each change bumps the follow-up revision and adds a history row with the previous and new due date and the timezone used.
 
 Access follows the existing CRM rules. Sales and Staff can read and change activity only on records currently assigned to them, and the assignment is checked again inside each write. Managers and admins work across the business. Each write is one D1 batch of at most five statements, with a request UUID receipt: repeating a request returns the original result, and reusing a UUID for different input is refused. Routes: `GET /api/crm/records/{leads|orders}/{id}`, `POST /api/crm/activity`, `GET /api/crm/activity/requests/{requestId}`, `GET /api/crm/tags` and `GET /api/crm?tag={tagId}`.
 
-Not included: callback alarms and notifications (ALT-03), disposition reporting (ADM-03), JustCall call-history sync (CRM-07) and inbox sync (CRM-08).
+Not included: callback alarms and notifications (ALT-03), disposition reporting (ADM-03) and inbox sync (CRM-08).
+
+## JustCall call history (CRM-07)
+
+**Call** on a lead or order still only opens the official JustCall dialer (`https://app.justcall.io/dialer?numbers=…`) after the user checks the number; the person places the call in JustCall. The portal never dials, texts or emails a customer.
+
+Call-history sync reads JustCall's calls for one record's phone number and keeps them with that lead or order. To turn it on:
+
+1. Apply `crm-justcall-schema.sql` to the existing **OPS** database after `crm-schema.sql`. It is additive; do not run it against READ.
+2. Add the `JUSTCALL_API_KEY` and `JUSTCALL_API_SECRET` Worker secrets (JustCall → Settings → API and Webhooks). The JustCall API needs a Team plan or higher.
+
+Until both are in place the **JustCall calls** panel says what is missing and the Sync button stays disabled; nothing else changes. **Connections & controls** (Connected services) and **Calls & email** show whether the API secrets are present.
+
+In **Tags & history**, **Sync JustCall calls** sends `POST /api/crm/justcall` with `{module, recordId}`. The server reads the record's phone (the READ `parts_requests` or `orders` row, or a manual record's phone), normalizes it to digits with a country code (a 10-digit number is read as US/Canada), and asks `GET https://api.justcall.io/v2.1/calls?contact_number=…` for up to two pages of 100 calls. Only calls whose customer number equals the record's number are saved; the rest are counted and skipped. Pagination links are followed only when they point at the same JustCall endpoint, and the response is capped at 2 MiB with a 12-second timeout.
+
+Saved calls keep the JustCall call ID, direction, type, disposition, agent, JustCall line, time (UTC) and duration. Call notes, recordings, transcripts and AI data are not copied. Syncing again updates calls in place by JustCall call ID. Each sync is one two-statement D1 batch: the upsert and a `crm_justcall_synced` event with the matched, new and skipped counts. Sales and Staff can sync only records currently assigned to them, and the assignment is checked again inside the write.
+
+JustCall keeps about three months of call history, and its API is rate limited (a 429 is shown as "wait a minute"). Rejected credentials appear as a JustCall error, not a portal sign-out. The request format follows JustCall's v2.1 documentation and was tested here with fixtures, not against a live JustCall account; check one sync after adding the secrets.
 
 ## Reviews and customer links
 

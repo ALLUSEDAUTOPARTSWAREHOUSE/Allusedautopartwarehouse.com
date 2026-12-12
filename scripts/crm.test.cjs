@@ -8,7 +8,7 @@ const { installCrmSqliteFunctions, prepareCrmSqliteQuery } = require('./test-sup
 function load(path, dependencies = {}) {
   const module = { exports: {} }
   const output = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  new Function('require', 'module', 'exports', output)(name => name === '@/lib/crm-identity' ? load('lib/crm-identity.ts', { 'server-only': {} }) : name === '@/lib/crm-schedule' ? load('lib/crm-schedule.ts') : name === '@/lib/crm-activity-options' ? load('lib/crm-activity-options.ts') : name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', output)(name => name === '@/lib/crm-identity' ? load('lib/crm-identity.ts', { 'server-only': {} }) : name === '@/lib/crm-schedule' ? load('lib/crm-schedule.ts') : name === '@/lib/crm-activity-options' ? load('lib/crm-activity-options.ts') : name === '@/lib/justcall' ? load('lib/justcall.ts') : name === '@/lib/justcall-dialer' ? load('lib/justcall-dialer.ts') : name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const policy = load('lib/crm-policy.ts')
@@ -17,7 +17,7 @@ const http = load('lib/crm-http.ts', { 'server-only': {}, '@/lib/crm': crm })
 const key = email => `email:${createHash('md5').update(email).digest('hex')}`
 const aliceKey = key('alice@example.test'), otherKey = key('other@example.test')
 
-function fixture() {
+function fixture(options = {}) {
   const db = new DatabaseSync(':memory:')
   let clock = Date.parse('2026-11-28T12:00:00Z'), session = { email: ' OWNER@example.test ', source: 'owner', sessionVersion: 0 }, failAudit = false, lock = Promise.resolve(), beforeIdentityLock, loseCommit = false
   installCrmSqliteFunctions(db, () => new Date(++clock).toISOString())
@@ -35,6 +35,7 @@ function fixture() {
   db.exec(readFileSync('scripts/crm-sync.sql', 'utf8').replace(/public\./g, '').replace(/::jsonb/g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
   db.exec(readFileSync('scripts/crm.sql', 'utf8').replace(/public\./g, '').replace(/::jsonb/g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
   db.exec(readFileSync('scripts/crm-activity.sql', 'utf8').replace(/public\./g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
+  db.exec(readFileSync('scripts/crm-justcall.sql', 'utf8').replace(/public\./g, '').replace(/CHECK\(\w+ ~ '[^']*'\)/g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
   const calls = [], revalidated = []
   async function query(sql, args = [], source = 'pool') {
     calls.push({ sql, args, source })
@@ -63,11 +64,11 @@ function fixture() {
       return query(sql, args, 'client')
     }, release() { unlock?.() } }
   } }
-  const service = crm.createCrmService({ database, session: async () => session, now: () => Date.parse('2026-11-28T12:00:00Z') })
+  const service = crm.createCrmService({ database, session: async () => session, now: () => Date.parse('2026-11-28T12:00:00Z'), environment: options.environment ?? (() => ({})), fetcher: options.fetcher })
   const dependencies = { 'next/cache': { revalidatePath: path => revalidated.push(path) }, '@/lib/crm': { ...crm, ...service }, '@/lib/crm-http': http }
   return {
     db, calls, revalidated, service,
-    route: load('app/api/admin/crm/route.ts', dependencies), detailRoute: load('app/api/admin/crm/contacts/[key]/route.ts', dependencies), taskRoute: load('app/api/admin/crm/tasks/[id]/route.ts', dependencies),
+    route: load('app/api/admin/crm/route.ts', dependencies), detailRoute: load('app/api/admin/crm/contacts/[key]/route.ts', dependencies), taskRoute: load('app/api/admin/crm/tasks/[id]/route.ts', dependencies), justcallRoute: load('app/api/admin/crm/contacts/[key]/justcall/route.ts', dependencies),
     setSession(value) { session = value }, setFailAudit(value) { failAudit = value }, setBeforeIdentityLock(value) { beforeIdentityLock = value }, setLoseCommit(value) { loseCommit = value },
     events: () => db.prepare('SELECT * FROM crm_events ORDER BY rowid').all(),
     count: table => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n,
@@ -535,5 +536,145 @@ test('before the activity migration the CRM loads, existing task work still save
   const open = await f.service.createCrmItem(makeTask({ title: 'Still open' }))
   await assert.rejects(f.service.updateCrmItem({ action: 'snooze_task', id: open.task.id, expectedUpdatedAt: open.task.updatedAt, schedule: { preset: 'm15', timezone: 'UTC' } }), error => error.code === 'CRM_STORAGE_UNAVAILABLE')
   assert.equal(f.db.prepare('SELECT due_at FROM crm_tasks WHERE id=?').get(open.task.id).due_at, '2026-11-27T12:00:00Z')
+  f.db.close()
+})
+
+const justcallDialer = load('lib/justcall-dialer.ts')
+const justcall = load('lib/justcall.ts', { '@/lib/justcall-dialer': justcallDialer })
+const credentials = { JUSTCALL_API_KEY: 'test-key', JUSTCALL_API_SECRET: 'test-secret' }
+const jsonResponse = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+const jcCall = (id, number, extra = {}) => ({ id, contact_number: number, agent_name: 'Agent One', agent_email: 'Agent@Example.test', justcall_number: '+18005550000', call_date: '2026-11-27', call_time: '15:04:05', call_info: { direction: 'Outgoing', type: 'Answered', disposition: 'Sales: Follow Up', notes: 'private agent notes', recording: 'https://example.test/recording.mp3' }, call_duration: { total_duration: 125 }, ...extra })
+function fakeJustCall(pages) {
+  const requests = []
+  const fetcher = async (url, init) => {
+    requests.push({ url: new URL(url), init })
+    const target = new URL(url), page = pages[`${target.searchParams.get('contact_number')}:${target.searchParams.get('page')}`]
+    if (typeof page === 'function') return page()
+    return jsonResponse(page ?? { status: 'success', data: [], next_page_link: null })
+  }
+  return { fetcher, requests }
+}
+const usePhone = (f, phone) => f.db.exec(`UPDATE orders SET customer_phone='${phone}' WHERE id='order_1'; UPDATE leads SET phone='${phone}' WHERE id=1`)
+
+test('JustCall numbers carry a country code and the dialer link only pre-fills the number', () => {
+  assert.equal(justcallDialer.justCallNumber('(555) 010-1234'), '15550101234')
+  assert.equal(justcallDialer.justCallNumber('+44 20 7946 0958'), '442079460958')
+  for (const value of ['5550101', '0044 20 7946 0958', '', null, '1234567890123456']) assert.equal(justcallDialer.justCallNumber(value), null)
+  assert.equal(justcallDialer.justCallDialerUrl('555-010-1234'), 'https://app.justcall.io/dialer?numbers=%2B15550101234')
+  assert.equal(justcallDialer.justCallDialerUrl('5550101'), null)
+})
+
+test('the JustCall client follows next-page links, reports incomplete history and leaves out notes and recordings', async () => {
+  const { fetcher, requests } = fakeJustCall({
+    '15550101234:1': { status: 'success', data: [jcCall(30, '+1 555 010 1234'), jcCall(29, '15550101234')], next_page_link: 'https://api.justcall.io/v2.1/calls?page=2&last_call_id_fetched=29' },
+    '15550101234:2': { status: 'success', data: [jcCall(28, '15550101234')], next_page_link: 'https://api.justcall.io/v2.1/calls?page=3&last_call_id_fetched=28' },
+  })
+  const result = await justcall.listJustCallCallsForNumber({ credentials: justcall.justCallCredentials(credentials), number: '15550101234', fetcher })
+  assert.equal(result.complete, false)
+  assert.deepEqual(result.calls.map(item => item.id), ['30', '29', '28'])
+  assert.deepEqual(result.calls[0], { id: '30', contactNumber: '15550101234', direction: 'outgoing', callType: 'Answered', disposition: 'Sales: Follow Up', agentName: 'Agent One', agentEmail: 'agent@example.test', lineNumber: '+18005550000', calledAt: '2026-11-27T15:04:05Z', durationSeconds: 125 })
+  assert.equal(requests[0].init.headers.Authorization, 'test-key:test-secret')
+  assert.equal(requests[0].init.redirect, 'error')
+  assert.equal(requests[0].url.searchParams.get('contact_number'), '15550101234')
+  assert.equal(requests[1].url.searchParams.get('last_call_id_fetched'), '29')
+  const last = fakeJustCall({ '15550101234:1': { status: 'success', data: [jcCall(5, '15550101234')], next_page_link: null } })
+  assert.equal((await justcall.listJustCallCallsForNumber({ credentials: justcall.justCallCredentials(credentials), number: '15550101234', fetcher: last.fetcher })).complete, true)
+  const offsite = fakeJustCall({ '15550101234:1': { status: 'success', data: [], next_page_link: 'https://elsewhere.example.test/v2.1/calls?page=2' } })
+  assert.equal((await justcall.listJustCallCallsForNumber({ credentials: justcall.justCallCredentials(credentials), number: '15550101234', fetcher: offsite.fetcher })).complete, false)
+  assert.equal(offsite.requests.length, 1)
+})
+
+test('JustCall failures are reported by kind and never as an empty history', async () => {
+  const creds = justcall.justCallCredentials(credentials)
+  const cases = [
+    [() => jsonResponse({ message: 'bad key' }, 401), 'forbidden'],
+    [() => jsonResponse({ message: 'slow down' }, 429), 'rate_limited'],
+    [() => new Response('<html>down</html>', { status: 200, headers: { 'content-type': 'text/html' } }), 'unavailable'],
+    [() => jsonResponse({ status: 'success', data: [{ contact_number: '15550101234' }] }), 'unavailable'],
+    [() => jsonResponse({ status: 'error', data: [] }), 'unavailable'],
+    [() => { throw Error('network down') }, 'unavailable'],
+  ]
+  for (const [page, code] of cases) {
+    const { fetcher } = fakeJustCall({ '15550101234:1': page })
+    await assert.rejects(justcall.listJustCallCallsForNumber({ credentials: creds, number: '15550101234', fetcher }), error => error instanceof justcall.JustCallError && error.code === code)
+  }
+  assert.equal(justcall.justCallCredentials({ JUSTCALL_API_KEY: 'key' }), null)
+  assert.equal(justcall.justCallCredentials({ JUSTCALL_API_KEY: 'key', JUSTCALL_API_SECRET: 'bad\nsecret' }), null)
+})
+
+test('JustCall sync saves only calls for the contact\'s own numbers, updates in place and is audited', async () => {
+  const { fetcher, requests } = fakeJustCall({ '15550101234:1': { status: 'success', data: [jcCall(30, '15550101234'), jcCall(29, '15550109999'), jcCall(28, '+1 (555) 010-1234', { call_info: { direction: 'Incoming', type: 'Missed' }, call_duration: { total_duration: 0 } })], next_page_link: null } })
+  const f = fixture({ environment: () => credentials, fetcher })
+  usePhone(f, '555-010-1234')
+  const response = await f.justcallRoute.POST(request('POST', {}), { params: Promise.resolve({ key: aliceKey }) })
+  assert.equal(response.status, 200)
+  const result = await response.json()
+  assert.deepEqual([result.numbersChecked, result.received, result.saved, result.added, result.unmatched, result.complete], [['15550101234'], 3, 2, 2, 1, true])
+  assert.deepEqual(result.justcall.calls.map(item => [item.id, item.direction, item.callType, item.durationSeconds]), [['30', 'outgoing', 'Answered', 125], ['28', 'incoming', 'Missed', 0]])
+  assert.equal(requests.length, 1)
+  assert.equal(f.count('crm_justcall_calls'), 2)
+  assert.ok(!JSON.stringify(f.db.prepare('SELECT * FROM crm_justcall_calls').all()).includes('private agent notes'))
+  assert.ok(!JSON.stringify(f.db.prepare('SELECT * FROM crm_justcall_calls').all()).includes('recording.mp3'))
+  const audit = f.events().filter(event => event.action === 'justcall_synced')
+  assert.equal(audit.length, 1)
+  assert.deepEqual(JSON.parse(audit[0].detail), { numbersChecked: 1, numbersSkipped: 0, received: 3, saved: 2, added: 2, unmatched: 1, complete: true, customerContacted: false })
+  assert.deepEqual(f.revalidated, ['/admin/crm'])
+
+  const again = await f.service.syncJustCallCalls(aliceKey, {})
+  assert.deepEqual([again.saved, again.added], [2, 0])
+  assert.equal(f.count('crm_justcall_calls'), 2)
+  const detail = await f.service.getCrmContact(aliceKey)
+  assert.deepEqual([detail.justcall.configured, detail.justcall.available, detail.justcall.calls.length], [true, true, 2])
+  assert.equal(typeof detail.justcall.lastSyncedAt, 'string')
+  f.db.close()
+})
+
+test('JustCall sync refuses without credentials, a usable number, a same-origin request or JustCall\'s cooperation', async () => {
+  const f = fixture()
+  usePhone(f, '555-010-1234')
+  await assert.rejects(f.service.syncJustCallCalls(aliceKey, {}), error => error.code === 'JUSTCALL_NOT_CONFIGURED' && error.status === 503)
+  assert.equal((await f.service.getCrmContact(aliceKey)).justcall.configured, false)
+  f.db.close()
+
+  const { fetcher, requests } = fakeJustCall({ '15550101234:1': () => jsonResponse({}, 429) })
+  const g = fixture({ environment: () => credentials, fetcher })
+  await assert.rejects(g.service.syncJustCallCalls(aliceKey, {}), error => error.code === 'JUSTCALL_NO_NUMBER' && error.status === 409)
+  assert.equal(requests.length, 0)
+  usePhone(g, '555-010-1234')
+  await assert.rejects(g.service.syncJustCallCalls(aliceKey, {}), error => error.code === 'JUSTCALL_RATE_LIMITED' && error.status === 429)
+  assert.equal(g.count('crm_justcall_calls'), 0)
+  assert.equal(g.events().filter(event => event.action === 'justcall_synced').length, 0)
+  const crossSite = await g.justcallRoute.POST(request('POST', {}, 'https://evil.example.test'), { params: Promise.resolve({ key: aliceKey }) })
+  assert.equal(crossSite.status, 403)
+  await assert.rejects(g.service.syncJustCallCalls(aliceKey, { scope: 'everything' }), error => error.status === 400)
+  g.db.close()
+})
+
+test('JustCall sync checks at most three numbers and rolls back when the audit cannot be written', async () => {
+  const { fetcher, requests } = fakeJustCall({ '15550101234:1': { status: 'success', data: [jcCall(40, '15550101234')], next_page_link: null } })
+  const f = fixture({ environment: () => credentials, fetcher })
+  usePhone(f, '555-010-1234')
+  f.setFailAudit(true)
+  await assert.rejects(f.service.syncJustCallCalls(aliceKey, {}), error => error.status === 503)
+  assert.equal(f.count('crm_justcall_calls'), 0)
+  f.setFailAudit(false)
+  f.db.exec("INSERT INTO orders VALUES('order_4','AUA-4','paid','Alice Order','alice@example.test','555-010-2222',10,'2026-11-20T10:00:00Z','2026-11-21T10:00:00Z',NULL,NULL),('order_5','AUA-5','paid','Alice Order','alice@example.test','555-010-3333',10,'2026-11-20T10:00:00Z','2026-11-21T10:00:00Z',NULL,NULL),('order_6','AUA-6','paid','Alice Order','alice@example.test','555-010-4444',10,'2026-11-20T10:00:00Z','2026-11-21T10:00:00Z',NULL,NULL)")
+  requests.length = 0
+  const result = await f.service.syncJustCallCalls(aliceKey, {})
+  assert.equal(result.numbersChecked.length, 3)
+  assert.equal(result.numbersSkipped, 1)
+  assert.equal(result.complete, false)
+  assert.equal(requests.length, 3)
+  f.db.close()
+})
+
+test('before the JustCall migration the contact still opens and syncing fails closed', async () => {
+  const { fetcher } = fakeJustCall({ '15550101234:1': { status: 'success', data: [jcCall(50, '15550101234')], next_page_link: null } })
+  const f = fixture({ environment: () => credentials, fetcher })
+  usePhone(f, '555-010-1234')
+  f.db.exec('DROP TABLE crm_justcall_calls')
+  const detail = await f.service.getCrmContact(aliceKey)
+  assert.deepEqual([detail.justcall.available, detail.justcall.calls], [false, []])
+  await assert.rejects(f.service.syncJustCallCalls(aliceKey, {}), error => error.code === 'CRM_STORAGE_UNAVAILABLE')
   f.db.close()
 })
