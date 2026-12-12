@@ -12,7 +12,7 @@ export const crmDataScopeSchema = z.enum(['operational', 'test', 'unreviewed', '
 export const crmQuerySchema = z.object({
   view: z.enum(CRM_VIEWS).default('contacts'), search: text(160).default(''),
   page: z.coerce.number().int().min(1).max(100000).default(1), pageSize: z.coerce.number().int().min(1).max(50).default(25),
-  status: text(40).optional(), scope: crmDataScopeSchema.default('operational'),
+  status: text(40).optional(), scope: crmDataScopeSchema.default('operational'), tag: z.string().uuid().optional(),
 }).strict()
 export const crmCreateContactSchema = z.object({
   name: text(120).refine(value => value.length > 0),
@@ -40,15 +40,39 @@ export const crmContactPatchSchema = z.object({
 export const crmTaskIdSchema = z.string().uuid()
 export const crmNoteSchema = z.object({ contactKey: crmContactKeySchema, body: z.string().trim().min(1).max(4000) }).strict()
 export const crmAssignmentSchema = z.object({ contactKey: crmContactKeySchema, ownerId: staffId.nullable() }).strict()
+// Kept literal here so this schema module has no local imports; tests check these lists match
+// the labels in lib/crm-activity-options.ts and the schedule logic in lib/crm-schedule.ts.
+export const CRM_CALL_DISPOSITION_KEYS = ['answered', 'voicemail', 'no_answer', 'callback', 'interested', 'quote', 'not_interested', 'wrong_number', 'closed'] as const
+export type CrmCallDisposition = typeof CRM_CALL_DISPOSITION_KEYS[number]
+export const CRM_SCHEDULE_PRESET_KEYS = ['m15', 'm30', 'm60', 'm120', 'tomorrow', 'custom'] as const
+export const CRM_SNOOZE_PRESET_KEYS = ['m15', 'm30', 'm60', 'm120', 'tomorrow'] as const
+export const CRM_TAG_LIMIT = 200
+export const crmTagLabelSchema = z.string().transform(value => value.trim().replace(/\s+/g, ' ')).pipe(z.string().min(1).max(40)
+  .regex(/^[\p{L}\p{N}][\p{L}\p{N} &'+./_-]*$/u, "Tag names start with a letter or number and use letters, numbers, spaces and & ' + . / _ - only."))
+export const crmScheduleSchema = z.object({
+  preset: z.enum(CRM_SCHEDULE_PRESET_KEYS), timezone: z.string().max(64), localDateTime: z.string().max(16).optional(),
+}).strict()
+export const crmCallSchema = z.object({
+  contactKey: crmContactKeySchema,
+  disposition: z.enum(CRM_CALL_DISPOSITION_KEYS),
+  note: z.string().trim().max(4000).default(''),
+  callback: z.object({ schedule: crmScheduleSchema, ownerId: staffId }).strict().nullable().optional(),
+}).strict().superRefine((value, context) => {
+  if (value.disposition === 'callback' && !value.callback) context.addIssue({ code: 'custom', path: ['callback'], message: 'Schedule the requested callback.' })
+})
 export const crmCreateRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('create_contact'), contact: crmCreateContactSchema }).strict(),
   z.object({ action: z.literal('create_task'), task: crmCreateTaskSchema }).strict(),
   z.object({ action: z.literal('add_note'), note: crmNoteSchema }).strict(),
   z.object({ action: z.literal('assign_contact'), assignment: crmAssignmentSchema }).strict(),
+  z.object({ action: z.literal('add_tag'), tag: z.object({ contactKey: crmContactKeySchema, label: crmTagLabelSchema }).strict() }).strict(),
+  z.object({ action: z.literal('remove_tag'), tag: z.object({ contactKey: crmContactKeySchema, tagId: z.string().uuid() }).strict() }).strict(),
+  z.object({ action: z.literal('log_call'), call: crmCallSchema }).strict(),
 ])
 export const crmUpdateRequestSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('update_task'), id: crmTaskIdSchema, patch: crmUpdateTaskSchema }).strict(),
   z.object({ action: z.literal('update_contact'), id: z.string().uuid(), expectedUpdatedAt: date, patch: crmContactPatchSchema }).strict(),
+  z.object({ action: z.literal('snooze_task'), id: crmTaskIdSchema, expectedUpdatedAt: date, schedule: crmScheduleSchema.extend({ preset: z.enum(CRM_SNOOZE_PRESET_KEYS) }).omit({ localDateTime: true }).strict() }).strict(),
 ])
 
 export interface CrmOwner { id: string; name: string; role: string }
@@ -69,15 +93,23 @@ export interface CrmTask {
 }
 export interface CrmTaskDetail { task: CrmTask; checkedAt: string; scope: 'operational' | 'test' | 'unreviewed' | 'all' }
 export interface CrmNote { id: string; body: string; authorName: string; createdAt: string }
+export interface CrmTag { id: string; label: string }
+export interface CrmTagSummary extends CrmTag { contacts: number }
+export interface CrmCall { id: string; disposition: CrmCallDisposition; dispositionLabel: string; note: string; callbackTaskId: string | null; actorName: string; createdAt: string }
+export type CrmTaskHistoryAction = 'created' | 'updated' | 'snoozed' | 'rescheduled' | 'completed' | 'cancelled' | 'reopened'
+export interface CrmTaskHistory { id: string; taskId: string; action: CrmTaskHistoryAction; fromDueAt: string | null; toDueAt: string | null; fromStatus: string | null; toStatus: string; timezone: string | null; actorName: string; createdAt: string }
+export interface CrmTagHistory { id: string; tagId: string; tagLabel: string; action: 'added' | 'removed'; actorName: string; createdAt: string }
 export interface CrmSnapshot {
   available: true; checkedAt: string; view: CrmView; scope: 'operational' | 'test' | 'unreviewed' | 'all'; items: Array<CrmContact | CrmLead | CrmOrder | CrmTask>
   pagination: { page: number; pageSize: number; total: number; hasMore: boolean }
   summary: { contacts: number; leads: number; orders: number; openTasks: number; overdueTasks: number }
   owners: CrmOwner[]; pipeline: Array<{ status: string; count: number }>; sourceUrl: string; currency: 'USD'; note: string
+  tags: CrmTagSummary[]; tag: string | null
 }
 export interface CrmContactDetail {
   requestedKey: string; resolution: { requestedKey: string; canonicalKey: string; alias: boolean; reason: 'source_key' | 'current_unique_alias' };
   scope: 'operational' | 'test' | 'unreviewed' | 'all'; contact: CrmContact; leads: CrmLead[]; orders: CrmOrder[]; tasks: CrmTask[]; notes: CrmNote[]; checkedAt: string
+  tags: CrmTag[]; calls: CrmCall[]; taskHistory: CrmTaskHistory[]; tagHistory: CrmTagHistory[]
   limits: { leads: number; orders: number; tasks: number; notes: number }
   truncated: { leads: boolean; orders: boolean; tasks: boolean; notes: boolean }
 }

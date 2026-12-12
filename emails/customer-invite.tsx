@@ -32,7 +32,7 @@ export default function CustomerInviteEmail({
 }
 
 CustomerInviteEmail.PreviewProps = {
-  inviteUrl: "https://allusedautopartswarehouse.com/sign-up?invite=preview",
+  inviteUrl: "https://auapw.com/sign-up?invite=preview",
   expiresHours: 72,
   siteUrl: EMAIL_BRAND.siteUrl,
 } satisfies CustomerInviteEmailProps

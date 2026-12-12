@@ -8,7 +8,7 @@ import { PublicSiteOnly, PublicTelemetry } from '@/components/public-site-only'
 import './globals.css'
 
 export const metadata: Metadata = {
-  metadataBase: new URL('https://www.allusedautopartswarehouse.com'),
+  metadataBase: new URL('https://auapw.com'),
   title: 'AUAPW LLC - Quality Used Auto Parts | Engines, Transmissions & More',
   description: 'AUAPW LLC - Your trusted source for quality used auto parts. Shop engines, transmissions, body parts and more from 2,000+ verified salvage yards nationwide. $240 flat-rate shipping per part and a 90-day warranty.',
   generator: 'v0.dev',

@@ -45,7 +45,7 @@ function crmPage(view,title,description,content){if(!crmCurrent(view))return;$('
 function crmRecordName(row,module){return String(row?.customer_name||row?.name||row?.email||row?.order_number||(module==='leads'?'Lead':'Order')).slice(0,220);}
 function crmRecordActions(module,row){
   if(!crmAllowed()||!['leads','orders'].includes(module)||!crmRecordId(row?.id))return '';
-  return `<div class="crm-record-actions">${[['call','Call'],['email','Email'],['followup','Follow-up']].map(([action,label])=>`<button type="button" class="btn small" data-crm-action="${action}" data-crm-module="${module}" data-crm-id="${esc(row.id)}">${label}</button>`).join('')}</div>`;
+  return `<div class="crm-record-actions">${[['call','Call'],['log','Log call'],['email','Email'],['followup','Follow-up'],['activity','Tags & history']].map(([action,label])=>`<button type="button" class="btn small" data-crm-action="${action}" data-crm-module="${module}" data-crm-id="${esc(row.id)}">${label}</button>`).join('')}</div>`;
 }
 function crmRecordCard(module,row){
   const title=crmRecordName(row,module),detail=module==='leads'?[row.year,row.make,row.model,row.part_description].filter(Boolean).join(' · '):row.order_number||'Source order details';
@@ -53,16 +53,16 @@ function crmRecordCard(module,row){
 }
 function crmRecords(raw){if(!raw||!Array.isArray(raw.rows)||raw.rows.length>25||!Number.isSafeInteger(raw.total)||raw.total<0||raw.rows.some(row=>!row||!crmRecordId(row.id)))throw new Error('Your assigned records could not be verified.');return raw;}
 function crmFollowupRow(row){
-  return `<article class="crm-followup ${row.overdue?'is-overdue':''}"><div class="crm-followup-type">${icon(row.kind==='call'?'support':row.kind==='email'?'note':'activity')}</div><div class="crm-followup-main"><div class="crm-followup-title"><strong>${esc(row.title)}</strong><span class="badge ${row.overdue?'warn':''}">${row.overdue?'Overdue':esc(row.status)}</span></div><p>${esc(crmDate(row.dueAt))} · ${esc(row.kind)} · ${row.module==='leads'?'Lead':'Order'}</p>${row.note?`<p class="crm-followup-note">${esc(row.note)}</p>`:''}<button type="button" class="link-button" data-open-module="${row.module}" data-open-id="${esc(row.recordId)}">Open linked ${row.module==='leads'?'lead':'order'} ${icon('arrow')}</button></div><div class="crm-followup-actions"><button type="button" class="btn small" data-crm-task-action="edit" data-crm-followup="${row.id}">Edit</button>${row.status==='open'?`<button type="button" class="btn small" data-crm-task-action="completed" data-crm-followup="${row.id}">Complete</button><button type="button" class="btn small" data-crm-task-action="cancelled" data-crm-followup="${row.id}">Cancel</button>`:''}</div></article>`;
+  return `<article class="crm-followup ${row.overdue?'is-overdue':''}"><div class="crm-followup-type">${icon(row.kind==='call'?'support':row.kind==='email'?'note':'activity')}</div><div class="crm-followup-main"><div class="crm-followup-title"><strong>${esc(row.title)}</strong><span class="badge ${row.overdue?'warn':''}">${row.overdue?'Overdue':esc(row.status)}</span></div><p>${esc(crmDate(row.dueAt))} · ${esc(row.kind)} · ${row.module==='leads'?'Lead':'Order'}</p>${row.note?`<p class="crm-followup-note">${esc(row.note)}</p>`:''}<button type="button" class="link-button" data-open-module="${row.module}" data-open-id="${esc(row.recordId)}">Open linked ${row.module==='leads'?'lead':'order'} ${icon('arrow')}</button></div><div class="crm-followup-actions"><button type="button" class="btn small" data-crm-action="activity" data-crm-module="${row.module}" data-crm-id="${esc(row.recordId)}">Snooze &amp; history</button><button type="button" class="btn small" data-crm-task-action="edit" data-crm-followup="${row.id}">Edit</button>${row.status==='open'?`<button type="button" class="btn small" data-crm-task-action="completed" data-crm-followup="${row.id}">Complete</button><button type="button" class="btn small" data-crm-task-action="cancelled" data-crm-followup="${row.id}">Cancel</button>`:''}</div></article>`;
 }
 function crmHomeMarkup(view){
   const {data,leads,orders}=view,followups=data.followups,overdue=followups.rows.filter(row=>row.overdue).length;
   const counts=[['Assigned leads',leads?leads.total:'—'],['Assigned orders',orders?orders.total:'—'],['Follow-ups in view',followups.total],['Overdue on this page',overdue]];
   const records=(module,label,result)=>`<section class="crm-panel"><div class="crm-panel-heading"><div><p class="eyebrow">CURRENTLY ASSIGNED TO YOU</p><h2>${label}</h2></div><button type="button" class="link-button" data-route="${esc('records/'+module+'?'+new URLSearchParams({scope:'mine',period:view.period}))}">Open full list ${icon('arrow')}</button></div>${result?result.rows.length?`<div class="crm-record-grid">${result.rows.slice(0,6).map(row=>crmRecordCard(module,row)).join('')}</div><p class="crm-small">Showing ${Math.min(6,result.rows.length)} of ${result.total} assigned records. Open the full list to search or browse more.</p>`:empty('No assigned '+label.toLowerCase(),'Your currently assigned records appear here.','leads'):crmAlert('Your assigned '+label.toLowerCase()+' could not be loaded. Open the full list to check its current state.',true)}</section>`;
-  return `<div class="crm-stats">${counts.map(([label,value])=>`<article><span>${label}</span><strong>${esc(typeof value==='number'?new Intl.NumberFormat('en-US').format(value):value)}</strong></article>`).join('')}</div><section class="crm-panel"><div class="crm-panel-heading"><div><p class="eyebrow">FOLLOW THROUGH</p><h2>${data.scope==='business'?'Team follow-ups':'Your follow-ups'}</h2></div><span class="crm-small">Due dates shown in India time</span></div><form id="crm-filter-form" class="crm-filters"><label>Status<select id="crm-filter-status">${[['open','Open'],['completed','Completed'],['cancelled','Cancelled'],['all','All statuses']].map(([key,label])=>`<option value="${key}" ${view.status===key?'selected':''}>${label}</option>`).join('')}</select></label><label>Period<select id="crm-filter-period">${[['all','All dates'],['this_month','This month'],['last_month','Last month']].map(([key,label])=>`<option value="${key}" ${view.period===key?'selected':''}>${label}</option>`).join('')}</select></label><button type="submit" class="btn">Apply filters</button></form><p class="crm-small">Follow-ups are filtered by their due date, including upcoming dates. Lead and order lists use the record creation period. Add a follow-up from a record card or its details.</p><div class="crm-followups">${followups.rows.length?followups.rows.map(crmFollowupRow).join(''):empty('No follow-ups in this view','Choose another filter or add a follow-up to an assigned lead or order.','activity')}</div><div class="crm-pagination"><span>Page ${followups.page} · ${followups.total} follow-ups</span><div><button type="button" class="btn small" data-route="${esc(crmRoute('home',{status:view.status,period:view.period,page:view.page-1}))}" ${view.page<=1?'disabled':''}>Previous</button><button type="button" class="btn small" data-route="${esc(crmRoute('home',{status:view.status,period:view.period,page:view.page+1}))}" ${view.page*25>=followups.total?'disabled':''}>Next</button></div></div></section>${records('leads','Leads',leads)}${records('orders','Orders',orders)}<p class="crm-small">Calls and emails open your chosen provider app for review. This CRM does not automatically call or send messages.</p>`;
+  return `<div class="crm-stats">${counts.map(([label,value])=>`<article><span>${label}</span><strong>${esc(typeof value==='number'?new Intl.NumberFormat('en-US').format(value):value)}</strong></article>`).join('')}</div><section class="crm-panel"><div class="crm-panel-heading"><div><p class="eyebrow">FOLLOW THROUGH</p><h2>${data.scope==='business'?'Team follow-ups':'Your follow-ups'}</h2></div><span class="crm-small">Due dates shown in India time</span></div><form id="crm-filter-form" class="crm-filters"><label>Status<select id="crm-filter-status">${[['open','Open'],['completed','Completed'],['cancelled','Cancelled'],['all','All statuses']].map(([key,label])=>`<option value="${key}" ${view.status===key?'selected':''}>${label}</option>`).join('')}</select></label>${view.tags?`<label>Tag<select id="crm-filter-tag"><option value="">All tags</option>${view.tags.map(tag=>`<option value="${tag.id}" ${view.tag===tag.id?'selected':''}>${esc(tag.label)} (${tag.records})</option>`).join('')}</select></label>`:''}<label>Period<select id="crm-filter-period">${[['all','All dates'],['this_month','This month'],['last_month','Last month']].map(([key,label])=>`<option value="${key}" ${view.period===key?'selected':''}>${label}</option>`).join('')}</select></label><button type="submit" class="btn">Apply filters</button></form><p class="crm-small">Follow-ups are filtered by their due date, including upcoming dates. Lead and order lists use the record creation period. Add a follow-up from a record card or its details.</p><div class="crm-followups">${followups.rows.length?followups.rows.map(crmFollowupRow).join(''):empty('No follow-ups in this view','Choose another filter or add a follow-up to an assigned lead or order.','activity')}</div><div class="crm-pagination"><span>Page ${followups.page} · ${followups.total} follow-ups</span><div><button type="button" class="btn small" data-route="${esc(crmRoute('home',{status:view.status,period:view.period,tag:view.tag,page:view.page-1}))}" ${view.page<=1?'disabled':''}>Previous</button><button type="button" class="btn small" data-route="${esc(crmRoute('home',{status:view.status,period:view.period,tag:view.tag,page:view.page+1}))}" ${view.page*25>=followups.total?'disabled':''}>Next</button></div></div></section>${records('leads','Leads',leads)}${records('orders','Orders',orders)}<p class="crm-small">Calls and emails open your chosen provider app for review. This CRM does not automatically call or send messages.</p>`;
 }
 function crmBindHome(view){
-  $('#crm-filter-form').onsubmit=event=>{event.preventDefault();if(crmCurrent(view))navigate(crmRoute('home',{status:$('#crm-filter-status').value,period:$('#crm-filter-period').value,page:1}));};
+  $('#crm-filter-form').onsubmit=event=>{event.preventDefault();if(crmCurrent(view))navigate(crmRoute('home',{status:$('#crm-filter-status').value,period:$('#crm-filter-period').value,tag:$('#crm-filter-tag')?.value||'',page:1}));};
   $('#crm-workspace').onclick=event=>{const button=event.target.closest?.('[data-crm-task-action]');if(!button||!crmCurrent(view))return;const row=view.data.followups.rows.find(item=>item.id===button.dataset.crmFollowup);if(!row)return;event.preventDefault();if(button.dataset.crmTaskAction==='edit')openCrmFollowup(row.module,row.recordId,row);else if(['completed','cancelled'].includes(button.dataset.crmTaskAction))void crmQuickStatus(row,button.dataset.crmTaskAction);};
 }
 function crmSettingsMarkup(view){
@@ -95,21 +95,22 @@ function crmDeny(error,owner){
   return true;
 }
 async function renderCrmWorkspace(input={}){
-  const owner=crmClaim(),name=input.view==='settings'?'settings':'home',params=new URLSearchParams(input.params||''),status=params.get('status')||'open',period=params.get('period')||'all',page=Number(params.get('page')||1);
-  const view={owner,name,params,status,period,page,requestId:input.requestId??S.request,epoch:++CRM.epoch,data:null,leads:null,orders:null};CRM.view=view;
+  const owner=crmClaim(),name=input.view==='settings'?'settings':'home',params=new URLSearchParams(input.params||''),status=params.get('status')||'open',period=params.get('period')||'all',page=Number(params.get('page')||1),tag=params.get('tag')||'';
+  const view={owner,name,params,status,period,page,tag,tags:null,requestId:input.requestId??S.request,epoch:++CRM.epoch,data:null,leads:null,orders:null};CRM.view=view;
   if(!owner||!crmAllowed())return;
-  if(!['open','completed','cancelled','all'].includes(status)||!['all','this_month','last_month'].includes(period)||!Number.isSafeInteger(page)||page<1||page>10000){crmPage(view,'My CRM','Choose a valid work queue filter.',crmAlert('The requested CRM filters are not valid.',true));return;}
+  if(!['open','completed','cancelled','all'].includes(status)||!['all','this_month','last_month'].includes(period)||!Number.isSafeInteger(page)||page<1||page>10000||(tag&&!CRM_UUID.test(tag))){crmPage(view,'My CRM','Choose a valid work queue filter.',crmAlert('The requested CRM filters are not valid.',true));return;}
   crmPage(view,name==='settings'?'Calls & email':'My CRM','Loading your current work…','<div class="loading"><span class="spinner"></span>Opening your CRM workspace</div>');
   try{
     if(name==='settings'){
       const settings=crmSettings(await api('/api/crm/settings'));if(!crmCurrent(view))return;CRM.settings=settings;if(!CRM.settingsDraft||!CRM.pending.has('settings'))CRM.settingsDraft={...settings.preferences};crmRenderSettings(view);return;
     }
-    const query=new URLSearchParams({status,period,page}),recordsQuery=new URLSearchParams({scope:'mine',period,page:1,pageSize:25});
-    const results=await Promise.allSettled([api('/api/crm?'+query),api('/api/records/leads?'+recordsQuery),api('/api/records/orders?'+recordsQuery)]);
+    const query=new URLSearchParams({status,period,page,...(tag?{tag}:{})}),recordsQuery=new URLSearchParams({scope:'mine',period,page:1,pageSize:25});
+    const results=await Promise.allSettled([api('/api/crm?'+query),api('/api/records/leads?'+recordsQuery),api('/api/records/orders?'+recordsQuery),api('/api/crm/tags')]);
     if(!crmCurrent(view))return;if(results[0].status==='rejected')throw results[0].reason;
     const data=results[0].value;
     if(!data||data.ok!==true||typeof data.storageReady!=='boolean'||!['assigned_to_you','business'].includes(data.scope)||!data.followups||!Array.isArray(data.followups.rows)||data.followups.rows.length>25||!Number.isSafeInteger(data.followups.total)||data.followups.total<0||data.followups.page!==page||data.followups.pageSize!==25)throw new Error('Your follow-up list could not be verified.');
     view.data={...data,followups:{...data.followups,rows:data.followups.rows.map(crmFollowup)}};CRM.settings=crmSettings(data.settings);
+    if(results[3].status==='fulfilled'&&Array.isArray(results[3].value?.tags)&&results[3].value.tags.length<=200&&results[3].value.tags.every(item=>CRM_UUID.test(item?.id)&&crmText(item?.label,40,1)&&Number.isSafeInteger(item?.records)))view.tags=results[3].value.tags;
     for(const [index,key] of [[1,'leads'],[2,'orders']]){if(results[index].status==='fulfilled'){try{view[key]=crmRecords(results[index].value);}catch{view[key]=null;}}else if([401,403].includes(results[index].reason?.status))throw results[index].reason;}
     crmPage(view,'My CRM','Your assigned leads and orders, with internal follow-ups that stay linked to the record.',crmHomeMarkup(view));crmBindHome(view);
   }catch(error){if(crmDeny(error,owner)||!crmCurrent(view))return;crmPage(view,name==='settings'?'Calls & email unavailable':'CRM unavailable','No work change or customer communication is claimed.',crmAlert(crmMessage(error),true)+'<button type="button" class="btn" id="crm-read-retry">Retry this read</button>');$('#crm-read-retry').onclick=()=>void renderCrmWorkspace({...input,requestId:S.request});}
@@ -201,7 +202,8 @@ function crmEmailValues(raw){const to=crmEmailAddress(raw.to),subject=String(raw
 function crmMailto(raw){const draft=crmEmailValues(raw),url='mailto:'+encodeURIComponent(draft.to)+'?subject='+encodeURIComponent(draft.subject)+'&body='+encodeURIComponent(draft.body);if(url.length>1800)throw new Error('This email is too long for a reliable email-app link. Copy the subject and message into your email app.');return url;}
 async function crmCopy(modal,text,label){if(!crmModalCurrent(modal))return;try{await navigator.clipboard.writeText(text);if(crmModalCurrent(modal))toast(label+' copied.');}catch{if(crmModalCurrent(modal))toast('Copy is unavailable. Select and copy the visible text directly.',true);}}
 async function handleCrmRecordAction(action,module,recordId){
-  if(!['call','email','followup'].includes(action)||!['leads','orders'].includes(module)||!crmRecordId(recordId)||!crmAllowed())return;
+  if(!['call','email','followup','log','activity'].includes(action)||!['leads','orders'].includes(module)||!crmRecordId(recordId)||!crmAllowed())return;
+  if(action==='log'||action==='activity'){await openCrmActivity(module,recordId,action==='log'?'call':'tags');return;}
   const owner=crmClaim(),modal={owner,turn:++CRM.modalTurn,type:'loading',module,recordId};CRM.modal=modal;
   showModal('Open customer action','<div id="crm-modal-workspace" class="loading"><span class="spinner"></span>Checking the current record and your preferences…</div>','<button type="button" class="btn" data-action="close-modal">Close</button>');
   const results=await Promise.allSettled([api('/api/records/'+module+'/'+encodeURIComponent(recordId)),api('/api/crm/settings')]);
@@ -244,4 +246,129 @@ function crmRenderEmail(modal){
   $('#crm-preview-email').onclick=()=>{if(!capture())return;try{crmEmailValues(modal.draft);modal.error='';modal.preview=true;}catch(error){modal.error=error.message;modal.preview=false;}crmRenderEmail(modal);};
   $('#crm-copy-subject').onclick=()=>{if(capture())void crmCopy(modal,modal.draft.subject,'Subject');};$('#crm-copy-body').onclick=()=>{if(capture())void crmCopy(modal,modal.draft.body,'Message');};
   $('#crm-email-assistant').onclick=()=>{if(!crmModalCurrent(modal))return;closeModal();navigate('assistant/chat?mode=email');};
+}
+
+/* Record activity: tags, call outcomes, callbacks, snooze/reschedule and their history.
+ * Every save is an internal record with an idempotent request reference; nothing contacts the customer. */
+const CRM_DISPOSITIONS=Object.freeze([['answered','Answered'],['voicemail','Left voicemail'],['no_answer','No answer'],['callback','Callback requested'],['interested','Interested'],['quote','Quote'],['not_interested','Not interested'],['wrong_number','Wrong number'],['closed','Closed']]);
+const CRM_PRESETS=Object.freeze([['m15','In 15 minutes'],['m30','In 30 minutes'],['m60','In 1 hour'],['m120','In 2 hours'],['tomorrow','Tomorrow 10:00'],['custom','Custom date & time']]);
+const CRM_HISTORY_LABELS=Object.freeze({created:'Created',updated:'Edited',snoozed:'Snoozed',rescheduled:'Rescheduled',completed:'Completed',cancelled:'Cancelled',reopened:'Reopened'});
+function crmZones(){let device='';try{device=Intl.DateTimeFormat().resolvedOptions().timeZone||'';}catch{}return [...new Set(['Asia/Kolkata',device,'America/New_York','America/Chicago','America/Denver','America/Los_Angeles','UTC'].filter(zone=>typeof zone==='string'&&/^(?:UTC|[A-Za-z]+(?:\/[A-Za-z0-9_+-]+){1,2})$/.test(zone)))];}
+function crmZoneDate(value,zone){if(typeof value!=='string'||!Number.isFinite(Date.parse(value)))return 'Date unavailable';try{return new Intl.DateTimeFormat('en-US',{timeZone:zone,month:'short',day:'numeric',year:'numeric',hour:'numeric',minute:'2-digit',timeZoneName:'short'}).format(new Date(value));}catch{return crmDate(value);}}
+function crmDueLabel(value,zone){return zone&&zone!=='Asia/Kolkata'?crmZoneDate(value,zone)+' · '+crmDate(value):crmDate(value);}
+function crmScheduleMarkup(prefix,draft,{optional=false,allowCustom=true}={}){
+  const presets=CRM_PRESETS.filter(([key])=>allowCustom||key!=='custom'),zone=draft.timezone||'Asia/Kolkata';
+  return `<div class="crm-schedule" data-crm-schedule="${prefix}"><label>${optional?'Callback':'When'}<select id="${prefix}-preset">${optional?`<option value="" ${!draft.preset?'selected':''}>No callback</option>`:''}${presets.map(([key,label])=>`<option value="${key}" ${draft.preset===key?'selected':''}>${label}</option>`).join('')}</select></label><label>Timezone<select id="${prefix}-zone">${crmZones().map(value=>`<option value="${esc(value)}" ${zone===value?'selected':''}>${esc(value.replaceAll('_',' '))}</option>`).join('')}</select></label>${allowCustom?`<label>Custom local time<input id="${prefix}-local" type="datetime-local" value="${esc(draft.localDateTime||'')}"><span class="label-help">Used only with “Custom date &amp; time”, in the timezone selected here.</span></label>`:''}</div>`;
+}
+function crmReadSchedule(prefix,{allowCustom=true}={}){
+  const preset=$('#'+prefix+'-preset')?.value||'',timezone=$('#'+prefix+'-zone')?.value||'',localDateTime=allowCustom?($('#'+prefix+'-local')?.value||''):'';
+  if(!preset)return null;
+  if(!CRM_PRESETS.some(([key])=>key===preset)||(!allowCustom&&preset==='custom'))throw new Error('Choose a supported time.');
+  if(!crmZones().includes(timezone))throw new Error('Choose a timezone.');
+  if(preset!=='custom')return {preset,timezone};
+  if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(localDateTime))throw new Error('Choose the custom local date and time.');
+  return {preset,timezone,localDateTime};
+}
+function crmActivityData(raw,module,recordId){
+  const list=(value,max)=>Array.isArray(value)&&value.length<=max;
+  if(!raw||raw.ok!==true||raw.module!==module||raw.recordId!==recordId||!list(raw.tags,200)||!list(raw.catalog,200)||!list(raw.calls,50)||!list(raw.followups,50)||!list(raw.followupHistory,100)||!list(raw.tagHistory,50))throw new Error('The record activity could not be verified.');
+  const tag=row=>{if(!row||!CRM_UUID.test(row.id)||!crmText(row.label,40,1))throw new Error('A tag could not be verified.');return {id:row.id,label:row.label};};
+  const dated=row=>typeof row?.createdAt==='string'&&Number.isFinite(Date.parse(row.createdAt));
+  if(raw.calls.some(row=>!dated(row)||!CRM_DISPOSITIONS.some(([key])=>key===row.disposition)||!crmText(row.note,4000))||raw.followupHistory.some(row=>!dated(row)||!Object.hasOwn(CRM_HISTORY_LABELS,row.action)||!Number.isFinite(Date.parse(row.toDueAt)))||raw.tagHistory.some(row=>!dated(row)||!['added','removed'].includes(row.action)||!crmText(row.label,40,1)))throw new Error('The record history could not be verified.');
+  return {...raw,tags:raw.tags.map(tag),catalog:raw.catalog.map(tag),followups:raw.followups.map(crmFollowup)};
+}
+async function openCrmActivity(module,recordId,focus='tags'){
+  const owner=crmClaim();if(!owner||!crmAllowed()||!['leads','orders'].includes(module)||!crmRecordId(recordId))return;
+  const modal={owner,turn:++CRM.modalTurn,type:'activity',module,recordId,focus,data:null,pending:null,notice:'',error:'',draft:{tag:'',disposition:'answered',note:'',callback:{preset:'',timezone:'Asia/Kolkata',localDateTime:''},reschedule:{}}};CRM.modal=modal;
+  showModal('Record activity','<div id="crm-modal-workspace" class="loading"><span class="spinner"></span>Loading tags, calls and follow-ups…</div>','<button type="button" class="btn" data-action="close-modal">Close</button>');
+  await crmLoadActivity(modal);
+}
+async function crmLoadActivity(modal){
+  try{const data=crmActivityData(await api('/api/crm/records/'+modal.module+'/'+encodeURIComponent(modal.recordId)),modal.module,modal.recordId);if(!crmModalCurrent(modal))return;modal.data=data;crmRenderActivity(modal);}
+  catch(error){if(crmDeny(error,modal.owner)||!crmModalCurrent(modal))return;showModal('Record activity unavailable','<div id="crm-modal-workspace">'+crmAlert(crmMessage(error),true)+'</div>','<button type="button" class="btn" data-action="close-modal">Close</button><button type="button" class="btn primary" id="crm-activity-retry">Retry</button>');$('#crm-activity-retry').onclick=()=>{if(crmModalCurrent(modal))void crmLoadActivity(modal);};}
+}
+function crmActivityTimeline(data){
+  const items=[...data.calls.map(row=>({at:row.createdAt,text:`Call · ${(CRM_DISPOSITIONS.find(([key])=>key===row.disposition)||[,row.disposition])[1]}`,detail:row.note,who:row.actorName})),
+    ...data.followupHistory.map(row=>({at:row.createdAt,text:`Follow-up ${CRM_HISTORY_LABELS[row.action].toLowerCase()} · due ${crmDueLabel(row.toDueAt,row.timezone)}`,detail:row.fromDueAt&&row.fromDueAt!==row.toDueAt?'Previously due '+crmDate(row.fromDueAt):'',who:row.actorName})),
+    ...data.tagHistory.map(row=>({at:row.createdAt,text:`Tag ${row.action} · ${row.label}`,detail:'',who:row.actorName}))].sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,60);
+  return items.length?`<ol class="crm-timeline">${items.map(item=>`<li><span class="crm-small">${esc(crmDate(item.at))} · ${esc(String(item.who||'Staff member'))}</span><strong>${esc(item.text)}</strong>${item.detail?`<p class="crm-preserve">${esc(item.detail)}</p>`:''}</li>`).join('')}</ol>`:'<p class="crm-small">No calls, tag changes or follow-up changes recorded yet.</p>';
+}
+function crmActivityFollowup(row,modal){
+  const draft=modal.draft.reschedule[row.id]||{preset:'m15',timezone:'Asia/Kolkata',localDateTime:''},busy=!!modal.pending;
+  const controls=row.status==='open'?`<div class="crm-activity-move">${crmScheduleMarkup('crm-move-'+row.id,draft)}<div class="crm-draft-actions"><button type="button" class="btn small" data-crm-move="snooze" data-crm-followup="${row.id}" ${busy?'disabled':''}>Snooze</button><button type="button" class="btn small" data-crm-move="reschedule" data-crm-followup="${row.id}" ${busy?'disabled':''}>Reschedule</button><button type="button" class="btn small" data-crm-status="completed" data-crm-followup="${row.id}" ${busy?'disabled':''}>Complete</button><button type="button" class="btn small" data-crm-status="cancelled" data-crm-followup="${row.id}" ${busy?'disabled':''}>Cancel</button></div><p class="crm-small">Snooze uses the minute presets or tomorrow. Reschedule also accepts a custom local time.</p></div>`:`<button type="button" class="btn small" data-crm-status="open" data-crm-followup="${row.id}" ${busy?'disabled':''}>Reopen</button>`;
+  return `<article class="crm-followup ${row.overdue?'is-overdue':''}"><div class="crm-followup-main"><div class="crm-followup-title"><strong>${esc(row.title)}</strong><span class="badge ${row.overdue?'warn':''}">${row.overdue?'Overdue':esc(row.status)}</span></div><p>Due ${esc(crmDate(row.dueAt))} · ${esc(row.kind)} · Revision ${row.revision}</p>${row.note?`<p class="crm-followup-note">${esc(row.note)}</p>`:''}${controls}</div></article>`;
+}
+function crmRenderActivity(modal){
+  if(!crmModalCurrent(modal)||!modal.data)return;
+  const data=modal.data,draft=modal.draft,busy=!!modal.pending,label=modal.module==='leads'?'lead':'order',available=data.catalog.filter(tag=>!data.tags.some(applied=>applied.id===tag.id));
+  const pending=modal.pending?.phase==='uncertain'?`<div class="crm-notice is-error" role="alert">${esc(modal.pending.message)}<div class="crm-draft-actions"><button type="button" class="btn small" id="crm-activity-check">Check saved result</button>${modal.pending.canRetry?'<button type="button" class="btn small" id="crm-activity-resend">Send the same request again</button>':''}<button type="button" class="btn small" id="crm-activity-discard">Discard and reload</button></div></div>`:modal.pending?'<div class="loading"><span class="spinner"></span>Saving and verifying…</div>':'';
+  const body=`<div id="crm-modal-workspace" class="crm-activity"><p class="crm-small">Linked ${label}: <span class="mono">${esc(modal.recordId)}</span>. Everything here is internal. No call, text or email is sent to the customer.</p>${modal.notice?crmAlert(modal.notice):''}${modal.error?crmAlert(modal.error,true):''}${pending}
+  <section class="crm-panel"><h3>Tags</h3><div class="crm-tags">${data.tags.length?data.tags.map(tag=>`<span class="crm-tag">${esc(tag.label)}<button type="button" class="icon-btn" aria-label="Remove tag ${esc(tag.label)}" data-crm-tag-remove="${tag.id}" ${busy?'disabled':''}>×</button></span>`).join(''):'<span class="crm-small">No tags yet.</span>'}</div><form id="crm-tag-form" class="crm-filters"><label>Add a tag<input id="crm-tag-input" list="crm-tag-options" maxlength="40" value="${esc(draft.tag)}" placeholder="Choose or type a new tag"></label><datalist id="crm-tag-options">${available.map(tag=>`<option value="${esc(tag.label)}"></option>`).join('')}</datalist><button type="submit" class="btn" ${busy?'disabled':''}>Add tag</button></form></section>
+  <section class="crm-panel"><h3>Log a call</h3><form id="crm-call-form" class="stack"><div class="form-grid"><label>Outcome<select id="crm-call-disposition">${CRM_DISPOSITIONS.map(([key,text])=>`<option value="${key}" ${draft.disposition===key?'selected':''}>${text}</option>`).join('')}</select></label><label class="full">Conversation notes<textarea id="crm-call-note" maxlength="4000" rows="3">${esc(draft.note)}</textarea></label></div>${crmScheduleMarkup('crm-call-callback',draft.callback,{optional:true})}<p class="crm-small">“Callback requested” needs a callback time. Any other outcome can also schedule one. Times are saved in UTC and shown in India time.</p><button type="submit" class="btn primary" ${busy?'disabled':''}>Save call outcome</button></form></section>
+  <section class="crm-panel"><h3>Follow-ups and callbacks</h3>${data.followups.length?`<div class="crm-followups">${data.followups.map(row=>crmActivityFollowup(row,modal)).join('')}</div>`:'<p class="crm-small">No follow-ups on this record.</p>'}</section>
+  <section class="crm-panel"><h3>History</h3>${crmActivityTimeline(data)}</section></div>`;
+  showModal('Record activity',body,'<button type="button" class="btn" data-action="close-modal">Close</button>');
+  crmBindActivity(modal);
+  const focus={call:'#crm-call-disposition',tags:'#crm-tag-input'}[modal.focus];modal.focus=null;if(focus)$(focus)?.focus?.();
+}
+function crmCaptureActivity(modal){
+  if(!crmModalCurrent(modal)||!modal.data)return;
+  const draft=modal.draft;draft.tag=$('#crm-tag-input')?.value??draft.tag;draft.disposition=$('#crm-call-disposition')?.value||draft.disposition;draft.note=$('#crm-call-note')?.value??draft.note;
+  draft.callback={preset:$('#crm-call-callback-preset')?.value??draft.callback.preset,timezone:$('#crm-call-callback-zone')?.value||draft.callback.timezone,localDateTime:$('#crm-call-callback-local')?.value??draft.callback.localDateTime};
+  for(const row of modal.data.followups)if(row.status==='open'&&$('#crm-move-'+row.id+'-preset'))draft.reschedule[row.id]={preset:$('#crm-move-'+row.id+'-preset').value,timezone:$('#crm-move-'+row.id+'-zone').value,localDateTime:$('#crm-move-'+row.id+'-local')?.value||''};
+}
+function crmBindActivity(modal){
+  const workspace=$('#crm-modal-workspace');if(!workspace)return;
+  workspace.oninput=()=>crmCaptureActivity(modal);
+  $('#crm-tag-form').onsubmit=event=>{event.preventDefault();crmCaptureActivity(modal);const label=modal.draft.tag.trim().replace(/\s+/g,' ');if(!crmText(label,40,1)){crmActivityError(modal,'Enter a tag name of 1–40 characters.');return;}void crmActivitySend(modal,{action:'tag_add',module:modal.module,recordId:modal.recordId,label},()=>{modal.draft.tag='';return 'Tag added.';});};
+  $('#crm-call-form').onsubmit=event=>{event.preventDefault();crmCaptureActivity(modal);try{const callback=crmReadSchedule('crm-call-callback'),draft=modal.draft;if(draft.disposition==='callback'&&!callback)throw new Error('Choose when to call back.');if(!crmText(draft.note.trim(),4000))throw new Error('Conversation notes can be up to 4,000 characters.');void crmActivitySend(modal,{action:'call_log',module:modal.module,recordId:modal.recordId,disposition:draft.disposition,note:draft.note.trim(),...(callback?{callback}:{})},receipt=>{modal.draft.note='';modal.draft.callback={...modal.draft.callback,preset:'',localDateTime:''};return receipt.callback?'Call outcome saved. Callback scheduled for '+crmDueLabel(receipt.callback.dueAt,receipt.schedule?.timezone)+'.':'Call outcome saved.';});}catch(error){crmActivityError(modal,crmMessage(error));}};
+  workspace.onclick=event=>{
+    if(!crmModalCurrent(modal)||modal.pending&&modal.pending.phase!=='uncertain')return;
+    const remove=event.target.closest?.('[data-crm-tag-remove]');
+    if(remove){crmCaptureActivity(modal);const tag=modal.data.tags.find(item=>item.id===remove.dataset.crmTagRemove);if(tag)void crmActivitySend(modal,{action:'tag_remove',module:modal.module,recordId:modal.recordId,tagId:tag.id},()=>'Tag removed: '+tag.label+'.');return;}
+    const move=event.target.closest?.('[data-crm-move]'),status=event.target.closest?.('[data-crm-status]'),button=move||status;if(!button)return;
+    const row=modal.data.followups.find(item=>item.id===button.dataset.crmFollowup);if(!row)return;crmCaptureActivity(modal);
+    if(status){void crmActivitySend(modal,{action:'update',id:row.id,expectedRevision:row.revision,status:status.dataset.crmStatus},()=>'Follow-up '+(status.dataset.crmStatus==='open'?'reopened':status.dataset.crmStatus)+'.','/api/crm/followups');return;}
+    try{const snooze=move.dataset.crmMove==='snooze',schedule=crmReadSchedule('crm-move-'+row.id);if(!schedule)throw new Error('Choose when the follow-up is due.');if(snooze&&schedule.preset==='custom')throw new Error('Snooze uses the minute presets or tomorrow. Use Reschedule for a custom time.');void crmActivitySend(modal,{action:snooze?'followup_snooze':'followup_reschedule',id:row.id,expectedRevision:row.revision,schedule},receipt=>'Follow-up '+(snooze?'snoozed':'rescheduled')+' to '+crmDueLabel(receipt.followup.dueAt,receipt.schedule?.timezone)+'.');}catch(error){crmActivityError(modal,crmMessage(error));}
+  };
+  const pending=modal.pending;if(pending?.phase!=='uncertain')return;
+  $('#crm-activity-check').onclick=()=>void crmActivityCheck(modal);
+  if($('#crm-activity-resend'))$('#crm-activity-resend').onclick=()=>{if(crmModalCurrent(modal)&&modal.pending===pending&&pending.canRetry)void crmActivityDeliver(modal,pending);};
+  $('#crm-activity-discard').onclick=()=>{if(!crmModalCurrent(modal)||modal.pending!==pending)return;modal.pending=null;modal.error='';void crmLoadActivity(modal);};
+}
+function crmActivityError(modal,message){if(!crmModalCurrent(modal))return;modal.error=message;modal.notice='';crmRenderActivity(modal);}
+function crmActivityReceipt(raw,pending){
+  const payload=pending.payload;
+  if(!raw||raw.ok!==true||raw.requestId!==payload.requestId||typeof raw.duplicate!=='boolean')throw new Error('The saved receipt does not match this exact request.');
+  if(pending.endpoint==='/api/crm/followups'){const saved=crmFollowup(raw.followup);if(saved.id!==payload.id||saved.revision!==payload.expectedRevision+1||saved.status!==payload.status)throw new Error('The receipt does not confirm this follow-up status.');return raw;}
+  if(raw.action!==payload.action||(payload.module&&(raw.module!==payload.module||raw.recordId!==payload.recordId)))throw new Error('The receipt does not confirm this record activity.');
+  if(payload.action==='call_log'&&(raw.call?.disposition!==payload.disposition||!!raw.callback!==!!payload.callback||(raw.callback&&crmFollowup(raw.callback).id!==raw.call.callbackId)))throw new Error('The receipt does not confirm this call outcome.');
+  if(payload.action.startsWith('followup_')){const saved=crmFollowup(raw.followup);if(saved.id!==payload.id||saved.revision!==payload.expectedRevision+1)throw new Error('The receipt does not confirm this follow-up change.');}
+  return raw;
+}
+async function crmActivitySend(modal,body,describe,endpoint='/api/crm/activity'){
+  if(!crmModalCurrent(modal)||modal.pending)return;
+  const pending={payload:Object.freeze({...body,requestId:crypto.randomUUID()}),endpoint,describe,phase:'saving',message:'',canRetry:false};
+  modal.pending=pending;modal.error='';modal.notice='';crmRenderActivity(modal);await crmActivityDeliver(modal,pending);
+}
+async function crmActivityApplied(modal,pending,raw){
+  const receipt=crmActivityReceipt(raw,pending);if(!crmModalCurrent(modal)||modal.pending!==pending)return;
+  modal.pending=null;modal.error='';modal.notice=(receipt.duplicate?'The original saved request was verified; nothing was saved twice. ':'')+pending.describe(receipt);
+  await crmLoadActivity(modal);
+  const view=CRM.view;if(view?.name==='home'&&crmCurrent(view))void renderCrmWorkspace({view:'home',params:view.params,requestId:view.requestId});
+}
+async function crmActivityDeliver(modal,pending){
+  pending.phase='saving';pending.canRetry=false;
+  try{await crmActivityApplied(modal,pending,await api(pending.endpoint,{method:'POST',body:pending.payload}));}
+  catch(error){
+    if(crmDeny(error,modal.owner)||!crmModalCurrent(modal)||modal.pending!==pending)return;
+    if([400,404,409].includes(error?.status)){modal.pending=null;modal.error=crmMessage(error)+' Nothing was saved. Your entries are kept; review the current record before trying again.';if(error.status===409){await crmLoadActivity(modal);return;}crmRenderActivity(modal);return;}
+    pending.phase='uncertain';pending.message=crmMessage(error)+' Check the saved result before sending anything again.';crmRenderActivity(modal);
+  }
+}
+async function crmActivityCheck(modal){
+  const pending=modal.pending;if(!crmModalCurrent(modal)||!pending||pending.phase!=='uncertain')return;
+  pending.phase='checking';crmRenderActivity(modal);
+  try{await crmActivityApplied(modal,pending,await api((pending.endpoint==='/api/crm/followups'?'/api/crm/requests/':'/api/crm/activity/requests/')+encodeURIComponent(pending.payload.requestId)));}
+  catch(error){if(crmDeny(error,modal.owner)||!crmModalCurrent(modal)||modal.pending!==pending)return;pending.phase='uncertain';pending.canRetry=error?.status===404;pending.message=error?.status===404?'No saved result was found for this request. You can send the same request again; it cannot be saved twice.':crmMessage(error);crmRenderActivity(modal);}
 }

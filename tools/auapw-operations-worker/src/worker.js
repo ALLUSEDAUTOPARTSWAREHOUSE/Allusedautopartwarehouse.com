@@ -1,3 +1,4 @@
+import { deskTick, deskView, deskAction, deskAlerts, staffMessages, receiveDeskEmail } from './operations-desk.js';
 import { clerkSession } from './clerk-auth.js';
 import { UI_HTML } from './ui.js';
 import { getSession, login, loginTotp, loginKey, logout, assertPortalOrigin } from './staging-auth.js';
@@ -13,9 +14,10 @@ import { chatMeta, listChatThreads, getChatThread, getChatReceipt, sendChatMessa
 import { getDashboardMetrics, getOrderCosts, saveOrderCosts, getCostRequest } from './dashboard-metrics.js';
 import { workRoutingMeta, getWorkAvailability, getAvailabilityRequest, setWorkAvailability, heartbeatWorkAvailability, assignAvailableWork, getTeamPresence } from './work-routing.js';
 import { getCrmWorkspace, getCommunicationSettings, saveCommunicationSettings, mutateCrmFollowup, getCrmRequest } from './crm.js';
+import { getCrmRecordActivity, mutateCrmActivity, getCrmActivityRequest, listCrmTags } from './crm-activity.js';
 import { assertCollaborationAccess, getRecordCollaboration, recordActivityInsights, mutateRecordCollaboration, getCollaborationReceipt, listHandoffs, getDepartmentSettings, saveDepartmentSettings, assignAvailableHandoffs } from './record-collaboration.js';
 
-export const BUILD = '2026.11.29-cloudflare.3';
+export const BUILD = '2026.11.30-communications.1';
 const SECURITY = {
  'cache-control':'no-store', 'x-content-type-options':'nosniff',
  'x-frame-options':'DENY','referrer-policy':'no-referrer',
@@ -68,7 +70,7 @@ async function settingsView(env,user){
   probeSchema(env.OPS,{portal_chat_threads:['id','owner_id','owner_role','authentication_mode','provider','context_module','context_record_id'],portal_chat_turns:['request_id','thread_id','status','result_json','sources_json','context_version']}),
   probeSchema(env.OPS,{ops_order_costs:['order_id','purchase_cents','shipping_cents','other_cents','revision'],ops_order_cost_events:['request_id','actor_id','payload_hash','receipt_json']}),
   probeSchema(env.OPS,{ops_work_routing_config:['id','enabled','activated_at'],ops_work_availability:['user_id','available','revision','lease_expires_at'],ops_work_availability_requests:['request_id','actor_id','receipt_json'],ops_work_assignments:['id','record_id','assigned_to','sequence'],ops_work_routing_cursors:['stream','after_jd','after_id','revision','cycle_until'],ops_staff_presence:['user_id','user_role','heartbeat_at','lease_expires_at'],ops_department_members:['user_id','department']}),
-  probeSchema(env.OPS,{ops_crm_followups:['id','module','record_id','due_at','status','revision'],ops_communication_preferences:['user_id','preferences_json','revision'],ops_crm_requests:['request_id','actor_id','payload_hash','receipt_json']}),
+  probeSchema(env.OPS,{ops_crm_followups:['id','module','record_id','due_at','status','revision'],ops_communication_preferences:['user_id','preferences_json','revision'],ops_crm_requests:['request_id','actor_id','payload_hash','receipt_json'],ops_crm_tags:['id','label','label_key'],ops_crm_record_tags:['module','record_id','tag_id'],ops_crm_calls:['id','disposition','callback_id'],ops_crm_followup_history:['id','followup_id','action','timezone'],ops_crm_activity_requests:['request_id','actor_id','payload_hash','receipt_json']}),
   probeSchema(env.OPS,{ops_department_config:['id','revision','last_sequence'],ops_department_members:['user_id','department','last_assigned_sequence'],ops_deal_handoffs:['id','module','record_id','department','assigned_to','revision'],ops_record_attribution:['module','record_id','platform','revision'],ops_record_messages:['id','module','record_id','body','request_id'],ops_collaboration_requests:['request_id','actor_id','kind','payload_hash','response_json']})
  ]);
  const ready=result=>result.status==='fulfilled'&&result.value.ready===true;
@@ -88,7 +90,7 @@ async function settingsView(env,user){
    integration('Personal assistant conversations',ready(chat),'Private conversation and request-recovery storage is ready.','Conversation storage is unavailable. Apply or repair its reviewed operations schema.'),
    integration('Monthly order margin',ready(costs),'Actual order-cost and revision storage is ready. Unknown costs remain excluded from margin.','Actual-cost storage is unavailable. Revenue and order counts retain their separate availability.'),
    integration('Work availability and assignment',ready(routing),'Availability, presence and assignment history storage is ready. Individual Sales and Staff can opt in from their dashboard.','Availability and automatic assignment storage is unavailable.'),
-   integration('CRM follow-ups and preferences',ready(crm),'Record-bound follow-ups and personal communication preferences are ready. Open My CRM or Calls & email.','CRM follow-up and communication preference storage is unavailable.'),
+   integration('CRM follow-ups and preferences',ready(crm),'Record-bound follow-ups, tags, call outcomes, callbacks and personal communication preferences are ready. Open My CRM or Calls & email.','CRM follow-up and communication preference storage is unavailable.'),
    integration('Buying, Support & internal conversations',ready(collaboration),'Department queues, current membership, record messages and source-attribution storage are ready.','Team-work storage is unavailable. Apply or repair the reviewed collaboration schema.'),
    {name:'JustCall dialer',status:'setup available',detail:'Calls & email opens the official JustCall dialer for a user-reviewed number. Sign in to JustCall to place the call. Call-history API sync is not connected.',lastChecked:checkedAt},
    {name:'Email workspace',status:'setup available',detail:'Choose System email, Gmail or Outlook and save your signature in Calls & email. Drafting and app handoff are available; inbox sync and server-side sending are not connected.',lastChecked:checkedAt},
@@ -98,6 +100,7 @@ async function settingsView(env,user){
 }
 async function handleApi(request,env,ctx,url){
  const path=url.pathname,headers=new Headers();
+ if(path==='/api/desk/inbound'&&request.method==='POST'){await receiveDeskEmail(env,request);return json({ok:true},200,headers);}
  if(path==='/api/review-links'&&request.method==='GET')return json(await getPublicReviewLinks(env),200,headers);
  if(path==='/api/session'&&request.method==='GET'){
   const auth=await authUser(env,request,headers);const c=csrf(request,headers);
@@ -115,6 +118,10 @@ async function handleApi(request,env,ctx,url){
  }
  const auth=await authUser(env,request,headers);if(!auth.user)return json({error:auth.setupRequired?'Required security setup is incomplete.':'Your session has expired. Please sign in.',setupRequired:!!auth.setupRequired,setupUrl:auth.setupRequired?'https://auapw-staging.jolly-poetry-b8b3.workers.dev/admin/security':undefined},auth.setupRequired?403:401,headers);
  const user=auth.user;if(!['GET','HEAD'].includes(request.method))checkMutation(request);
+ if(path==='/api/staff-messages'&&['GET','POST'].includes(request.method))return json(await staffMessages(env,user,url.searchParams.get('peer')||'',request.method==='POST'?await body(request):null),200,headers);
+ if(path==='/api/desk'&&request.method==='GET')return json(await deskView(env,user),200,headers);
+ if(path==='/api/desk'&&request.method==='POST')return json(await deskAction(env,user,await body(request)),200,headers);
+ if(path==='/api/desk/alerts'&&request.method==='GET')return json(await deskAlerts(env,user),200,headers);
  if(path==='/api/work/team-presence'){requireRank(user,4);if(request.method!=='GET')return json({error:'Team presence is read-only.'},405,headers);return json(await getTeamPresence(env,user),200,headers);}
  if(path==='/api/work/availability'){
   if(request.method==='GET')return json(await getWorkAvailability(env,user),200,headers);
@@ -151,7 +158,17 @@ async function handleApi(request,env,ctx,url){
  }
  const collaborationReceipt=path.match(/^\/api\/collaboration\/requests\/([a-f0-9-]+)$/i);
  if(collaborationReceipt){if(request.method!=='GET')return json({error:'Collaboration receipts are read-only.'},405,headers);return json(await getCollaborationReceipt(env,user,collaborationReceipt[1]),200,headers);}
- if(path==='/api/crm'&&request.method==='GET')return json(await getCrmWorkspace(env,user,{status:url.searchParams.get('status')||'open',period:url.searchParams.get('period')||'all',page:Number(url.searchParams.get('page'))||1}),200,headers);
+ if(path==='/api/crm'&&request.method==='GET')return json(await getCrmWorkspace(env,user,{status:url.searchParams.get('status')||'open',period:url.searchParams.get('period')||'all',tag:url.searchParams.get('tag')||'',page:Number(url.searchParams.get('page'))||1}),200,headers);
+ if(path==='/api/crm/tags'){if(request.method!=='GET')return json({error:'Add or remove tags from a lead or order.'},405,headers);return json(await listCrmTags(env,user),200,headers);}
+ const crmRecordActivity=path.match(/^\/api\/crm\/records\/(leads|orders)\/([^/]+)$/);
+ if(crmRecordActivity){if(request.method!=='GET')return json({error:'CRM record activity reads use GET.'},405,headers);let id;try{id=decodeURIComponent(crmRecordActivity[2]);}catch{fail('Choose a valid record reference.');}return json(await getCrmRecordActivity(env,user,crmRecordActivity[1],id),200,headers);}
+ if(path==='/api/crm/activity'){
+  if(request.method!=='POST')return json({error:'Use the CRM record panel to save tags, calls and callbacks.'},405,headers);
+  if(!request.headers.get('content-type')?.toLowerCase().startsWith('application/json'))fail('Send a JSON CRM activity request.',415);
+  return json(await mutateCrmActivity(env,user,await body(request,16384),{verifySession:liveSessionVerifier(env,request)}),200,headers);
+ }
+ const crmActivityReceipt=path.match(/^\/api\/crm\/activity\/requests\/([a-f0-9-]+)$/i);
+ if(crmActivityReceipt){if(request.method!=='GET')return json({error:'CRM receipts are read-only.'},405,headers);return json(await getCrmActivityRequest(env,user,crmActivityReceipt[1]),200,headers);}
  if(path==='/api/crm/settings'){
   if(request.method==='GET')return json(await getCommunicationSettings(env,user),200,headers);
   if(request.method!=='POST')return json({error:'Use Calls & email to save your communication preferences.'},405,headers);
@@ -365,11 +382,18 @@ const worker = {
    return json({error:'Not found.'},404);
   }catch(e){const status=Number(e.status)||500;const incident=crypto.randomUUID();console.error(JSON.stringify({event:'request_failed',incident,path:url.pathname.slice(0,150),status}));const safeKnowledge=e.knowledge===true&&['KNOWLEDGE_STORAGE_INVALID','KNOWLEDGE_STORAGE_UNAVAILABLE','KNOWLEDGE_UNAVAILABLE'].includes(e.code);const safeReviews=e.reviews===true&&['REVIEW_STORAGE_INVALID','REVIEW_STORAGE_UNAVAILABLE','REVIEW_STORAGE_ERROR'].includes(e.code);const safeManual=e.manualRecord===true&&['MANUAL_SAVE_UNCERTAIN','MANUAL_STORAGE_UNAVAILABLE','MANUAL_STORAGE_INVALID'].includes(e.code);const safeUser=e.userCreation===true&&['USER_SAVE_UNCERTAIN','USER_STORAGE_UNAVAILABLE','USER_STORAGE_INVALID'].includes(e.code);const safeChat=e.chat===true&&/^CHAT_[A-Z_]+$/.test(String(e.code||''));const safeDashboard=e.dashboard===true&&/^(?:COST_|SOURCE_ORDER_|DASHBOARD_)[A-Z_]+$/.test(String(e.code||''));const safeRouting=e.routing===true&&/^ROUTING_[A-Z_]+$/.test(String(e.code||''));const safeCrm=e.crm===true&&/^CRM_[A-Z_]+$/.test(String(e.code||''));const safeCollaboration=e.collaboration===true&&/^COLLABORATION_[A-Z_]+$/.test(String(e.code||''));return json({error:status<500||safeKnowledge||safeReviews||safeManual||safeUser||safeChat||safeDashboard||safeRouting||safeCrm||safeCollaboration?e.message:'The request could not be completed. Please try again.',...((e.knowledge===true||e.reviews===true||e.manualRecord===true||e.userCreation===true||e.chat===true||e.dashboard===true||e.routing===true||e.crm===true||e.collaboration===true)&&typeof e.code==='string'?{code:e.code}:{}),incident},status);}
  },
- async scheduled(controller,env,ctx){await scheduledRun(env);},
+ async scheduled(controller,env,ctx){
+  if(env.OPS_DESK_ENABLED==='true')await env.AI_QUEUE.send({kind:'operations-desk'});
+  await scheduledRun(env);
+ },
  async queue(batch,env,ctx){
   let aiEnabled;
   for(const [index,message] of batch.messages.entries()){
    if(index>0){message.retry({delaySeconds:60});continue;}
+   if(message.body?.kind==='operations-desk'){
+    try{await deskTick(env);message.ack();}catch{message.retry({delaySeconds:60});}
+    continue;
+   }
    if(message.body?.kind==='department-routing'){
     try{await assignAvailableHandoffs(env,{limit:2});message.ack();}catch{console.error(JSON.stringify({event:'department_routing_queue_retry'}));message.retry({delaySeconds:60});}
     continue;

@@ -27,7 +27,7 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 function configuration(): Configuration {
   const from = emailFromAddress(), address = from.match(/<([^<>]+)>$/)?.[1] || from
   let origin = ''
-  try { const url = new URL(process.env.AUAPW_PUBLIC_URL || process.env.BETTER_AUTH_URL || 'https://www.allusedautopartswarehouse.com'); if (url.protocol === 'https:' && !url.username && !url.password) origin = url.origin } catch {}
+  try { const url = new URL(process.env.AUAPW_PUBLIC_URL || process.env.BETTER_AUTH_URL || 'https://auapw.com'); if (url.protocol === 'https:' && !url.username && !url.password) origin = url.origin } catch {}
   const sender = validEmail(address) && !/[\r\n\u0000]/.test(from) && !/@resend\.dev$/i.test(address) ? from : null
   return { ready: Boolean(process.env.RESEND_API_KEY && sender && origin && process.env.CRON_SECRET), sender, origin, cronConfigured: Boolean(process.env.CRON_SECRET) }
 }
