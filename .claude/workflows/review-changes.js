@@ -202,9 +202,15 @@ Summarize what the change does from reading it, not from commit messages alone.`
   { label: 'scope', phase: 'Scope', schema: SCOPE_SCHEMA, effort: 'low' },
 )
 
-if (!scope || !scope.files || scope.files.length === 0) {
+if (!scope) {
+  const msg = `Scope agent returned no result — the review could not be completed (${PATHS.length ? 'paths' : `base ${BASE}`}).`
+  log(msg)
+  return { scope: null, findings: [], report: msg, error: true }
+}
+
+if (!scope.files || scope.files.length === 0) {
   log('Nothing in scope; skipping review.')
-  return { scope, findings: [], report: `No files in scope (${PATHS.length ? 'paths' : `base ${BASE}`}).${scope && scope.notes ? ` ${scope.notes}` : ''}` }
+  return { scope, findings: [], report: `No files in scope (${PATHS.length ? 'paths' : `base ${BASE}`}).${scope.notes ? ` ${scope.notes}` : ''}` }
 }
 log(`${scope.files.length} file(s) in scope (${scope.mode}${scope.base ? ` vs ${scope.base}` : ''}).`)
 
