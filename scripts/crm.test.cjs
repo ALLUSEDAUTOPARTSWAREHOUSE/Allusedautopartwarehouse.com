@@ -8,7 +8,7 @@ const { installCrmSqliteFunctions, prepareCrmSqliteQuery } = require('./test-sup
 function load(path, dependencies = {}) {
   const module = { exports: {} }
   const output = ts.transpileModule(readFileSync(path, 'utf8'), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText
-  new Function('require', 'module', 'exports', output)(name => name === '@/lib/crm-identity' ? load('lib/crm-identity.ts', { 'server-only': {} }) : name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
+  new Function('require', 'module', 'exports', output)(name => name === '@/lib/crm-identity' ? load('lib/crm-identity.ts', { 'server-only': {} }) : name === '@/lib/crm-schedule' ? load('lib/crm-schedule.ts') : name === '@/lib/crm-activity-options' ? load('lib/crm-activity-options.ts') : name === '@/lib/request-origin' ? load('lib/request-origin.ts', {}) : name in dependencies ? dependencies[name] : require(name), module, module.exports)
   return module.exports
 }
 const policy = load('lib/crm-policy.ts')
@@ -34,6 +34,7 @@ function fixture() {
   db.exec(`CREATE TABLE chat_conversations(id TEXT PRIMARY KEY,customer_name TEXT,customer_email TEXT,status TEXT,last_message_at TEXT,created_at TEXT); CREATE TABLE order_ops_cases(id TEXT PRIMARY KEY,title TEXT,status TEXT,updated_at TEXT,order_id TEXT);`)
   db.exec(readFileSync('scripts/crm-sync.sql', 'utf8').replace(/public\./g, '').replace(/::jsonb/g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
   db.exec(readFileSync('scripts/crm.sql', 'utf8').replace(/public\./g, '').replace(/::jsonb/g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
+  db.exec(readFileSync('scripts/crm-activity.sql', 'utf8').replace(/public\./g, '').replace(/DEFAULT NOW\(\)/gi, 'DEFAULT (test_now())'))
   const calls = [], revalidated = []
   async function query(sql, args = [], source = 'pool') {
     calls.push({ sql, args, source })
@@ -62,7 +63,7 @@ function fixture() {
       return query(sql, args, 'client')
     }, release() { unlock?.() } }
   } }
-  const service = crm.createCrmService({ database, session: async () => session })
+  const service = crm.createCrmService({ database, session: async () => session, now: () => Date.parse('2026-11-28T12:00:00Z') })
   const dependencies = { 'next/cache': { revalidatePath: path => revalidated.push(path) }, '@/lib/crm': { ...crm, ...service }, '@/lib/crm-http': http }
   return {
     db, calls, revalidated, service,
@@ -389,5 +390,150 @@ test('contact PATCH uses strict same-origin JSON and returns the saved source di
   assert.equal(response.status, 200); assert.equal(result.manual.company, 'Updated company'); assert.equal(result.rekeyed, false); assert.equal(result.sourceRecordsChanged, false)
   assert.equal((await f.route.PATCH(request('PATCH', input))).status, 409)
   assert.deepEqual(f.revalidated, ['/admin/crm'])
+  f.db.close()
+})
+
+const schedule = load('lib/crm-schedule.ts')
+const NOW = Date.parse('2026-11-28T12:00:00Z')
+const callbackIn = (preset, extra = {}) => ({ schedule: { preset, timezone: 'America/New_York', ...extra }, ownerId: 'sales' })
+
+test('callback schedules resolve presets, tomorrow and custom local times to UTC in an explicit timezone', () => {
+  assert.equal(schedule.resolveCrmSchedule({ preset: 'm15', timezone: 'Asia/Kolkata' }, NOW).dueAt, '2026-11-28T12:15:00.000Z')
+  assert.equal(schedule.resolveCrmSchedule({ preset: 'm120', timezone: 'UTC' }, NOW).dueAt, '2026-11-28T14:00:00.000Z')
+  // 12:00 UTC is 07:00 in New York and 17:30 in Kolkata; "tomorrow" is the next local day at 10:00.
+  assert.equal(schedule.resolveCrmSchedule({ preset: 'tomorrow', timezone: 'America/New_York' }, NOW).dueAt, '2026-11-29T15:00:00.000Z')
+  assert.equal(schedule.resolveCrmSchedule({ preset: 'tomorrow', timezone: 'Asia/Kolkata' }, NOW).dueAt, '2026-11-29T04:30:00.000Z')
+  assert.equal(schedule.resolveCrmSchedule({ preset: 'custom', timezone: 'America/New_York', localDateTime: '2026-12-01T09:30' }, NOW).dueAt, '2026-12-01T14:30:00.000Z')
+  // Summer time applies on the date chosen, not today's offset.
+  assert.equal(schedule.resolveCrmSchedule({ preset: 'custom', timezone: 'America/New_York', localDateTime: '2027-07-01T09:30' }, NOW).dueAt, '2027-07-01T13:30:00.000Z')
+  for (const bad of [
+    { preset: 'm45', timezone: 'UTC' }, { preset: 'm15', timezone: 'Mars/Olympus' }, { preset: 'm15', timezone: '' },
+    { preset: 'custom', timezone: 'UTC', localDateTime: '2026-11-27T09:00' }, { preset: 'custom', timezone: 'UTC', localDateTime: '2026-02-30T09:00' },
+    { preset: 'custom', timezone: 'UTC', localDateTime: '2028-01-01T09:00' }, { preset: 'custom', timezone: 'America/New_York', localDateTime: '2027-03-14T02:30' },
+    { preset: 'm15', timezone: 'UTC', localDateTime: '2026-12-01T09:00' },
+  ]) assert.throws(() => schedule.resolveCrmSchedule(bad, NOW), schedule.CrmScheduleError, JSON.stringify(bad))
+  assert.throws(() => schedule.resolveCrmSchedule({ preset: 'custom', timezone: 'UTC', localDateTime: '2026-12-01T09:00' }, NOW, { allowCustom: false }), /Snooze/)
+})
+
+test('tags are shared by name, applied once per contact, filter the contact index and keep an add/remove history', async () => {
+  const f = fixture()
+  const first = await f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: aliceKey, label: '  Hot   lead ' } })
+  assert.equal(first.tag.label, 'Hot lead'); assert.equal(first.created, true)
+  await assert.rejects(f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: aliceKey, label: 'HOT LEAD' } }), error => error.code === 'CRM_TAG_EXISTS' && error.status === 409)
+  const reused = await f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: otherKey, label: 'hot lead' } })
+  assert.equal(reused.tag.id, first.tag.id); assert.equal(reused.created, false); assert.equal(f.count('crm_tags'), 1)
+  await f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: aliceKey, label: 'Engine' } })
+  for (const label of ['', '!bad', 'x'.repeat(41)]) await assert.rejects(f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: aliceKey, label } }), error => error.status === 400)
+
+  const index = await f.service.getCrmSnapshot({ view: 'contacts' })
+  assert.deepEqual(index.tags.map(item => [item.label, item.contacts]), [['Engine', 1], ['Hot lead', 2]])
+  const engine = index.tags.find(item => item.label === 'Engine')
+  const filtered = await f.service.getCrmSnapshot({ view: 'contacts', tag: engine.id })
+  assert.deepEqual(filtered.items.map(item => item.key), [aliceKey]); assert.equal(filtered.pagination.total, 1); assert.equal(filtered.tag, engine.id)
+  await assert.rejects(f.service.getCrmSnapshot({ view: 'contacts', tag: 'not-a-uuid' }), error => error.status === 400)
+
+  await f.service.createCrmItem({ action: 'remove_tag', tag: { contactKey: aliceKey, tagId: first.tag.id } })
+  await assert.rejects(f.service.createCrmItem({ action: 'remove_tag', tag: { contactKey: aliceKey, tagId: first.tag.id } }), error => error.code === 'CRM_TAG_NOT_FOUND')
+  const detail = await f.service.getCrmContact(aliceKey)
+  assert.deepEqual(detail.tags.map(item => item.label), ['Engine'])
+  assert.deepEqual(detail.tagHistory.map(item => [item.tagLabel, item.action]).sort(), [['Engine', 'added'], ['Hot lead', 'added'], ['Hot lead', 'removed']])
+  assert.deepEqual(f.events().map(event => event.action), ['tag_added', 'tag_added', 'tag_added', 'tag_removed'])
+  f.db.close()
+})
+
+test('the shared tag list is capped so a typo cannot grow it without bound', async () => {
+  const f = fixture(), insert = f.db.prepare('INSERT INTO crm_tags(id,label,label_key,created_by) VALUES(?,?,?,?)')
+  for (let i = 0; i < 200; i++) insert.run(`00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, `Tag ${i}`, `tag ${i}`, 'admin:owner@example.test')
+  await assert.rejects(f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: aliceKey, label: 'One more' } }), error => error.code === 'CRM_TAG_LIMIT')
+  assert.equal((await f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: aliceKey, label: 'tag 7' } })).created, false)
+  f.db.close()
+})
+
+test('call outcomes are recorded with notes, and a callback becomes an owned follow-up with its timezone in history', async () => {
+  const f = fixture()
+  const plain = await f.service.createCrmItem({ action: 'log_call', call: { contactKey: aliceKey, disposition: 'no_answer', note: 'Rang twice.\nNo voicemail box.' } })
+  assert.equal(plain.call.dispositionLabel, 'No answer'); assert.equal(plain.call.note, 'Rang twice.\nNo voicemail box.'); assert.equal(plain.task, null)
+  await assert.rejects(f.service.createCrmItem({ action: 'log_call', call: { contactKey: aliceKey, disposition: 'callback', note: '' } }), error => error.status === 400)
+  await assert.rejects(f.service.createCrmItem({ action: 'log_call', call: { contactKey: aliceKey, disposition: 'emailed' } }), error => error.status === 400)
+  await assert.rejects(f.service.createCrmItem({ action: 'log_call', call: { contactKey: aliceKey, disposition: 'callback', callback: callbackIn('custom', { localDateTime: '2026-11-01T09:00' }) } }), error => error.code === 'CRM_SCHEDULE_INVALID')
+  await assert.rejects(f.service.createCrmItem({ action: 'log_call', call: { contactKey: aliceKey, disposition: 'callback', callback: { ...callbackIn('m60'), ownerId: 'developer' } } }), error => error.code === 'CRM_OWNER_UNAVAILABLE')
+  assert.equal(f.count('crm_calls'), 1); assert.equal(f.count('crm_tasks'), 0)
+
+  const booked = await f.service.createCrmItem({ action: 'log_call', call: { contactKey: aliceKey, disposition: 'callback', note: 'Call after work', callback: callbackIn('tomorrow') } })
+  assert.equal(booked.task.dueAt, '2026-11-29T15:00:00.000Z'); assert.equal(booked.task.ownerName, 'Sales Person'); assert.equal(booked.task.title, 'Call back Alice Order')
+  assert.equal(booked.call.callbackTaskId, booked.task.id)
+  const detail = await f.service.getCrmContact(aliceKey)
+  assert.deepEqual(detail.calls.map(item => item.disposition).sort(), ['callback', 'no_answer'])
+  assert.deepEqual(detail.taskHistory.map(item => [item.action, item.toDueAt, item.timezone]), [['created', '2026-11-29T15:00:00.000Z', 'America/New_York']])
+  const logged = f.events().filter(event => event.action === 'call_logged').map(event => JSON.parse(event.detail))
+  assert.ok(logged.every(detail => detail.customerContacted === false)); assert.doesNotMatch(JSON.stringify(f.events()), /Call after work/)
+  assert.ok(f.calls.filter(call => /INSERT|UPDATE|DELETE/.test(call.sql)).every(call => !/public\.(orders|leads)\b/.test(call.sql)))
+  f.db.close()
+})
+
+test('snooze moves only open follow-ups by preset, checks the loaded version and records the move', async () => {
+  const f = fixture(), created = await f.service.createCrmItem(makeTask())
+  const snoozed = await f.service.updateCrmItem({ action: 'snooze_task', id: created.task.id, expectedUpdatedAt: created.task.updatedAt, schedule: { preset: 'm30', timezone: 'UTC' } })
+  assert.equal(snoozed.task.dueAt, '2026-11-28T12:30:00.000Z')
+  await assert.rejects(f.service.updateCrmItem({ action: 'snooze_task', id: created.task.id, expectedUpdatedAt: created.task.updatedAt, schedule: { preset: 'm30', timezone: 'UTC' } }), error => error.code === 'CRM_TASK_STALE')
+  await assert.rejects(f.service.updateCrmItem({ action: 'snooze_task', id: created.task.id, expectedUpdatedAt: snoozed.task.updatedAt, schedule: { preset: 'custom', timezone: 'UTC', localDateTime: '2026-12-01T09:00' } }), error => error.status === 400)
+  const done = await f.service.updateCrmItem({ action: 'update_task', id: created.task.id, patch: { status: 'completed', expectedUpdatedAt: snoozed.task.updatedAt } })
+  await assert.rejects(f.service.updateCrmItem({ action: 'snooze_task', id: created.task.id, expectedUpdatedAt: done.task.updatedAt, schedule: { preset: 'm15', timezone: 'UTC' } }), error => error.code === 'CRM_TASK_CLOSED')
+  const reopened = await f.service.updateCrmItem({ action: 'update_task', id: created.task.id, patch: { status: 'open', expectedUpdatedAt: done.task.updatedAt } })
+  await f.service.updateCrmItem({ action: 'update_task', id: created.task.id, patch: { dueAt: '2026-12-02T15:00:00.000Z', expectedUpdatedAt: reopened.task.updatedAt } })
+  const history = (await f.service.getCrmContact(aliceKey)).taskHistory.slice().reverse()
+  assert.deepEqual(history.map(item => item.action), ['created', 'snoozed', 'completed', 'reopened', 'rescheduled'])
+  assert.deepEqual([history[1].fromDueAt, history[1].toDueAt, history[1].timezone], ['2026-11-27T12:00:00.000Z', '2026-11-28T12:30:00.000Z', 'UTC'])
+  f.db.close()
+})
+
+test('call outcomes and schedule presets are listed identically for validation, scheduling and display', () => {
+  const options = load('lib/crm-activity-options.ts')
+  assert.deepEqual([...policy.CRM_CALL_DISPOSITION_KEYS], Object.keys(options.CRM_CALL_DISPOSITIONS))
+  assert.deepEqual([...policy.CRM_SCHEDULE_PRESET_KEYS], [...schedule.CRM_SCHEDULE_PRESETS])
+  assert.deepEqual([...policy.CRM_SCHEDULE_PRESET_KEYS], Object.keys(options.CRM_SCHEDULE_LABELS))
+  assert.deepEqual([...policy.CRM_SNOOZE_PRESET_KEYS], [...schedule.CRM_SNOOZE_PRESETS])
+})
+
+test('task history names status moves before due-time moves', () => {
+  const at = '2026-11-28T12:00:00Z'
+  assert.equal(crm.crmTaskHistoryAction({ status: 'open', dueAt: at }, { status: 'completed', dueAt: '2026-11-29T12:00:00Z' }), 'completed')
+  assert.equal(crm.crmTaskHistoryAction({ status: 'open', dueAt: at }, { status: 'cancelled', dueAt: at }), 'cancelled')
+  assert.equal(crm.crmTaskHistoryAction({ status: 'completed', dueAt: at }, { status: 'in_progress', dueAt: at }), 'reopened')
+  assert.equal(crm.crmTaskHistoryAction({ status: 'open', dueAt: at }, { status: 'in_progress', dueAt: at }), 'updated')
+  assert.equal(crm.crmTaskHistoryAction({ status: 'open', dueAt: null }, { status: 'open', dueAt: at }), 'rescheduled')
+  assert.equal(crm.crmTaskHistoryAction({ status: 'open', dueAt: at }, { status: 'open', dueAt: '2026-11-28T12:00:00.000Z' }), 'updated')
+})
+
+test('audit failure rolls back tag, call, callback and snooze writes together', async () => {
+  const f = fixture(), created = await f.service.createCrmItem(makeTask())
+  f.setFailAudit(true)
+  for (const input of [
+    { action: 'add_tag', tag: { contactKey: aliceKey, label: 'Rolled back' } },
+    { action: 'log_call', call: { contactKey: aliceKey, disposition: 'callback', callback: callbackIn('m60') } },
+  ]) await assert.rejects(f.service.createCrmItem(input), error => error.status === 503)
+  await assert.rejects(f.service.updateCrmItem({ action: 'snooze_task', id: created.task.id, expectedUpdatedAt: created.task.updatedAt, schedule: { preset: 'm15', timezone: 'UTC' } }), error => error.status === 503)
+  for (const table of ['crm_tags', 'crm_contact_tags', 'crm_tag_history', 'crm_calls']) assert.equal(f.count(table), 0, table)
+  assert.equal(f.count('crm_tasks'), 1); assert.equal(f.count('crm_task_history'), 1)
+  assert.equal(f.db.prepare('SELECT due_at FROM crm_tasks').get().due_at, '2026-11-27T12:00:00Z')
+  f.db.close()
+})
+
+test('before the activity migration the CRM loads, existing task work still saves, and new activity writes fail closed', async () => {
+  const f = fixture()
+  for (const table of ['crm_contact_tags', 'crm_tags', 'crm_tag_history', 'crm_calls', 'crm_task_history']) f.db.exec(`DROP TABLE ${table}`)
+  const index = await f.service.getCrmSnapshot({ view: 'contacts' })
+  assert.deepEqual(index.tags, []); assert.ok(index.items.length > 0)
+  const detail = await f.service.getCrmContact(aliceKey)
+  assert.deepEqual([detail.tags, detail.calls, detail.taskHistory, detail.tagHistory], [[], [], [], []])
+  await assert.rejects(f.service.createCrmItem({ action: 'add_tag', tag: { contactKey: aliceKey, label: 'Needs migration' } }), error => error.code === 'CRM_STORAGE_UNAVAILABLE')
+  const created = await f.service.createCrmItem(makeTask())
+  const done = await f.service.updateCrmItem({ action: 'update_task', id: created.task.id, patch: { status: 'completed', expectedUpdatedAt: created.task.updatedAt } })
+  assert.equal(done.task.status, 'completed')
+  assert.deepEqual(f.db.prepare("SELECT action FROM crm_events WHERE entity_id=? ORDER BY created_at").all(created.task.id).map(row => row.action), ['task_created', 'task_updated'])
+  await assert.rejects(f.service.createCrmItem({ action: 'log_call', call: { contactKey: aliceKey, disposition: 'answered' } }), error => error.code === 'CRM_STORAGE_UNAVAILABLE')
+  const open = await f.service.createCrmItem(makeTask({ title: 'Still open' }))
+  await assert.rejects(f.service.updateCrmItem({ action: 'snooze_task', id: open.task.id, expectedUpdatedAt: open.task.updatedAt, schedule: { preset: 'm15', timezone: 'UTC' } }), error => error.code === 'CRM_STORAGE_UNAVAILABLE')
+  assert.equal(f.db.prepare('SELECT due_at FROM crm_tasks WHERE id=?').get(open.task.id).due_at, '2026-11-27T12:00:00Z')
   f.db.close()
 })

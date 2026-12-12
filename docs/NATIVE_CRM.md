@@ -18,6 +18,20 @@ Task updates accept `expectedUpdatedAt` for stale-edit detection. A task source 
 
 The CRM does not send email, SMS or calls, approve refunds, change order status, or rewrite lead records. Lead/order pipeline changes use the existing audited follow-up surfaces. USD amounts use the same major units as the source commerce records; recorded paid/shipped/delivered totals are not reconciled accounting revenue. An overdue task means its saved due time has passed, not that a contractual service level was breached.
 
+## Tags, call outcomes, callbacks and snooze
+
+The contact dialog has four additions, all stored in the same PostgreSQL database and written through the same audited transactions as notes and tasks.
+
+Tags are short shared labels (1–40 characters: letters, digits, spaces and `& ' + . / _ -`). Adding a label reuses an existing tag regardless of letter case, and the workspace holds at most 200 distinct tags. Tags attach to the contact key, so a contact's earlier alias keys keep their tags after matching. The contacts list has a tag filter. Adding or removing a tag writes a `crm_tag_history` row and a `tag_added`/`tag_removed` audit event.
+
+Logging a call records an outcome (answered, voicemail, no answer, callback requested, interested, quote requested, not interested, wrong number, closed) and an optional note of up to 4,000 characters. A callback can be scheduled in 15, 30, 60 or 120 minutes, tomorrow at 10:00, or at a chosen local date and time, in a chosen time zone; it creates an ordinary open CRM task for an active sales or support owner. A "callback requested" outcome requires a callback. Logging a call does not place a call or contact the customer; the audit records `customerContacted: false`.
+
+An open task can be snoozed by the same presets (not a custom time). Snoozing requires the task's current `updatedAt` and returns 409 if the task changed or is no longer open.
+
+Every task creation, update, snooze, completion, cancellation and reopening writes a `crm_task_history` row with the previous and new due time and status. The dialog shows tag changes, calls and task changes newest first as an activity history.
+
+API actions: `POST` with `add_tag`, `remove_tag` or `log_call`, and `PATCH` with `snooze_task`. All use strict schemas; times are resolved on the server, and custom times in a skipped daylight-saving hour, more than a minute in the past, or more than 366 days ahead are rejected.
+
 ## Manual contact editing
 
 Contact rows and detail expose `origin: manual|source|mixed`, `manualId`, `manualUpdatedAt`, and `manualValues`. `manualValues` is the actual saved manual profile, including its exact PostgreSQL microsecond version. It is null for a source-only contact or a group without one unambiguous manual record. Displayed contact email/phone can fall back to order/lead data; those fallback values are not silently copied into the manual edit form.
@@ -44,6 +58,8 @@ Source-only names, emails, phone numbers, order amounts and lead values remain r
 ## Setup and verification
 
 Review `scripts/crm.sql` and run `pnpm run migrate:crm` against the intended database after its existing commerce and staff schemas are ready. The migration creates only manual-contact, task, note, contact-owner and CRM-audit tables. It does not migrate or alter the original orders/leads. Missing required storage yields a useful 503 response instead of invented empty data.
+
+Apply `pnpm run migrate:crm-activity` (reviewed SQL in `scripts/crm-activity.sql`) for tags, call outcomes and task history. It only adds tables and indexes. Until it runs, the CRM still loads with no activity shown, and creating or updating tasks still works without history rows, but adding tags, logging calls and snoozing return the 503 storage error.
 
 Also apply `pnpm run migrate:crm-sync` after the commerce, CRM, live-chat and order-operations schemas are ready; its classification and matching storage is required for scoped reads. No record is automatically classified or imported by that migration.
 

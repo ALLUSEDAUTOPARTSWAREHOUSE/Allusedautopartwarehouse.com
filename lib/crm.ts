@@ -6,9 +6,13 @@ import { getAdminSession } from '@/lib/admin-auth'
 import { getStaffSession } from '@/lib/staff-auth'
 import { crmContactCtes } from '@/lib/crm-identity'
 import type { CrmDataScope } from '@/lib/crm-sync-policy'
+import { CrmScheduleError, resolveCrmSchedule, type CrmScheduleRequest } from '@/lib/crm-schedule'
+import { CRM_CALL_DISPOSITIONS } from '@/lib/crm-activity-options'
 import {
+  CRM_TAG_LIMIT,
   crmContactKeySchema, crmCreateContactSchema, crmCreateRequestSchema, crmQuerySchema, crmUpdateRequestSchema, crmDataScopeSchema, crmTaskIdSchema,
-  type CrmContact, type CrmContactDetail, type CrmLead, type CrmManualContact, type CrmNote, type CrmOrder, type CrmSnapshot, type CrmTask, type CrmTaskDetail,
+  type CrmCall, type CrmCallDisposition, type CrmContact, type CrmContactDetail, type CrmLead, type CrmManualContact, type CrmNote, type CrmOrder, type CrmSnapshot,
+  type CrmTag, type CrmTagHistory, type CrmTask, type CrmTaskDetail, type CrmTaskHistory, type CrmTaskHistoryAction,
 } from '@/lib/crm-policy'
 
 type Row = Record<string, unknown>
@@ -54,6 +58,41 @@ const task = (row: Row): CrmTask => ({
   createdAt: iso(row.created_at), updatedAt: iso(row.updated_at), completedAt: nullableIso(row.completed_at),
 })
 const note = (row: Row): CrmNote => ({ id: String(row.id), body: String(row.body), authorName: String(row.author_name), createdAt: iso(row.created_at) })
+const tag = (row: Row): CrmTag => ({ id: String(row.id), label: String(row.label) })
+const call = (row: Row): CrmCall => ({
+  id: String(row.id), disposition: row.disposition as CrmCallDisposition, dispositionLabel: CRM_CALL_DISPOSITIONS[row.disposition as CrmCallDisposition] ?? String(row.disposition),
+  note: String(row.note ?? ''), callbackTaskId: scalar(row.callback_task_id), actorName: String(row.actor_name), createdAt: iso(row.created_at),
+})
+const taskHistory = (row: Row): CrmTaskHistory => ({
+  id: String(row.id), taskId: String(row.task_id), action: row.action as CrmTaskHistoryAction, fromDueAt: nullableIso(row.from_due_at), toDueAt: nullableIso(row.to_due_at),
+  fromStatus: scalar(row.from_status), toStatus: String(row.to_status), timezone: scalar(row.timezone), actorName: String(row.actor_name), createdAt: iso(row.created_at),
+})
+const tagHistory = (row: Row): CrmTagHistory => ({ id: String(row.id), tagId: String(row.tag_id), tagLabel: String(row.tag_label), action: row.action === 'removed' ? 'removed' : 'added', actorName: String(row.actor_name), createdAt: iso(row.created_at) })
+const sameInstant = (a: unknown, b: unknown) => (a === null || a === undefined) ? (b === null || b === undefined) : (b !== null && b !== undefined && new Date(iso(a)).getTime() === new Date(iso(b)).getTime())
+const OPEN_STATUSES = ['open', 'in_progress']
+const utc = (value: unknown) => value === null || value === undefined ? null : new Date(iso(value)).toISOString()
+/** Names the history entry for a task change: a status move wins over a due-time move. */
+export function crmTaskHistoryAction(before: { status: string; dueAt: unknown }, after: { status: string; dueAt: unknown }): CrmTaskHistoryAction {
+  if (before.status !== after.status) {
+    if (after.status === 'completed' || after.status === 'cancelled') return after.status
+    if (!OPEN_STATUSES.includes(before.status)) return 'reopened'
+  }
+  return sameInstant(before.dueAt, after.dueAt) ? 'updated' : 'rescheduled'
+}
+function schedule(request: CrmScheduleRequest, now: number, options?: { allowCustom?: boolean }) {
+  try { return resolveCrmSchedule(request, now, options) } catch (error) {
+    if (error instanceof CrmScheduleError) throw new CrmError(error.message, 400, 'CRM_SCHEDULE_INVALID')
+    throw error
+  }
+}
+// Activity tables arrive with a separate migration; until it is applied, reads show no activity instead of failing the CRM.
+async function optionalRows(read: Promise<{ rows: Row[] }>): Promise<Row[] | null> {
+  try { return (await read).rows } catch (error) {
+    const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
+    if (code === '42P01' || code === '42703') return null
+    throw error
+  }
+}
 function parse<T>(schema: { safeParse(value: unknown): { success: true; data: T } | { success: false } }, value: unknown): T {
   const checked = schema.safeParse(value)
   if (!checked.success) throw new CrmError('The CRM request contains missing, unsupported, or invalid fields.')
@@ -67,8 +106,8 @@ function storageError(error: unknown): never {
   throw new CrmError('CRM data could not be read or saved. Refresh the workspace before retrying.', 503, 'CRM_STORAGE_ERROR')
 }
 
-export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect'>; session: () => Promise<CrmActor | null> }) {
-  const database = deps.database
+export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect'>; session: () => Promise<CrmActor | null>; now?: () => number }) {
+  const database = deps.database, now = deps.now ?? Date.now
   async function requireCrmAdministrator(): Promise<CrmActor> {
     let actor: CrmActor | null
     try { actor = await deps.session() } catch { throw new CrmError('Administrator authorization could not be verified.', 503, 'AUTH_UNAVAILABLE') }
@@ -122,12 +161,48 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
   async function audit(client: QueryClient, actor: CrmActor, action: string, key: string, entityId: string | null, detail: Row = {}) {
     await client.query('INSERT INTO public.crm_events(id,actor_id,actor_name,action,contact_key,entity_id,detail) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), actorId(actor), actorName(actor), action, key, entityId, JSON.stringify(detail)])
   }
+  // Task create/update predate the activity migration, so they must keep working if the app is
+  // deployed before `migrate:crm-activity` runs. Only those callers pass `optional`; the savepoint
+  // keeps a missing history table from aborting the surrounding Postgres transaction.
+  async function recordTaskHistory(client: QueryClient, actor: CrmActor, entry: { taskId: string; contactKey: string; action: CrmTaskHistoryAction; fromDueAt: unknown; toDueAt: unknown; fromStatus: string | null; toStatus: string; timezone?: string | null }, options: { optional?: boolean } = {}) {
+    if (options.optional) {
+      await client.query('SAVEPOINT crm_task_history')
+      try {
+        await recordTaskHistory(client, actor, entry)
+        await client.query('RELEASE SAVEPOINT crm_task_history')
+      } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : ''
+        if (code !== '42P01') throw error
+        await client.query('ROLLBACK TO SAVEPOINT crm_task_history')
+        await client.query('RELEASE SAVEPOINT crm_task_history')
+      }
+      return
+    }
+    await client.query('INSERT INTO public.crm_task_history(id,task_id,contact_key,action,from_due_at,to_due_at,from_status,to_status,timezone,actor_id,actor_name) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+      [randomUUID(), entry.taskId, entry.contactKey, entry.action, utc(entry.fromDueAt), utc(entry.toDueAt), entry.fromStatus, entry.toStatus, entry.timezone ?? null, actorId(actor), actorName(actor)])
+  }
+  async function contactTags(client: QueryClient, keys: string[]) {
+    const marks = keys.map((_, index) => `$${index + 1}`).join(',')
+    const { rows } = await client.query<Row>(`SELECT t.id,t.label FROM public.crm_contact_tags ct JOIN public.crm_tags t ON t.id=ct.tag_id WHERE ct.contact_key IN (${marks}) GROUP BY t.id,t.label ORDER BY lower(t.label),t.id`, keys)
+    return rows.map(tag)
+  }
+  async function aliasKeys(client: QueryClient, key: string, scope: CrmDataScope = 'operational') {
+    const { rows } = await client.query<Row>(`${crmContactCtes(scope)} SELECT original_contact_key FROM contact_aliases WHERE canonical_key=$1 ORDER BY original_contact_key LIMIT 50`, [key])
+    return [key, ...rows.map(row => String(row.original_contact_key)).filter(value => value !== key)]
+  }
   async function getCrmSnapshot(raw: unknown = {}): Promise<CrmSnapshot> {
     await requireCrmAdministrator()
     const input = parse(crmQuerySchema, raw), pattern = like(input.search), offset = (input.page - 1) * input.pageSize, contactCte = crmContactCtes(input.scope)
     let from: string, fields: string, where: string, sort: string, params: unknown[], mapper: (row: Row) => CrmContact | CrmLead | CrmOrder | CrmTask
     if (input.view === 'contacts') {
-      from = CONTACT_FROM; fields = CONTACT_FIELDS; where = '($1::text IS NULL OR c.name ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1 OR c.company ILIKE $1)'; sort = 'c.last_activity DESC NULLS LAST,c.contact_key'; params = [pattern]; mapper = contact
+      from = CONTACT_FROM; fields = CONTACT_FIELDS; sort = 'c.last_activity DESC NULLS LAST,c.contact_key'; params = [pattern]; mapper = contact
+      where = '($1::text IS NULL OR c.name ILIKE $1 OR c.email ILIKE $1 OR c.phone ILIKE $1 OR c.company ILIKE $1)'
+      // The tag table is referenced only when filtering, so the index still loads before the activity migration.
+      if (input.tag) {
+        params.push(input.tag)
+        where += ` AND EXISTS(SELECT 1 FROM public.crm_contact_tags ct WHERE ct.tag_id::text=$2
+          AND (ct.contact_key=c.contact_key OR ct.contact_key IN (SELECT original_contact_key FROM contact_aliases WHERE canonical_key=c.contact_key)))`
+      }
     } else if (input.view === 'leads') {
       from = "public.leads l JOIN source_contacts source ON source.source_type='quote' AND source.source_id=l.id::text"
       fields = "l.id,source.contact_key,l.status,l.quote_amount,l.created_at,l.updated_at,concat_ws(' ',l.year,l.make,l.model,l.part_type) AS part"
@@ -140,7 +215,7 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
       from = SCOPED_TASK_FROM; fields = TASK_FIELDS; where = '($1::text IS NULL OR t.title ILIKE $1 OR owner.name ILIKE $1) AND ($2::text IS NULL OR t.status=$2)'; sort = 't.created_at DESC,t.id'; params = [pattern, input.status || null]; mapper = task
     }
     try {
-      const [items, total, summary, owners, pipeline] = await Promise.all([
+      const [items, total, summary, owners, pipeline, tags] = await Promise.all([
         database.query<Row>(`${contactCte} SELECT ${fields} FROM ${from} WHERE ${where} ORDER BY ${sort} LIMIT $${params.length + 1} OFFSET $${params.length + 2}`, [...params, input.pageSize, offset]),
         database.query<Row>(`${contactCte} SELECT count(*)::int AS total FROM ${from} WHERE ${where}`, params),
         database.query<Row>(`${contactCte} SELECT (SELECT count(*)::int FROM contacts) AS contacts,
@@ -149,12 +224,14 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
           (SELECT count(*)::int FROM scoped_tasks WHERE status IN ('open','in_progress') AND due_at<NOW()) AS overdue_tasks`),
         database.query<Row>("SELECT id,name,role FROM public.staff_members WHERE status='active' AND role IN ('sales_agent','support_team') ORDER BY name,id"),
         database.query<Row>(`${contactCte} SELECT status,count(*)::int AS count FROM source_contacts WHERE source_type='quote' GROUP BY status ORDER BY status`),
+        optionalRows(database.query<Row>(`SELECT t.id,t.label,count(ct.contact_key)::int AS contacts FROM public.crm_tags t LEFT JOIN public.crm_contact_tags ct ON ct.tag_id=t.id GROUP BY t.id,t.label ORDER BY lower(t.label),t.id LIMIT ${CRM_TAG_LIMIT}`)),
       ])
       const metrics = summary.rows[0], count = Number(total.rows[0].total)
       return {
         available: true, checkedAt: new Date().toISOString(), view: input.view, scope: input.scope, items: items.rows.map(mapper), pagination: { page: input.page, pageSize: input.pageSize, total: count, hasMore: offset + items.rows.length < count },
         summary: { contacts: Number(metrics.contacts), leads: Number(metrics.leads), orders: Number(metrics.orders), openTasks: Number(metrics.open_tasks), overdueTasks: Number(metrics.overdue_tasks) },
         owners: owners.rows.map(row => ({ id: String(row.id), name: String(row.name), role: String(row.role) })), pipeline: pipeline.rows.map(row => ({ status: String(row.status), count: Number(row.count) })),
+        tags: (tags ?? []).map(row => ({ ...tag(row), contacts: Number(row.contacts) })), tag: input.view === 'contacts' ? input.tag ?? null : null,
         sourceUrl: '/admin/crm', currency: 'USD', note: 'Contact history uses source email/phone identity and current reviewed matching evidence; stale links are not applied. Summary and pipeline follow the selected data scope, while table search/status/pagination are narrower. Operational scope excludes only confirmed test records and includes unreviewed records. Paid totals follow recorded paid/shipped/delivered order status, not reconciled accounting. CRM ownership and tasks do not change source-record assignments or send messages.',
       }
     } catch (error) { return storageError(error) }
@@ -169,7 +246,15 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
         database.query<Row>(`${contactCte} SELECT ${TASK_FIELDS} FROM ${SCOPED_TASK_FROM} WHERE t.canonical_contact_key=$1 ORDER BY t.created_at DESC,t.id LIMIT 101`, [current.key]),
         database.query<Row>(`${contactCte} SELECT id,body,author_name,created_at FROM public.crm_notes WHERE contact_key=$1 OR contact_key IN (SELECT original_contact_key FROM contact_aliases WHERE canonical_key=$1) ORDER BY created_at DESC,id LIMIT 101`, [current.key]),
       ])
-      return { requestedKey: key, resolution: { requestedKey: key, canonicalKey: current.key, alias: key !== current.key, reason: key === current.key ? 'source_key' : 'current_unique_alias' }, scope, contact: current, leads: leads.rows.slice(0, 100).map(lead), orders: orders.rows.slice(0, 100).map(order), tasks: tasks.rows.slice(0, 100).map(task), notes: notes.rows.slice(0, 100).map(note), checkedAt: new Date().toISOString(), limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: leads.rows.length > 100, orders: orders.rows.length > 100, tasks: tasks.rows.length > 100, notes: notes.rows.length > 100 } }
+      const keys = await aliasKeys(database, current.key, scope), marks = keys.map((_, index) => `$${index + 1}`).join(',')
+      const [tags, calls, history, tagEvents] = await Promise.all([
+        optionalRows(database.query<Row>(`SELECT t.id,t.label FROM public.crm_contact_tags ct JOIN public.crm_tags t ON t.id=ct.tag_id WHERE ct.contact_key IN (${marks}) GROUP BY t.id,t.label ORDER BY lower(t.label),t.id`, keys)),
+        optionalRows(database.query<Row>(`SELECT id,disposition,note,callback_task_id,actor_name,created_at FROM public.crm_calls WHERE contact_key IN (${marks}) ORDER BY created_at DESC,id LIMIT 50`, keys)),
+        optionalRows(database.query<Row>(`SELECT id,task_id,action,from_due_at,to_due_at,from_status,to_status,timezone,actor_name,created_at FROM public.crm_task_history WHERE contact_key IN (${marks}) ORDER BY created_at DESC,id LIMIT 100`, keys)),
+        optionalRows(database.query<Row>(`SELECT id,tag_id,tag_label,action,actor_name,created_at FROM public.crm_tag_history WHERE contact_key IN (${marks}) ORDER BY created_at DESC,id LIMIT 50`, keys)),
+      ])
+      const activity = { tags: (tags ?? []).map(tag), calls: (calls ?? []).map(call), taskHistory: (history ?? []).map(taskHistory), tagHistory: (tagEvents ?? []).map(tagHistory) }
+      return { ...activity, requestedKey: key, resolution: { requestedKey: key, canonicalKey: current.key, alias: key !== current.key, reason: key === current.key ? 'source_key' : 'current_unique_alias' }, scope, contact: current, leads: leads.rows.slice(0, 100).map(lead), orders: orders.rows.slice(0, 100).map(order), tasks: tasks.rows.slice(0, 100).map(task), notes: notes.rows.slice(0, 100).map(note), checkedAt: new Date().toISOString(), limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: leads.rows.length > 100, orders: orders.rows.length > 100, tasks: tasks.rows.length > 100, notes: notes.rows.length > 100 } }
     } catch (error) { return storageError(error) }
   }
   async function getCrmTask(rawId: string, rawScope: unknown = 'operational'): Promise<CrmTaskDetail> {
@@ -210,6 +295,7 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
         }
         const id = randomUUID()
         await client.query(`INSERT INTO public.crm_tasks(id,contact_key,title,owner_staff_id,due_at,source_type,source_id,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, [id, current.key, value.title, value.ownerId, value.dueAt || null, value.sourceType || null, value.sourceId || null, actorId(actor)])
+        await recordTaskHistory(client, actor, { taskId: id, contactKey: current.key, action: 'created', fromDueAt: null, toDueAt: value.dueAt || null, fromStatus: null, toStatus: 'open' }, { optional: true })
         await audit(client, actor, 'task_created', current.key, id, { ownerId: value.ownerId, sourceType: value.sourceType || null, sourceId: value.sourceId || null })
         const saved = await client.query<Row>(`SELECT ${TASK_FIELDS} FROM ${TASK_FROM} WHERE t.id=$1`, [id])
         return { success: true as const, task: task(saved.rows[0]) }
@@ -219,6 +305,51 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
         const { rows } = await client.query<Row>('INSERT INTO public.crm_notes(id,contact_key,body,author_id,author_name) VALUES($1,$2,$3,$4,$5) RETURNING id,body,author_name,created_at', [randomUUID(), current.key, input.note.body, actorId(actor), actorName(actor)])
         await audit(client, actor, 'note_added', current.key, String(rows[0].id))
         return { success: true as const, note: note(rows[0]) }
+      }
+      if (input.action === 'add_tag') {
+        const current = await getContact(client, input.tag.contactKey), label = input.tag.label, labelKey = label.toLowerCase()
+        let existing = (await client.query<Row>('SELECT id,label FROM public.crm_tags WHERE label_key=$1', [labelKey])).rows[0], created = false
+        if (!existing) {
+          const count = Number((await client.query<Row>('SELECT count(*)::int AS n FROM public.crm_tags')).rows[0]?.n)
+          if (count >= CRM_TAG_LIMIT) throw new CrmError(`The tag list is full (${CRM_TAG_LIMIT} tags). Reuse an existing tag.`, 409, 'CRM_TAG_LIMIT')
+          const inserted = await client.query<Row>('INSERT INTO public.crm_tags(id,label,label_key,created_by) VALUES($1,$2,$3,$4) ON CONFLICT(label_key) DO NOTHING RETURNING id,label', [randomUUID(), label, labelKey, actorId(actor)])
+          created = Boolean(inserted.rows[0])
+          existing = inserted.rows[0] || (await client.query<Row>('SELECT id,label FROM public.crm_tags WHERE label_key=$1', [labelKey])).rows[0]
+        }
+        const saved = tag(existing)
+        if ((await contactTags(client, await aliasKeys(client, current.key))).some(item => item.id === saved.id)) throw new CrmError(`This contact already has the tag ${saved.label}.`, 409, 'CRM_TAG_EXISTS')
+        const linked = await client.query<Row>('INSERT INTO public.crm_contact_tags(contact_key,tag_id,added_by) VALUES($1,$2,$3) ON CONFLICT DO NOTHING RETURNING tag_id', [current.key, saved.id, actorId(actor)])
+        if (!linked.rows[0]) throw new CrmError(`This contact already has the tag ${saved.label}.`, 409, 'CRM_TAG_EXISTS')
+        await client.query('INSERT INTO public.crm_tag_history(id,contact_key,tag_id,tag_label,action,actor_id,actor_name) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), current.key, saved.id, saved.label, 'added', actorId(actor), actorName(actor)])
+        await audit(client, actor, 'tag_added', current.key, saved.id, { label: saved.label, created })
+        return { success: true as const, tag: saved, created }
+      }
+      if (input.action === 'remove_tag') {
+        const current = await getContact(client, input.tag.contactKey), keys = await aliasKeys(client, current.key)
+        const saved = (await client.query<Row>('SELECT id,label FROM public.crm_tags WHERE id=$1', [input.tag.tagId])).rows[0]
+        const removed = saved ? await client.query<Row>(`DELETE FROM public.crm_contact_tags WHERE tag_id=$1 AND contact_key IN (${keys.map((_, index) => `$${index + 2}`).join(',')}) RETURNING contact_key`, [input.tag.tagId, ...keys]) : { rows: [] }
+        if (!saved || !removed.rows[0]) throw new CrmError('That tag is not on this contact. Refresh its current tags.', 404, 'CRM_TAG_NOT_FOUND')
+        await client.query('INSERT INTO public.crm_tag_history(id,contact_key,tag_id,tag_label,action,actor_id,actor_name) VALUES($1,$2,$3,$4,$5,$6,$7)', [randomUUID(), current.key, String(saved.id), String(saved.label), 'removed', actorId(actor), actorName(actor)])
+        await audit(client, actor, 'tag_removed', current.key, String(saved.id), { label: saved.label })
+        return { success: true as const, tag: tag(saved) }
+      }
+      if (input.action === 'log_call') {
+        const value = input.call, current = await getContact(client, value.contactKey)
+        const due = value.callback ? schedule(value.callback.schedule, now()) : null
+        let callback: CrmTask | null = null
+        if (value.callback && due) {
+          await owner(client, value.callback.ownerId)
+          const taskId = randomUUID(), title = `Call back ${current.name}`.slice(0, 200)
+          await client.query(`INSERT INTO public.crm_tasks(id,contact_key,title,owner_staff_id,due_at,created_by,updated_by) VALUES($1,$2,$3,$4,$5,$6,$6)`, [taskId, current.key, title, value.callback.ownerId, due.dueAt, actorId(actor)])
+          await recordTaskHistory(client, actor, { taskId, contactKey: current.key, action: 'created', fromDueAt: null, toDueAt: due.dueAt, fromStatus: null, toStatus: 'open', timezone: due.timezone })
+          await audit(client, actor, 'task_created', current.key, taskId, { ownerId: value.callback.ownerId, fromCall: true })
+          callback = task((await client.query<Row>(`SELECT ${TASK_FIELDS} FROM ${TASK_FROM} WHERE t.id=$1`, [taskId])).rows[0])
+        }
+        const { rows } = await client.query<Row>('INSERT INTO public.crm_calls(id,contact_key,disposition,note,callback_task_id,actor_id,actor_name) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,disposition,note,callback_task_id,actor_name,created_at',
+          [randomUUID(), current.key, value.disposition, value.note, callback?.id ?? null, actorId(actor), actorName(actor)])
+        // Logging records what happened on a call made outside the portal; nothing is sent to the customer.
+        await audit(client, actor, 'call_logged', current.key, String(rows[0].id), { disposition: value.disposition, callbackTaskId: callback?.id ?? null, customerContacted: false })
+        return { success: true as const, call: call(rows[0]), task: callback }
       }
       const { ownerId } = input.assignment
       const { key: contactKey } = await getContact(client, input.assignment.contactKey)
@@ -277,12 +408,24 @@ export function createCrmService(deps: { database: Pick<Pool, 'query' | 'connect
       const existing = await client.query<Row>('SELECT * FROM public.crm_tasks WHERE id=$1 FOR UPDATE', [input.id])
       const before = existing.rows[0]
       if (!before) throw new CrmError('CRM task not found.', 404, 'CRM_TASK_NOT_FOUND')
+      if (input.action === 'snooze_task') {
+        if (new Date(iso(before.updated_at)).getTime() !== new Date(input.expectedUpdatedAt).getTime()) throw new CrmError('This task changed after it was loaded. Refresh before snoozing.', 409, 'CRM_TASK_STALE')
+        if (!OPEN_STATUSES.includes(String(before.status))) throw new CrmError('Only open follow-ups can be snoozed. Reopen it first.', 409, 'CRM_TASK_CLOSED')
+        const due = schedule(input.schedule, now(), { allowCustom: false })
+        const updated = await client.query('UPDATE public.crm_tasks SET due_at=$2,updated_by=$3,updated_at=NOW() WHERE id=$1 RETURNING id', [input.id, due.dueAt, actorId(actor)])
+        if (!updated.rows[0]) throw new CrmError('The task could not be saved. Refresh CRM.', 409, 'CRM_TASK_NOT_SAVED')
+        await recordTaskHistory(client, actor, { taskId: input.id, contactKey: String(before.contact_key), action: 'snoozed', fromDueAt: before.due_at, toDueAt: due.dueAt, fromStatus: String(before.status), toStatus: String(before.status), timezone: due.timezone })
+        await audit(client, actor, 'task_snoozed', String(before.contact_key), input.id, { previousDueAt: before.due_at == null ? null : iso(before.due_at), dueAt: due.dueAt, timezone: due.timezone })
+        const saved = await client.query<Row>(`SELECT ${TASK_FIELDS} FROM ${TASK_FROM} WHERE t.id=$1`, [input.id])
+        return { success: true as const, task: task(saved.rows[0]) }
+      }
       if (input.patch.expectedUpdatedAt && new Date(iso(before.updated_at)).getTime() !== new Date(input.patch.expectedUpdatedAt).getTime()) throw new CrmError('This task changed after it was loaded. Refresh before saving.', 409, 'CRM_TASK_STALE')
       const ownerId = input.patch.ownerId ?? String(before.owner_staff_id)
       if (input.patch.ownerId) await owner(client, ownerId)
       const status = input.patch.status || String(before.status), dueAt = input.patch.dueAt === undefined ? before.due_at : input.patch.dueAt
       const updated = await client.query('UPDATE public.crm_tasks SET title=$2,owner_staff_id=$3,due_at=$4,status=$5,completed_at=CASE WHEN $5=\'completed\' THEN coalesce(completed_at,NOW()) ELSE NULL END,updated_by=$6,updated_at=NOW() WHERE id=$1 RETURNING id', [input.id, input.patch.title || before.title, ownerId, dueAt, status, actorId(actor)])
       if (!updated.rows[0]) throw new CrmError('The task could not be saved. Refresh CRM.', 409, 'CRM_TASK_NOT_SAVED')
+      await recordTaskHistory(client, actor, { taskId: input.id, contactKey: String(before.contact_key), action: crmTaskHistoryAction({ status: String(before.status), dueAt: before.due_at }, { status, dueAt }), fromDueAt: before.due_at, toDueAt: dueAt, fromStatus: String(before.status), toStatus: status }, { optional: true })
       await audit(client, actor, 'task_updated', String(before.contact_key), input.id, { previousStatus: before.status, status, previousOwnerId: before.owner_staff_id, ownerId })
       const saved = await client.query<Row>(`SELECT ${TASK_FIELDS} FROM ${TASK_FROM} WHERE t.id=$1`, [input.id])
       return { success: true as const, task: task(saved.rows[0]) }

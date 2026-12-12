@@ -24,6 +24,11 @@ const lead = { id: '7', contactKey: key, reference: 'Lead 7', part: 'Ford engine
 const detail = { requestedKey: key, resolution: { requestedKey: key, canonicalKey: key, alias: false, reason: 'source_key' }, contact, orders: [order], leads: [], tasks: [task], notes: [], checkedAt: task.updatedAt, limits: { leads: 100, orders: 100, tasks: 100, notes: 100 }, truncated: { leads: false, orders: false, tasks: false, notes: false } }
 const response = (body, status = 200) => ({ ok: status < 400, status, json: async () => body })
 function snapshot(view = 'contacts') { return { available: true, view, checkedAt: task.updatedAt, currency: 'USD', items: view === 'contacts' ? [contact] : view === 'tasks' ? [task] : view === 'orders' ? [order] : [lead], summary: { contacts: 1, leads: 1, orders: 1, openTasks: 1, overdueTasks: 0 }, owners: [owner], pipeline: [{ status: 'new', count: 1 }], pagination: { page: 1, pageSize: 25, total: 1, hasMore: false }, sourceUrl: '/admin/crm', note: 'Source records and CRM follow-ups are separate.' } }
+function loadOptions() {
+  const module = { exports: {} }
+  new Function('module', 'exports', ts.transpileModule(readFileSync(resolve(__dirname, '../lib/crm-activity-options.ts'), 'utf8'), { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS } }).outputText)(module, module.exports)
+  return module.exports
+}
 function fixture(handler, options = {}) {
   const slots = [], effects = [], requests = []
   let cursor = 0, initialQuery = options.initialQuery
@@ -40,8 +45,14 @@ function fixture(handler, options = {}) {
   }).outputText
   const modules = {
     react, 'next/link': { __esModule: true, default: 'Link' }, 'react/jsx-runtime': { jsx, jsxs: jsx, Fragment: 'Fragment' },
-    'lucide-react': Object.fromEntries(['Plus', 'RefreshCw', 'Search', 'ClipboardList', 'Phone', 'ArrowUpRight'].map(name => [name, name])),
+    'lucide-react': Object.fromEntries(['Plus', 'RefreshCw', 'Search', 'ClipboardList', 'Phone', 'ArrowUpRight', 'X'].map(name => [name, name])),
     '@/components/ui/dialog': Object.fromEntries(['Dialog', 'DialogContent', 'DialogHeader', 'DialogTitle', 'DialogDescription'].map(name => [name, name])),
+    // shadcn/ui primitives render their native element, so tests find and use them like plain controls.
+    '@/components/ui/badge': { Badge: ({ variant, ...props }) => jsx('span', props) },
+    '@/components/ui/button': { Button: ({ variant, size, ...props }) => jsx('button', props) },
+    '@/components/ui/input': { Input: props => jsx('input', props) },
+    '@/components/ui/textarea': { Textarea: props => jsx('textarea', props) },
+    '@/lib/crm-activity-options': loadOptions(),
   }
   const fetch = async (url, init = {}) => {
     const request = { url, ...init, payload: init.body ? JSON.parse(init.body) : null }; requests.push(request)
@@ -269,4 +280,74 @@ test('the Next CRM page forwards allowlisted query state and remounts the select
   assert.equal(new URLSearchParams(first.props.initialQuery).get('contactKey'), key)
   assert.equal(new URLSearchParams(first.props.initialQuery).has('ignored'), false)
   assert.notEqual(first.key, second.key); assert.equal(new URLSearchParams(second.props.initialQuery).get('taskId'), task.id)
+})
+
+const tagged = { id: '00000000-0000-4000-8000-0000000000aa', label: 'Hot lead' }
+const activityDetail = {
+  ...detail, tags: [tagged],
+  calls: [{ id: 'call-1', disposition: 'voicemail', dispositionLabel: 'Left voicemail', note: 'Asked for a callback', callbackTaskId: null, actorName: 'Sam Agent', createdAt: '2026-11-28T13:00:00Z' }],
+  taskHistory: [{ id: 'hist-1', taskId: task.id, action: 'snoozed', fromDueAt: '2026-11-28T12:00:00Z', toDueAt: '2026-11-28T13:00:00Z', fromStatus: 'open', toStatus: 'open', timezone: 'America/New_York', actorName: 'Sam Agent', createdAt: '2026-11-28T12:30:00Z' }],
+  tagHistory: [{ id: 'tag-hist-1', tagId: tagged.id, tagLabel: 'Hot lead', action: 'added', actorName: 'Sam Agent', createdAt: '2026-11-28T12:10:00Z' }],
+}
+const withActivity = (save = () => undefined) => request => request.url.includes('/contacts/') ? response(activityDetail) : save(request)
+
+test('contact tags show as badges, add by name and remove by exact tag ID', async () => {
+  const ui = fixture(withActivity(request => request.method === 'POST' ? response({ success: true, tag: tagged, created: false }) : undefined))
+  await ui.load(); await ui.click('Alice Customer')
+  assert.ok(nodes(ui.render(), 'span').some(node => text(node).includes('Hot lead')))
+  ui.change('tagLabel', 'Engine swap'); await ui.submit('Add CRM contact tag')
+  assert.deepEqual(ui.requests.filter(request => request.method === 'POST').at(-1).payload, { action: 'add_tag', tag: { contactKey: key, label: 'Engine swap' } })
+  await ui.clickLabel('Remove tag Hot lead')
+  assert.deepEqual(ui.requests.filter(request => request.method === 'POST').at(-1).payload, { action: 'remove_tag', tag: { contactKey: key, tagId: tagged.id } })
+  assert.match(text(ui.render()), /Tag removed from this contact/)
+})
+
+test('logging a call sends the outcome and note, and a callback needs a time, timezone and owner', async () => {
+  const saved = { id: 'call-2', disposition: 'callback', dispositionLabel: 'Callback requested', note: '', callbackTaskId: task.id, actorName: 'Sam Agent', createdAt: task.createdAt }
+  const ui = fixture(withActivity(request => request.method === 'POST' ? response({ success: true, call: saved, task }) : undefined))
+  await ui.load(); await ui.click('Alice Customer')
+  ui.change('callDisposition', 'answered'); ui.change('callNote', 'Confirmed the engine code'); await ui.submit('Log CRM call')
+  assert.deepEqual(ui.requests.filter(request => request.method === 'POST').at(-1).payload, { action: 'log_call', call: { contactKey: key, disposition: 'answered', note: 'Confirmed the engine code', callback: null } })
+
+  await ui.click('Alice Customer')
+  ui.change('callDisposition', 'callback'); ui.change('callbackTimezone', 'America/Chicago')
+  const before = ui.requests.length
+  await ui.submit('Log CRM call')
+  assert.equal(ui.requests.length, before, 'no request without a callback owner'); assert.match(text(ui.render()), /Choose who will make the callback/)
+  ui.change('callbackOwner', owner.id); await ui.submit('Log CRM call')
+  assert.deepEqual(ui.requests.filter(request => request.method === 'POST').at(-1).payload.call.callback, { schedule: { preset: 'tomorrow', timezone: 'America/Chicago' }, ownerId: owner.id })
+  assert.match(text(ui.render()), /callback follow-up created\. Nothing was sent to the customer/)
+
+  await ui.click('Alice Customer')
+  ui.change('callbackPreset', 'custom'); ui.change('callbackOwner', owner.id); await ui.submit('Log CRM call')
+  assert.match(text(ui.render()), /Choose the callback date and time/)
+  ui.change('callbackLocal', '2026-12-01T09:30'); await ui.submit('Log CRM call')
+  assert.deepEqual(ui.requests.filter(request => request.method === 'POST').at(-1).payload.call.callback.schedule.localDateTime, '2026-12-01T09:30')
+})
+
+test('open follow-ups snooze by preset with the loaded version', async () => {
+  const ui = fixture(withActivity(request => request.method === 'PATCH' ? response({ success: true, task }) : undefined))
+  await ui.load(); await ui.click('Alice Customer')
+  ui.change(`snooze-${task.id}`, 'tomorrow'); await ui.submit(`Snooze ${task.title}`)
+  const patch = ui.requests.find(request => request.method === 'PATCH').payload
+  assert.equal(patch.action, 'snooze_task'); assert.equal(patch.id, task.id); assert.equal(patch.expectedUpdatedAt, task.updatedAt); assert.equal(patch.schedule.preset, 'tomorrow')
+  assert.match(text(ui.render()), /Follow-up snoozed/)
+})
+
+test('activity history lists calls, follow-up moves and tag changes newest first', async () => {
+  const ui = fixture(withActivity()); await ui.load(); await ui.click('Alice Customer')
+  const history = nodes(ui.render(), 'ol')[0]
+  assert.ok(history, 'history list')
+  const entries = nodes(history, 'li')
+  assert.deepEqual(entries.map(node => text(nodes(node, 'p')[0]).trim()), ['Call · Left voicemail', 'Follow-up snoozed', 'Tag added · Hot lead'])
+  assert.match(text(entries[1]), /America\/New_York/)
+})
+
+test('the contact index can be filtered by tag', async () => {
+  const ui = fixture(request => request.url.startsWith('/api/admin/crm?') ? response({ ...snapshot(new URL(request.url, 'https://example.test').searchParams.get('view') || 'contacts'), tags: [{ ...tagged, contacts: 1 }] }) : undefined)
+  await ui.load()
+  ui.change('tagFilter', tagged.id); await ui.flush()
+  assert.equal(new URL(ui.requests.at(-1).url, 'https://example.test').searchParams.get('tag'), tagged.id)
+  await ui.click('Orders')
+  assert.equal(new URL(ui.requests.at(-1).url, 'https://example.test').searchParams.get('tag'), null, 'other views ignore the contact tag filter')
 })
