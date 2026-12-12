@@ -19,7 +19,7 @@ function fixture(t, { schema = true, secrets = SECRETS } = {}) {
   source.exec("CREATE TABLE parts_requests(id TEXT PRIMARY KEY, phone TEXT); CREATE TABLE orders(id TEXT PRIMARY KEY, phone TEXT); INSERT INTO parts_requests VALUES('lead-fixture','(555) 010-1234'),('other-lead','555-010-9999'),('no-phone',NULL); INSERT INTO orders VALUES('order-fixture','+1 555 010 1234');");
   const files = ['schema.sql','manual-records-schema.sql','crm-schema.sql','crm-activity-schema.sql', ...(schema ? ['crm-justcall-schema.sql'] : [])];
   for (const file of files) ops.exec(readFileSync(new URL('../' + file, import.meta.url), 'utf8'));
-  const state = { beforeBatch: null, batches: [] };
+  const state = { beforeBatch: null, batches: [], afterRead: null };
   const bind = (db, name) => ({
     prepare(query) {
       const bound = values => {
@@ -27,7 +27,7 @@ function fixture(t, { schema = true, secrets = SECRETS } = {}) {
           if (name === 'READ') throw new Error('Source writes are forbidden');
           return { success: true, meta: { changes: db.prepare(query).run(...values).changes } };
         };
-        return { bind: (...params) => bound(params), async first() { return db.prepare(query).get(...values) || null; }, async all() { return { results: db.prepare(query).all(...values) }; }, async run() { return run(); }, _run: run };
+        return { bind: (...params) => bound(params), async first() { return db.prepare(query).get(...values) || null; }, async all() { const results = db.prepare(query).all(...values); state.afterRead?.(query); return { results }; }, async run() { return run(); }, _run: run };
       };
       return bound([]);
     },
@@ -189,4 +189,11 @@ test('communication settings report whether the call-history API is connected', 
   const connected = fixture(t), missing = fixture(t, { secrets: {} });
   assert.equal((await getCommunicationSettings(connected.env, SALES)).connections.justcall.apiConnected, true);
   assert.equal((await getCommunicationSettings(missing.env, SALES)).connections.justcall.apiConnected, false);
+});
+
+test('a Sales owner who loses the assignment while activity is read does not receive JustCall calls', async t => {
+  const f = fixture(t);
+  await sync(f, undefined, SALES, { fetcher: responder([{ data: [apiCall(9401)], next_page_link: null }]) });
+  f.state.afterRead = query => { if (/FROM ops_crm_justcall_calls/.test(query)) { f.state.afterRead = null; f.assign('leads', 'lead-fixture', OTHER.id); } };
+  await assert.rejects(getCrmRecordActivity(f.env, SALES, 'leads', 'lead-fixture'), error => error.status === 403);
 });
