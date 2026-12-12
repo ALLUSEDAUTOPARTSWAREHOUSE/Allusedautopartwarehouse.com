@@ -16,6 +16,15 @@ const question = { id: 'user-1', role: 'user', parts: [{ type: 'text', text: 'Sh
 const approval = { id: 'assistant-1', role: 'assistant', parts: [{ type: 'tool-setProductHidden', toolCallId: 'call-1', state: 'approval-responded', input: { brand: 'ford', slug: 'test-engine', hidden: true }, approval: { id: 'approval-1', approved: true } }] }
 const request = (body, options = {}) => new Request(`https://portal.example.test/api/${options.staff ? 'staff' : 'admin'}/assistant`, { method: 'POST', headers: { origin: 'https://portal.example.test', 'content-type': 'application/json', ...options.headers }, body: options.raw ?? JSON.stringify(body) })
 
+test('only Claude Fable 5.2 requests get low effort, drop_block, server-side fallback and Anthropic-only routing', () => {
+  const fable = modelConfig.getAdminAssistantProviderOptions('anthropic/claude-fable-5.2')
+  assert.equal(fable.anthropic.effort, 'low')
+  assert.deepEqual(fable.anthropic.thinking, { type: 'adaptive', blockBinding: { prefixMismatchBehavior: 'drop_block' } })
+  assert.equal(fable.anthropic.fallbacks, 'default')
+  assert.deepEqual(fable.gateway, { only: ['anthropic'] })
+  for (const model of presets.ADMIN_AI_MODEL_PRESETS.map(item => item.model).filter(model => model !== 'anthropic/claude-fable-5.2').concat(['openai/gpt-4o-mini', 'anthropic/claude-fable-5', 'anthropic/claude-fable-5.2-fast'])) assert.equal(modelConfig.getAdminAssistantProviderOptions(model), undefined, model)
+})
+
 test('model resolution keeps the trusted deployment default and permits only exact browser presets', t => {
   const previous = process.env.AUAPW_ADMIN_AI_MODEL
   t.after(() => { if (previous === undefined) delete process.env.AUAPW_ADMIN_AI_MODEL; else process.env.AUAPW_ADMIN_AI_MODEL = previous })

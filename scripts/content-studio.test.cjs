@@ -155,7 +155,7 @@ function fixture(options = {}) {
     'server-only': {}, '@/lib/db': { pool: database },
     '@/lib/brand-catalog': { BRAND_DIRECTORY: [{ slug: 'ford', label: 'Ford' }, { slug: 'chevrolet', label: 'Chevrolet' }] },
     '@/lib/site-policy': { PHONE_DISPLAY: '(888) 555-0100' },
-    '@/lib/ai/model-config': { getAdminAssistantModel: value => value === 'default' ? 'openai/gpt-4o-mini' : value },
+    '@/lib/ai/model-config': { getAdminAssistantModel: value => value === 'default' ? 'openai/gpt-4o-mini' : value, getAdminAssistantProviderOptions: () => undefined },
     '@/lib/portal-employee': { ...portal, requirePortalEmployee: authorize },
     '@/lib/product-editor': { getProductEditor: product, mutateProductEditor: saveProduct, ProductEditorError },
     '@/lib/product-editor-policy': productPolicy, '@/lib/content-studio-policy': policy,

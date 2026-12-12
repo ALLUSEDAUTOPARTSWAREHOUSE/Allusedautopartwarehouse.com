@@ -12,6 +12,7 @@ model IDs:
 | Provider | Model | Model ID |
 | --- | --- | --- |
 | OpenAI | GPT-4o mini (default) | `openai/gpt-4o-mini` |
+| Anthropic | Claude Fable 5.2 | `anthropic/claude-fable-5.2` |
 | Anthropic | Claude Sonnet 4.5 | `anthropic/claude-sonnet-4.5` |
 | Anthropic | Claude Haiku 4.5 | `anthropic/claude-haiku-4.5` |
 

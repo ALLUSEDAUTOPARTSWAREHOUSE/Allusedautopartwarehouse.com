@@ -118,7 +118,7 @@ test('actual agent factories provide private knowledge tools only to admin and e
   sources.searchKnowledge = async input => { sourceCalls.push(['published-search', input]); return { articles: [{ ...values('Published exact article'), id: ID, version: 'a'.repeat(64), origin: 'managed', status: 'published', updatedAt: TIME, publishedAt: TIME }], checkedAt: TIME, storageReady: true, scope: 'published_all', page: 1, pageSize: 20, hasMore: false } }
   sources.getKnowledgeArticle = async id => { sourceCalls.push(['published-article', id]); return { ...values('Published exact article'), id: ID, version: 'a'.repeat(64), origin: 'managed', status: 'published', updatedAt: TIME, publishedAt: TIME } }
   const parts = load('lib/parts-assistant-tools.ts', { 'server-only': {}, ai: sdk, '@/lib/knowledge': sources, '@/lib/knowledge-policy': policy, '@/lib/portal-catalog': {} })
-  const dependencies = { 'server-only': {}, ai: sdk, '@/lib/ai/model-config': { getAdminAssistantModel: () => 'local-no-inference' },
+  const dependencies = { 'server-only': {}, ai: sdk, '@/lib/ai/model-config': { getAdminAssistantModel: () => 'local-no-inference', getAdminAssistantProviderOptions: () => undefined },
     '@/lib/admin-workflows': load('lib/admin-workflows.ts'), '@/lib/admin-command-policy': load('lib/admin-command-policy.ts', { '@/lib/staff-access': access }),
     '@/lib/crm-policy': load('lib/crm-policy.ts'), '@/lib/marketing-policy': load('lib/marketing-policy.ts'), '@/lib/staff-access': access,
     '@/lib/admin-auth': { getAdminSession: async () => ({ email: 'owner@example.test' }) },

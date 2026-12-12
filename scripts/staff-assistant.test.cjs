@@ -25,7 +25,7 @@ const routingPolicy = load('lib/work-routing-policy.ts', { zod: require('zod') }
 const api = load('lib/staff-assistant.ts', {
   'server-only': {}, ai: sdk, zod: require('zod'), '@/lib/db': { pool: {} },
   '@/lib/staff-auth': { getStaffSession: async () => null },
-  '@/lib/ai/model-config': { getAdminAssistantModel: () => 'test/model' },
+  '@/lib/ai/model-config': { getAdminAssistantModel: () => 'test/model', getAdminAssistantProviderOptions: () => undefined },
   '@/lib/parts-assistant-tools': { createPartsAssistantTools: () => ({}) },
     '@/lib/knowledge-assistant-tools': { createKnowledgeWorkspaceTools: () => ({}), createKnowledgeAdminTools: () => ({}) },
     '@/lib/operations-assistant-tools': { createOperationsAssistantTools: () => ({}) },
