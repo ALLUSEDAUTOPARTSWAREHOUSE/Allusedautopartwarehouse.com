@@ -59,7 +59,7 @@ function tools(getDashboardMetrics, overrides = {}) {
   const module = { exports: {} }
   const dependencies = {
     '@/lib/admin-workflows': { BUSINESS_WORKFLOWS: workflows },
-    '@/lib/ai/model-config': { getAdminAssistantModel: () => 'test-model' },
+    '@/lib/ai/model-config': { getAdminAssistantModel: () => 'test-model', getAdminAssistantProviderOptions: () => undefined },
     '@/lib/admin-command-policy': commandPolicy,
     '@/lib/crm-policy': crmPolicy,
     '@/lib/marketing-policy': marketingPolicy,

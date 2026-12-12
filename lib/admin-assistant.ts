@@ -1,5 +1,5 @@
 import { BUSINESS_WORKFLOWS } from "@/lib/admin-workflows"
-import { getAdminAssistantModel } from "@/lib/ai/model-config"
+import { getAdminAssistantModel, getAdminAssistantProviderOptions } from "@/lib/ai/model-config"
 import { getDashboardMetrics } from "@/lib/admin-metrics"
 import { ToolLoopAgent, isStepCount, tool, type InferAgentUIMessage } from "ai"
 import { checkDatabase, checkEnvironment } from "@/lib/admin-health"
@@ -566,8 +566,10 @@ const tools = {
 }
 
 export function createAdminAssistant(modelChoice: unknown = 'default', options?: { provisioningIntent?: DirectStaffProvisioningIntent }) {
+  const model = getAdminAssistantModel(modelChoice)
   return new ToolLoopAgent({
-  model: getAdminAssistantModel(modelChoice),
+  model,
+  providerOptions: getAdminAssistantProviderOptions(model),
   instructions: `For order-status questions, ask for the exact order number if it is missing, then use findOrderByNumber. Report only recorded status, last update and checkedAt, linking sourceUrl. Never describe an order as delivered unless the record says delivered. A missing record is not proof that no purchase occurred.
 For a named team or workspace, load getDepartmentGuide first and use its connected tools and evidence requirements. Source gaps must remain explicit: buying supplier feeds, payment-dispute provider feeds and public review channels are not connected by these guides.
 For parts demand forecasting, customer risk, revenue outlook, upsell opportunities or an AI business summary, call getAnalyticsReport with 90, 180 or 365 days. Report exact statistical method, training/forecast dates, sample size, eligibility and available historical error. These are transparent observed-rate baselines, not trained AI predictions. Recorded paid-order value follows current order status and creation date, not settlement cash or reconciled revenue; historic payment snapshots do not support a time-correct revenue backtest. Do not invent a forecast when estimate is null or a churn percentage when churnProbability is null. Separate recorded facts, rule-based follow-up signals and your suggested next steps. Confirmed test rows are excluded, unreviewed records remain included, and missing classification storage makes dependent results unavailable. Repeat-customer open enquiries are candidates for review, not proven upsells or compatible add-ons. Cite source links and checkedAt; shortened evidence lists do not narrow the aggregate totals. No analytics result authorizes a send, stock purchase, permission change or money action.

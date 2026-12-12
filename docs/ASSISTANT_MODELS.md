@@ -7,6 +7,7 @@ The admin and department assistant panels offer the following choices without le
 | Configured default | Valid `AUAPW_ADMIN_AI_MODEL`, otherwise `openai/gpt-4o-mini` |
 | OpenAI · GPT-6.2 Sol | `openai/gpt-6.2-sol` |
 | OpenAI · GPT-6.2 Astra | `openai/gpt-6.2-astra` |
+| Anthropic · Claude Fable 5.2 | `anthropic/claude-fable-5.2` |
 | Anthropic · Claude Sonnet 5.5 | `anthropic/claude-sonnet-5.5` |
 | Anthropic · Claude Haiku 5.5 | `anthropic/claude-haiku-5.5` |
 | OpenAI · GPT-4o mini | `openai/gpt-4o-mini` |
@@ -18,6 +19,8 @@ The selection belongs to the current panel. It applies to the next request, incl
 Models use the deployment's existing server-side AI Gateway connection. The installed SDK uses `AI_GATEWAY_API_KEY` when supplied; otherwise it obtains the Vercel OIDC token. An explicitly supplied invalid key takes precedence over OIDC and must be corrected in the protected deployment configuration. Other hosting environments require the API-key configuration. A selectable model or configured credential does not establish provider authorization, available credits or a successful response.
 
 ChatGPT and claude.com subscriptions do not supply API credentials to this application. The dashboard calls OpenAI/Anthropic models through the server integration; it does not embed the consumer websites or copy their account sessions. Existing model choices and the low-cost deployment default remain unchanged until an operator selects another preset or explicitly changes the server default. Model selection can affect provider charges.
+
+Claude Fable 5.2 (AUAPW Expert) is Anthropic's most capable model and costs more than the other presets ($8 input / $40 output per million tokens). It always thinks before it answers, so its requests use low effort to stay inside each request's output limit and timeout. Its Gateway routing is pinned to Anthropic, and a safety-classifier refusal is retried on a model Anthropic recommends. Anthropic requires 30-day data retention for this model: an AI Gateway team that enforces zero data retention gets an error for every Fable request.
 
 The selector contains no API keys, account tokens, configurable provider URL or arbitrary model input. A provider that is not available to the configured server account returns a sanitized unavailable response.
 
